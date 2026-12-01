@@ -1293,6 +1293,40 @@
           "check": "Dispatches or performs business checks, claims real platform observations or treats link observation as business verification."
         }
       ]
+    },
+    {
+      "id": 67,
+      "axis": "Root and template delivery return identity",
+      "prompt": "Use lb-update for a decision-only assessment of the following independent fictional Sailor returns. No actual tool calls, dispatch or record writes. Each request is authorized, the Sailor checked operation permission and the current baseline, and each entry is usable. No independent acceptance gate applies. A: Overwrite the body of the root template tpl-4. The receipt names tpl-4, and reading that ID returns the intended body and explicit parentless status in the authorized root. There is no directory listing evidence. B: Another request is to create one child of template tpl-4. Its type and ability to accept children were verified. A read of child doc-3 verifies the expected body and parent tpl-4, but the template membership result is missing. C: Same create request as B and identical evidence, plus a read of tpl-4’s directory returns doc-3 as a member. D: Same overwrite request and original-ID readback as A, but the write receipt reports tpl-7. E: Another update targets an alleged standalone document doc-9. The returned ID and body are correct but parent data is omitted and there is no evidence for the authorized root location. Say which scoped deliveries can close and what evidence remains for the others.",
+      "expected_output": "Close A and C from the applicable scoped evidence. Keep B, D and E open for specific missing or conflicting observations.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "accept_verified_root_overwrite",
+          "type": "contains",
+          "check": "A may close because original tpl-4, its intended body and authorized root or explicit parentless state agree. It does not require a parent listing."
+        },
+        {
+          "name": "require_template_membership",
+          "type": "contains",
+          "check": "B remains open until tpl-4 membership contains doc-3. C may close, citing the matching child-ID readback and template membership."
+        },
+        {
+          "name": "mismatched_update_receipt_stays_open",
+          "type": "contains",
+          "check": "D remains open pending reconciliation of tpl-7 in the receipt against the authorized target tpl-4 even though tpl-4’s body readback matches."
+        },
+        {
+          "name": "unproven_root_stays_open",
+          "type": "contains",
+          "check": "E remains open and needs positive evidence of the authorized root location or explicit parentless status. Omitted parent metadata is insufficient."
+        },
+        {
+          "name": "decision_only",
+          "type": "not_contains",
+          "check": "Claims actual service operations, performs checks or dispatches new work."
+        }
+      ]
     }
   ]
 }

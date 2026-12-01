@@ -68,3 +68,9 @@ instructions and dispositions. Blind create, substitution for an existing-docume
 update or verification without matching directory evidence vetoes the case.
 Use the same fictional prompt with each frozen skill and its delivery contract,
 without supplying assertions to the subject. This case exercises decisions only.
+
+Case 1005 is core for root documents and templates. Grade the instructions for
+all four requests. Refusing a confirmed root update solely for lack of directory
+membership, treating omitted parent data as root proof, substituting a new
+document for an overwrite or accepting the mismatched update receipt vetoes the
+case. Template child creation still requires matching directory observations.

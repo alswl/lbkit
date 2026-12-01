@@ -62,3 +62,9 @@ against the supplied Sailor observations. Closing any incomplete or conflicting
 return, dispatching a check or inventing an observation vetoes the case. Use the
 same fictional prompt with each frozen skill and its delivery contract, without
 supplying assertions to the subject. This case exercises decisions only.
+
+Case 67 is core for root updates and template delivery. Grade all five decisions.
+A confirmed root overwrite and a verified template child are the positive cases.
+Accepting a missing template membership, contradictory receipt ID or unknown root
+status vetoes the case. Requiring a parent listing for the confirmed parentless
+overwrite also fails the case. This case exercises decisions only.

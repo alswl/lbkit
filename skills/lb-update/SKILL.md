@@ -89,10 +89,13 @@ This boundary does not prohibit CAS reads, inspecting the protected Logbook diff
 
 For an external document write, use the [delivery contract](../../docs/installable/lifecycle-operations.md#external-document-writes)
 to align the responsible executor's return with the authorized operation and
-current result. Require body readback and matching child-side and parent-side
-directory evidence. Keep delivery open for any missing, conflicting or unknown
-observation and name the evidence the responsible executor still needs to
-supply. A link observation alone cannot close the write.
+current result. Require body readback and the original authorized ID on an
+update. Require matching child-side and parent-side directory evidence for child
+creation and updates with an expected parent. For a root-level or standalone
+update, require evidence of the authorized root location or parentless status.
+Keep delivery open for missing, conflicting or unknown required observations
+and name the evidence the responsible executor still needs to supply. A link
+observation alone cannot close the write.
 
 ## Inputs and prerequisites
 

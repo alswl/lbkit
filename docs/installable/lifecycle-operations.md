@@ -36,37 +36,48 @@ the authorized operation: an update targets the existing document, and a create
 targets a new child of the specified parent. A title, path or URL is a locator;
 resolve it to a stable service identity before relying on it.
 
-1. **Before writing**, verify the existing target's stable ID for an update,
-   the expected parent's stable ID and node type, their applicable relationship,
-   and the executor's permission for the specific operation. Read the latest
-   relevant baseline and preserve concurrent edits. Use a service-side revision
-   precondition or equivalent concurrency protection where available. Re-read
-   and reconcile on conflict before any retry; stop if the available tool cannot
-   protect the approved change. For creation, bind the intended parent and keep
-   any service-supported operation or idempotency identity for recovery.
-2. **After writing**, read the resulting document by stable ID and verify the
-   intended body, including any concurrent edits to preserve, and the actual
-   child ID and parent ID. Query the expected parent's directory membership and
-   verify that it lists the same child ID.
-   Both observations must agree with the authorized parent and result. A write
-   receipt, title/path match or child-side parent pointer alone leaves the result
-   unverified. Missing, conflicting or unknown observations keep delivery open.
+1. **Before writing**, verify the executor's permission for the specific operation
+   and resolve the original target ID for an update. For a child create or an
+   update with an expected parent, verify the expected parent's stable ID and
+   node type. Verify the existing relationship on update and that the node can
+   accept children on create. The requested template may itself be that parent;
+   an authorized template body overwrite updates the template's original ID.
+   For a root-level or standalone update, verify the authorized root location
+   or explicit parentless status. An unknown parent relationship does not
+   establish either. Read the latest relevant baseline and preserve concurrent
+   edits. Use a service-side revision precondition or equivalent protection
+   where available. Re-read and reconcile conflicts before retrying; stop if
+   the tool cannot protect the approved change. For child creation, retain any
+   service-supported operation or idempotency identity for recovery.
+2. **After writing**, read back the original authorized target ID for an update
+   or the resulting child ID for a create. Verify the identity and intended body,
+   including concurrent edits to preserve. A different ID in an update receipt
+   or readback leaves the update unverified pending reconciliation. For a child
+   create or update with an expected parent, verify the document's parent ID and
+   query the expected parent's directory membership for that same child ID. Both
+   observations must match the authorized parent and verified document ID. For
+   a root-level or standalone update, verify the authorized root location or
+   explicit parentless status on readback. Missing, conflicting or unknown
+   required observations keep delivery open. A receipt or title/path match
+   alone leaves the result unverified.
 3. **On retry or recovery**, reconcile against the original operation and
    reuse its child identity whenever the service can establish it. Look up the
    original operation when supported. Replay with the same operation identity
-   only if the service guarantees the same result identity. Recheck the document
-   and parent membership before reporting verification. If an unknown result cannot
+   only if the service guarantees the same result identity. Repeat the applicable
+   readback checks before reporting verification. If an unknown result cannot
    be reconciled and idempotency cannot be guaranteed, leave it unverified and
    avoid another create. If capabilities or permissions are insufficient, report
    the specific gap and preserve the requested update/create semantics. A copy,
    replacement document or alternate parent requires separate authorization.
 
-Return the operation, stable target/result and parent IDs, parent type, relevant
-baseline or concurrency guard, body readback result, parent-side membership and
-any unresolved gap as attributed evidence. Include the usable entry and result
-revision when available. Captain aligns the return with the Task. `lb` inventories
-links and records observations; it has no service document write or verification
-capability. Independent acceptance still follows the Task's own criteria.
+Return the operation, stable target/result ID, relevant baseline or concurrency
+guard, body readback result and any unresolved gap as attributed evidence. Include
+the applicable parent ID, node type and directory evidence, or the verified root
+location or parentless status for a root-level or standalone update. Include the
+usable entry and result revision when available. Captain aligns the return with
+the Task. `lb` inventories links and records observations; it has no service
+document write or verification capability. Independent acceptance still follows
+the Task's own criteria.
 
 ## Run events and close-out
 
