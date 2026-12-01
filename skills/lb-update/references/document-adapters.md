@@ -48,23 +48,43 @@ commands or derive a write token from these partial views.
 - Read the logbook source and the authorization basis alongside. `log context LOG --no-link-content --json` returns stages, task original text, line numbers, directories, and `version_token`; it does not contain full goals or authorization. `next_task` is only a parsed candidate — unknown states, skip records, or ambiguity must be verified against the source; never auto-skip items based on it. `bound_records` are body links only and cannot replace mind-forge metadata bindings.
 - Use `log check LOG --no-link-content --json` for plan review, status verification, and post-write validation, targeting this round's logbook — not `--all` by default. On exit 1, read the problem details and distinguish structural errors from unverified links; it neither proves completion nor grants permission to fix or add tasks, and unrelated historical problems need not block the current task.
 
-Writes to existing stage emoji, task status, and agent artifacts use the corresponding subcommands:
+### Protected document writes
 
-```sh
-bin/lb log sync '<logbook-relative-path>' --expect-version '<version_token>' --dry-run --json
-bin/lb task update '<logbook-relative-path>' --stage '<stage original text, without status emoji>' --task '<full task original text>' --status / --expect-version '<version_token>' --dry-run --json
-bin/lb task artifact '<logbook-relative-path>' --stage '<stage original text, without status emoji>' --task '<full task original text>' --artifact '产物：[report](report.md)' --expect-version '<version_token>' --dry-run --json
-```
+For unified Runs, preview each authorized document edit with `--dry-run --json`
+and apply with the same inputs after checking the diff. Omit the document token.
+Apply authorized Stage maintenance with `log sync` and any authorized lifecycle
+transition with `log state-set --basis REFERENCE`. Run `log sync-state LOG`
+after the document edit batch, then read back Task, Stage and lifecycle.
+For legacy document writes, take the current Logbook token from context and
+supply `--expect-version TOKEN` on preview and apply. After a write, use the
+resulting token and preview the next edit against it. Execution and observation
+writes follow their own context token rules.
 
-Within authorized lb-plan work, use `task add --stage <stage original text> --text <approved todo text> --expect-version <version_token>` for confirmed new items and order; lb-update does not add them. For brief facts use `task note --stage <stage original text> --task <full task original text> --kind <产物|阻塞|状态|交接> --text <content> --expect-version <version_token>`. Both dry-run first, then execute the write. Read-only inspection is available via `task list` (supports `--stage`, `--status`, `--human`) or `task next`; use their readable output when presenting the route. The retired `lb todo` command is unavailable. Execution approval for new todos still rests on the logbook and the human's confirmation; a command being available does not mean automatic authorization.
+For a human-owned decision, read the original attributable ruling and current
+Logbook. Match the authorized human, Task, candidate, conditions and scope.
+Evidence of an earlier ruling and authority to write this round are separate
+checks. When both apply, proceed without asking for the same confirmation again.
+Preview and apply the authorized `task note --kind Source --confirmed` with a
+reviewable reference and bounded scope before the state change. Locate the note
+target by exact stage and task text from context. Use the semantic
+`task complete LOG TASK_ID --basis REFERENCE --confirmed` for an approved
+completion, or the applicable supported state action. In legacy, use
+`task update` for an unidentified checkbox. Confirmation covers only the
+specific approved annotation and state edits. Preserve the actual result and
+use lb-plan for changes to acceptance criteria or Task scope.
 
-Check the dry-run diff first, then rerun the same approved write without `--dry-run` — no need to ask again for already-granted authorization. `/` is used only after confirmed agent receipt or the actual start of human work/review; `x` only after lb-update verifies the evidence. That the tool accepts other statuses does not mean the skill is authorized to cancel, skip, or reopen tasks. Strict read-only and plan review never call write subcommands, including their dry-run.
+Apply only the matching part of a partial ruling. Keep other human decisions
+open on unclear replies, different candidates or a merge notice alone.
+If work was interrupted, reread the current source and Task before retrying.
+Reuse a matching Source already recorded for that Task and apply only the
+remaining authorized steps. A completed Task or an already synced projection
+needs no redundant write. A note by itself confers no authority.
 
-For an existing Source, Acceptance, Skills or Status annotation (human-owned changes require explicit confirmation and `--confirmed`), use `task note --kind <matching kind> --replace-line <annotation line from current context> --text <replacement value> --expect-version <version_token>`, preview then write. Acceptance/Skills changes belong to lb-plan; lb-update may replace current facts/status and evidence pointers without changing the route. `task rewrite` changes the task first line under lb-plan. Blocker/handoff replacement is unsupported. A refusal requires reconciling the token/task/line/kind or reporting the actual gap, not bypassing CAS with a direct edit. Other authorized edits follow the host document adapter and the calling skill's responsibility.
-
-Locate tasks by stage and full task original text from `log context LOG --no-link-content --json`; use `task add --before-task` for exact-text insertion (legacy --before-line remains available). Text may contain backticks or `$()` — pass it as literal argv safely, never assembled into a shell string that would expand. Successful writes return the resulting `version_token`; pass it to the next already-understood operation's dry-run. Inspect that diff, then execute the same operation with the same token. A preview applies only to its token: after any write changes the token, preview each remaining operation again against the new current version, even if its arguments were reviewed earlier. Batch previews against one old token do not cover later writes in a token chain. Dry-run returns the unchanged current token. Re-read context with `--no-link-content` when switching tasks, reconciling a conflict, or when goals/evidence may have changed; token chaining does not make multiple writes a transaction. Before retrying, verify which steps already succeeded and which artifact lines exist, avoiding duplicate appends.
-
-When resuming a multi-step update, read back the operations that already succeeded and complete only the remaining steps that still apply. Resuming `artifact → sync` does not authorize adding `task update --status x`; entering completion-state updates requires current-candidate acceptance evidence plus authorization that includes acceptance. Do not re-append an existing artifact; a file existing is not acceptance.
+For annotation replacement use `task note --kind KIND --replace-line LINE
+--text VALUE` with the exact same-kind line from current context. Human-owned
+changes require explicit confirmation and `--confirmed`. Acceptance and Skills
+changes, `task rewrite` and `task add` belong to lb-plan. Pass task text as
+literal arguments. Strict read-only and plan review use only read commands.
 
 On exit 2, correct arguments per the actual CLI interface; on exit 3, verify path and authorization; on exit 4, re-read the source and context with `--no-link-content` and re-judge whether the item, evidence, and edit still apply. When candidate or acceptance semantics changed, return to the acceptance workflow to re-check evidence first — never retry the checkbox by merely swapping token and task text. When a task has vanished or is ambiguous, stop that write and state the gap; never bypass refusal with line numbers, regexes, or whole-page overwrites. When real side effects are unknown, read the file back first.
 

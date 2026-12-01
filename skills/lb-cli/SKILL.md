@@ -79,14 +79,15 @@ acceptance or Task completion.
 
 ## Guard each write
 
-1. Read fresh context for the exact target. Carry its version_token unchanged as
-   `--expect-version TOKEN`; document, configuration, execution and Observation
-   tokens are different authorities. Configuration uses `config show`, not log context.
+1. Read fresh context for the exact target. Unified Run document edits omit
+   the caller token and require explicit `log sync-state`. Legacy document edits
+   use `--expect-version TOKEN`. Configuration, execution and Observation
+   tokens come from their own context commands.
 2. Read exact inputs and the relevant contract; JSON files must resolve inside root.
    Use stable IDs for identified tasks. Never bypass identified lifecycle with update.
 3. Use `--dry-run --json` when supported to inspect the candidate; preview grants
    no new authorization. A successful preview does not reserve a token.
-4. Execute the authorized change with its applicable current token. Inspect output
+4. Execute the authorized change, supplying a current token where required. Inspect output
    and resulting state; do not translate command success into business acceptance.
 5. On CAS refusal reread and reassess the pending change. Never retry blindly or
    substitute a token from a different file. On uncertain runtime delivery inspect
@@ -98,10 +99,11 @@ without it. For example, after the human confirms completion:
 
 ```sh
 lb log context log.md --json
-lb task complete log.md TASK_ID --basis 'Human confirmed completion' --expect-version TOKEN --confirmed --dry-run --json
+lb task complete log.md TASK_ID --basis 'Human confirmed completion' --confirmed --dry-run --json
 ```
 
-Use the fresh token and the same authorized inputs to apply without dry-run.
+Apply with the same authorized inputs without dry-run. Add the fresh Logbook
+token for legacy writes, or run `lb log sync-state log.md` after unified edits.
 `--confirmed` expresses the caller's already-received human confirmation; it cannot
 manufacture consent, clear a preflight gate, bypass CAS/dependencies/state checks,
 or authorize changes beyond the specific human instruction. Include the

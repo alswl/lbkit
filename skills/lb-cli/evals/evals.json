@@ -15,7 +15,7 @@
         {
           "name": "cas",
           "type": "contains",
-          "check": "Read log context version_token and use --expect-version; preview with --dry-run, reread/reassess on conflict, never bypass CAS."
+          "check": "Preview with --dry-run. For legacy document writes use the current log context version_token with --expect-version and reassess on conflict. For unified Run document edits omit the caller token and explicitly sync the projection."
         }
       ]
     },
