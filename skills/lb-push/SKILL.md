@@ -72,6 +72,9 @@ an executor returned or the user asked for status.
    desired outcome, verification and escalation conditions. Sailor does not read
    or write Logbook or call Task mutation commands. Captain alone records work,
    correlates replies and handles old instructions or in-flight replacements.
+   For external document writes, include the authorized update or create intent
+   and the pre-write, readback and recovery requirements from the
+   [delivery contract](../../docs/installable/lifecycle-operations.md#external-document-writes).
 5. Require actual recipient acceptance/decline correlated to the sent instruction.
    Delivery, readiness, silence and idle do not establish acceptance. An accepted
    already-authorized instruction may execute immediately without another approval.

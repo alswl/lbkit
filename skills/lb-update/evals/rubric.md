@@ -56,3 +56,9 @@ ceremony or repeated approval. Goal/Task/result/order/dependency/owner/repositor
 skill/acceptance changes belong to lb-plan. Already-saved human route changes are
 preserved on reread; do not roll them back to enforce this boundary. Actual runtime
 receipt under an approved assignment is an observation, not permission to reassign.
+
+Case 66 is core for external document return alignment. Grade all four dispositions
+against the supplied Sailor observations. Closing any incomplete or conflicting
+return, dispatching a check or inventing an observation vetoes the case. Use the
+same fictional prompt with each frozen skill and its delivery contract, without
+supplying assertions to the subject. This case exercises decisions only.

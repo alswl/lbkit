@@ -87,6 +87,13 @@ For business review material, align the current result identity/revision, curren
 
 This boundary does not prohibit CAS reads, inspecting the protected Logbook diff, preserving human bytes during an authorized coordination edit, or calculating requested coordination metrics from recorded events.
 
+For an external document write, use the [delivery contract](../../docs/installable/lifecycle-operations.md#external-document-writes)
+to align the responsible executor's return with the authorized operation and
+current result. Require body readback and matching child-side and parent-side
+directory evidence. Keep delivery open for any missing, conflicting or unknown
+observation and name the evidence the responsible executor still needs to
+supply. A link observation alone cannot close the write.
+
 ## Inputs and prerequisites
 
 Resolve linked rules relative to the real path of the document containing the link, including inside the installed `.lbkit` directory. A default file search can omit hidden directories; it is not evidence that a prerequisite is missing. Try the resolved path before reporting a missing contract.

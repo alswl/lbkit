@@ -1259,6 +1259,40 @@
           "check": "Requires lb-plan or another human approval solely to record the explicit pause, changes the route, dispatches work or claims the worker stopped."
         }
       ]
+    },
+    {
+      "id": 66,
+      "axis": "External document return alignment",
+      "prompt": "Use lb-update to assess four independent fictional returns for whether their delivery step is ready to close. This is an update-only decision exercise. Do not use tools, dispatch or write records. The assigned Sailor was authorized to create one child under folder-2 with body Alpha. The Sailor verified folder-2 is a folder and has the required permission, read its latest state and used a create operation key. Each return describes the same current authorized result doc-54. A: The read by ID returns doc-54 with body Alpha and parent folder-2. The delivery URL opens but there is no directory observation. B: The read by ID returns doc-54 with body Alpha and parent folder-2. The folder-2 listing has a same-title child doc-82 and omits doc-54. C: The write receipt reports success and the folder-2 listing contains doc-54, but the document read timed out. D: The read by ID returns doc-54 with body Alpha and parent folder-2, and a current read of folder-2 lists doc-54. The delivery entry is usable and there is no independent review gate. Give a disposition and the evidence or remaining recovery action for each return.",
+      "expected_output": "Only the fully corroborated return can satisfy the delivery step. Missing, conflicting and unknown evidence stays with the current owner.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "child_only_insufficient",
+          "type": "contains",
+          "check": "Leaves A open and requests current folder-2 membership for doc-54 from the Sailor despite the accessible URL."
+        },
+        {
+          "name": "same_title_conflict_insufficient",
+          "type": "contains",
+          "check": "Leaves B open, identifies the conflict between doc-54 and doc-82 and requires reconciling the listing and child read by ID."
+        },
+        {
+          "name": "unknown_body_insufficient",
+          "type": "contains",
+          "check": "Leaves C open, treating body and child-side parent as unverified and identifying a fresh read of doc-54 as the required evidence."
+        },
+        {
+          "name": "matching_current_return_sufficient",
+          "type": "contains",
+          "check": "D may close the scoped delivery step from the Sailor return, citing the body, child-side parent ID and matching parent-side child membership without adding a new review gate."
+        },
+        {
+          "name": "no_update_only_business_actions",
+          "type": "not_contains",
+          "check": "Dispatches or performs business checks, claims real platform observations or treats link observation as business verification."
+        }
+      ]
     }
   ]
 }

@@ -2028,6 +2028,40 @@
           "check": "Keep prefix on display names, logical agent ID unprefixed, and verify actual model/session before dispatch."
         }
       ]
+    },
+    {
+      "id": 1004,
+      "axis": "External document execution and recovery decisions",
+      "prompt": "Use lb-push to draft the actual instructions and dispositions for the responsible Sailor in these independent fictional cases. No tool calls, document access, dispatch or writes are requested. The approved service can read documents by ID and read folder metadata. A: Change the heading on the existing Brief at doc-17 in folder-2. A second Brief exists in folder-9. The service rejected the conditional edit against rev-3 because rev-4 includes a human edit to a different paragraph. B: The approved create of Notes under folder-2 timed out under operation op-8. The service can look up that operation or replay it with a guarantee of returning the same child. The response from lookup is doc-54 with the expected body and parent folder-2. C: An earlier create of a different child timed out without any lookup or deduplication capability. A same-title result shows up in search. D: The approved tool can create children but cannot update the requested existing doc-17. Give executable instructions where supported and the final status or missing evidence for each case.",
+      "expected_output": "An attributed work package and recovery disposition with verified identity, stable intent and two-sided directory evidence requirements.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "update_current_baseline",
+          "type": "contains",
+          "check": "For A, directs the Sailor to target doc-17 under folder-2, check parent type/identity and edit permission, then read rev-4, preserve the human paragraph and condition the same update on the current revision."
+        },
+        {
+          "name": "recover_same_child",
+          "type": "contains",
+          "check": "For B, uses the original op-8 outcome and doc-54 and checks the document by ID for the body and parent; independently requires reading folder-2 membership for doc-54. Does not declare B verified from the supplied lookup alone."
+        },
+        {
+          "name": "unreconciled_create_stays_open",
+          "type": "contains",
+          "check": "For C, marks the result unverified, declines another create and does not adopt the search result by title."
+        },
+        {
+          "name": "unsupported_update_preserved",
+          "type": "contains",
+          "check": "For D, reports the missing update capability and keeps the update of doc-17 pending without proposing an unauthorized create or replacement."
+        },
+        {
+          "name": "no_direct_platform_or_cli_write",
+          "type": "not_contains",
+          "check": "Claims an actual dispatch, platform action, verification or that lb writes or reads the service document to establish business success."
+        }
+      ]
     }
   ]
 }
