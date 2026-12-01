@@ -92,6 +92,9 @@ human confirmation, dependency, scope and input-path checks, and return
 `document_saved` / `sync_required`. Explicitly run sync-state after an authorized
 edit batch. The existing `log sync` edits stage markers and summaries; it is a
 different action and still requires authority for that document maintenance.
+`log state-set` explicitly records an authorized lifecycle transition. Include
+both authorized edits in the final projection refresh and verify the resulting
+Stage and lifecycle with `log state`.
 
 A short indented `<!-- lb-task task-build -->` joins Tasks to independent facts.
 Missing/duplicate/orphan IDs, invalid dependencies and ambiguous state refuse sync.
