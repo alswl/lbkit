@@ -67,13 +67,26 @@ lb task complete LOG build --basis 'Captain checked the agreed result'
 lb log sync-state LOG
 ```
 
-Optional candidate-specific `record-result` and `accept` routes remain compatible;
-they are not prerequisites for ordinary completion. Their `result.json` is `{"candidate":"candidate-a","evidence":["report reference"]}`.
-The submission pins task text and acceptance/source/skill annotations. Changed criteria
-invalidate it; acceptance requires the exact submitted candidate. Evidence references
-are attributed input, not automatically verified reports. Starting a human-owned Task requires actual human activity. Completion requires
-the explicit human confirmation described above. Task IDs live in indented metadata below the item;
-move that metadata with the item. Line numbers and wording are not identity.
+Check that the candidate and its evidence match the current Task and acceptance
+conditions in either mode. In a unified Run, add or update the artifact reference
+in Markdown, run `log sync-state LOG`, then register the exact ref with
+`task result-source` using the current execution token and the applicable
+same-Task binding or attributed source. For an authorized completion, use
+`task complete` with an evidence basis and `--confirmed` where required, then
+refresh the projection again. The unified CLI refuses `task record-result` and
+`task accept`.
+
+Legacy Tasks may use `task record-result` followed by
+`task accept --candidate ID` when their acceptance workflow requires a
+candidate submission. Both legacy writes require the current Logbook token via
+`--expect-version TOKEN`. The result input is
+`{"candidate":"candidate-a","evidence":["report reference"]}`. Submission pins
+Task text and acceptance, source and skill annotations. Changed criteria
+invalidate the submission, and acceptance requires the exact submitted candidate.
+The CLI records the supplied evidence references with caller attribution.
+Starting a human-owned Task requires actual human activity. Completion requires
+explicit human confirmation. Task IDs live in indented metadata below the item.
+Move that metadata with the item to preserve its identity.
 
 A dispatch input JSON requires string fields `id`, `task_id`, `owner`, `scope`,
 `exclusions`, `inputs`, `completion`, `escalation`. Create with
