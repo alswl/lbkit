@@ -80,6 +80,12 @@ Align that recorded result against the task criteria without starting new busine
 checks. Permitted self-checks can support completion; required independent review
 still needs a Sailor return on the same candidate. Preserve used review rounds
 and open gates. An update-only request never invokes takeover or handoff dispatch.
+In an already-authorized external document execution flow, apply the
+[delivery contract](../../docs/installable/lifecycle-operations.md#external-document-writes)
+before returning the executor's verdict. Carry any receipt ID conflict through
+readback to the overall `open` result until the service reconciles the original
+receipt. Report submission, observed body and placement, and overall verification
+separately.
 
 ## Captain return-alignment boundary
 
@@ -93,9 +99,12 @@ current result. Require body readback and the original authorized ID on an
 update. Require matching child-side and parent-side directory evidence for child
 creation and updates with an expected parent. For a root-level or standalone
 update, require evidence of the authorized root location or parentless status.
-Keep delivery open for missing, conflicting or unknown required observations
-and name the evidence the responsible executor still needs to supply. A link
-observation alone cannot close the write.
+Check for unresolved conflicts across the full return before using any successful
+observation to close delivery. An update receipt naming another ID keeps overall
+verification `open` even when readback verifies the original body's content and
+placement. Keep those positive observations and identify the service attribution
+evidence still needed from the responsible executor. Missing or unknown required
+observations also keep delivery open. A link observation alone cannot close the write.
 
 ## Inputs and prerequisites
 
@@ -133,6 +142,11 @@ Apply the [locator guidance](../../docs/installable/coordination.md#human-facing
 For a reread, summarize the current understanding, verified differences (if a reliable baseline exists), and affected plans or evidence; state that no files were changed. For a refresh, summarize actual writes, their evidence, incomplete items and who owns the next one. Read available records within the authorized scope; when new execution or out-of-scope evidence gathering is needed, report the precise gap without dispatching it.
 
 This entry point does not call lb-push in reverse, nor does it close agents or services. If it was invoked from an already-authorized execution flow, return the verification result and let that flow judge whether it is still within its authorization.
+Before writing completion or returning an external document verdict, apply the
+[conflict check in the delivery contract](../../docs/installable/lifecycle-operations.md#external-document-writes).
+An unresolved conflict requires overall `open` in the status itself, including
+`verification_status` when requested. Mentioning the conflict in the summary
+does not make a `verified` verdict valid.
 
 
 ## Dialogue-driven Task state

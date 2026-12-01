@@ -75,6 +75,9 @@ an executor returned or the user asked for status.
    For external document writes, include the authorized update or create intent
    and the pre-write, readback and recovery requirements from the
    [delivery contract](../../docs/installable/lifecycle-operations.md#external-document-writes).
+   Ask Sailor to return submission, body and placement, and overall verification
+   separately. An unresolved receipt ID conflict keeps overall verification open
+   after a successful readback.
 5. Require actual recipient acceptance/decline correlated to the sent instruction.
    Delivery, readiness, silence and idle do not establish acceptance. An accepted
    already-authorized instruction may execute immediately without another approval.

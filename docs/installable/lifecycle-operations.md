@@ -51,10 +51,10 @@ resolve it to a stable service identity before relying on it.
    service-supported operation or idempotency identity for recovery.
 2. **After writing**, read back the original authorized target ID for an update
    or the resulting child ID for a create. Verify the identity and intended body,
-   including concurrent edits to preserve. A different ID in an update receipt
-   or readback leaves the update unverified pending reconciliation. For a child
-   create or update with an expected parent, verify the document's parent ID and
-   query the expected parent's directory membership for that same child ID. Both
+   including concurrent edits to preserve. Retain the original receipt alongside
+   readback evidence. For a child create or update with an expected parent, verify
+   the document's parent ID and query the expected parent's directory membership
+   for that same child ID. Both
    observations must match the authorized parent and verified document ID. For
    a root-level or standalone update, verify the authorized root location or
    explicit parentless status on readback. Missing, conflicting or unknown
@@ -69,9 +69,22 @@ resolve it to a stable service identity before relying on it.
    avoid another create. If capabilities or permissions are insufficient, report
    the specific gap and preserve the requested update/create semantics. A copy,
    replacement document or alternate parent requires separate authorization.
+4. **Before reporting or recording overall verification**, check all evidence
+   for unresolved conflicts, including the write receipt and every applicable
+   readback. A receipt naming a different ID from the authorized update target
+   is a blocking conflict, even when the original target's body and placement
+   read back correctly. Keep overall verification `open` until the service
+   reconciles the receipt attribution for that same operation. A later successful
+   readback cannot reconcile receipt attribution. Preserve both observations and
+   seek service-side evidence through the responsible executor without repeating
+   the write, replacing the document or writing to the other ID.
 
-Return the operation, stable target/result ID, relevant baseline or concurrency
-guard, body readback result and any unresolved gap as attributed evidence. Include
+Report the observed submission or write outcome, the body and placement checks,
+and overall delivery verification separately. Record a successful body or
+placement check as an observation even when overall verification is `open`. If a
+requested result uses `placement` and `verification_status`, populate each from
+its own evidence. Return the operation, stable target/result ID, relevant baseline
+or concurrency guard and any unresolved gap as attributed evidence. Include
 the applicable parent ID, node type and directory evidence, or the verified root
 location or parentless status for a root-level or standalone update. Include the
 usable entry and result revision when available. Captain aligns the return with

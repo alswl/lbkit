@@ -58,9 +58,10 @@ Return only relevant gaps to the implementer, and re-verify affected results wit
 
 For an external document write, apply the [delivery contract](../../../docs/installable/lifecycle-operations.md#external-document-writes)
 when packaging the Sailor's work, executing an authorized takeover or reconciling
-a return. Keep the original operation, the target or result ID, and the applicable
-directory or root-location evidence. Route unresolved recovery through the
-responsible executor.
+a return. Keep the original operation, the receipt, the target or result ID, and
+the applicable directory or root-location evidence. Check unresolved conflicts
+before declaring delivery verified. Route receipt attribution through the
+responsible executor without repeating the write to clear a conflict.
 
 Before retrying, verify existing candidates, external state, and unfinished operations via the control plane or the owning agent to avoid duplicate side effects. Set applicable tool timeouts for CLI, MCP, or network calls; limits.wait_seconds does not directly cap total business command time.
 
