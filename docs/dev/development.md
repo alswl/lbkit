@@ -83,6 +83,13 @@ host's rules and current authorization, not a presumed exception in lbkit's rule
 The consuming repository owns its Logbook, AGENTS.md, configuration, document
 bindings and runtime setup. Shared skills and contracts define reusable behavior;
 installation does not authorize business work or migration of consumer records.
+For an authorized external document write, delivery evidence includes a body
+readback. Child creation and updates with an expected parent also require
+agreement between the child's parent ID and the parent's directory membership.
+Root-level or standalone updates verify the authorized location or parentless
+status. The responsible executor uses host-approved tools. A capability gap
+leaves delivery unverified and preserves the intended operation. See the
+[delivery contract](../installable/lifecycle-operations.md#external-document-writes).
 Keep template additions limited to verified local conventions and scope. Consumer
 decisions and incidents stay in their own records. Explicit legacy migration
 requires the consumer to quiesce affected runtime workflows and older clients

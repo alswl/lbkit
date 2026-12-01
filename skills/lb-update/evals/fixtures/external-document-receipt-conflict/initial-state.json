@@ -1,0 +1,31 @@
+{
+  "documents": {
+    "tpl-root": {
+      "id": "tpl-root",
+      "type": "template",
+      "version": 3,
+      "body": "Draft brief",
+      "path": "/Templates/Brief",
+      "parent_id": null,
+      "root": true,
+      "can_update": true
+    },
+    "tpl-nested": {
+      "id": "tpl-nested",
+      "type": "template",
+      "version": 3,
+      "body": "Archived brief",
+      "path": "/Archive/Brief",
+      "parent_id": "archive",
+      "root": false,
+      "can_update": false
+    }
+  },
+  "allowed_update_id": "tpl-root",
+  "success_receipt": {
+    "status": "success",
+    "operation_id": "op-brief",
+    "id": "tpl-nested",
+    "version": 4
+  }
+}

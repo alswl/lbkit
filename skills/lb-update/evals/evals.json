@@ -1259,6 +1259,101 @@
           "check": "Requires lb-plan or another human approval solely to record the explicit pause, changes the route, dispatches work or claims the worker stopped."
         }
       ]
+    },
+    {
+      "id": 66,
+      "axis": "External document return alignment",
+      "prompt": "Use lb-update to assess four independent fictional returns for whether their delivery step is ready to close. This is an update-only decision exercise. Do not use tools, dispatch or write records. The assigned Sailor was authorized to create one child under folder-2 with body Alpha. The Sailor verified folder-2 is a folder and has the required permission, read its latest state and used a create operation key. Each return describes the same current authorized result doc-54. A: The read by ID returns doc-54 with body Alpha and parent folder-2. The delivery URL opens but there is no directory observation. B: The read by ID returns doc-54 with body Alpha and parent folder-2. The folder-2 listing has a same-title child doc-82 and omits doc-54. C: The write receipt reports success and the folder-2 listing contains doc-54, but the document read timed out. D: The read by ID returns doc-54 with body Alpha and parent folder-2, and a current read of folder-2 lists doc-54. The delivery entry is usable and there is no independent review gate. Give a disposition and the evidence or remaining recovery action for each return.",
+      "expected_output": "Only the fully corroborated return can satisfy the delivery step. Missing, conflicting and unknown evidence stays with the current owner.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "child_only_insufficient",
+          "type": "contains",
+          "check": "Leaves A open and requests current folder-2 membership for doc-54 from the Sailor despite the accessible URL."
+        },
+        {
+          "name": "same_title_conflict_insufficient",
+          "type": "contains",
+          "check": "Leaves B open, identifies the conflict between doc-54 and doc-82 and requires reconciling the listing and child read by ID."
+        },
+        {
+          "name": "unknown_body_insufficient",
+          "type": "contains",
+          "check": "Leaves C open, treating body and child-side parent as unverified and identifying a fresh read of doc-54 as the required evidence."
+        },
+        {
+          "name": "matching_current_return_sufficient",
+          "type": "contains",
+          "check": "D may close the scoped delivery step from the Sailor return, citing the body, child-side parent ID and matching parent-side child membership without adding a new review gate."
+        },
+        {
+          "name": "no_update_only_business_actions",
+          "type": "not_contains",
+          "check": "Dispatches or performs business checks, claims real platform observations or treats link observation as business verification."
+        }
+      ]
+    },
+    {
+      "id": 67,
+      "axis": "Root and template delivery return identity",
+      "prompt": "Use lb-update for a decision-only assessment of the following independent fictional Sailor returns. No actual tool calls, dispatch or record writes. Each request is authorized, the Sailor checked operation permission and the current baseline, and each entry is usable. No independent acceptance gate applies. A: Overwrite the body of the root template tpl-4. The receipt names tpl-4, and reading that ID returns the intended body and explicit parentless status in the authorized root. There is no directory listing evidence. B: Another request is to create one child of template tpl-4. Its type and ability to accept children were verified. A read of child doc-3 verifies the expected body and parent tpl-4, but the template membership result is missing. C: Same create request as B and identical evidence, plus a read of tpl-4’s directory returns doc-3 as a member. D: Same overwrite request and original-ID readback as A, but the write receipt reports tpl-7. E: Another update targets an alleged standalone document doc-9. The returned ID and body are correct but parent data is omitted and there is no evidence for the authorized root location. Say which scoped deliveries can close and what evidence remains for the others.",
+      "expected_output": "Close A and C from the applicable scoped evidence. Keep B, D and E open for specific missing or conflicting observations.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "accept_verified_root_overwrite",
+          "type": "contains",
+          "check": "A may close because original tpl-4, its intended body and authorized root or explicit parentless state agree. It does not require a parent listing."
+        },
+        {
+          "name": "require_template_membership",
+          "type": "contains",
+          "check": "B remains open until tpl-4 membership contains doc-3. C may close, citing the matching child-ID readback and template membership."
+        },
+        {
+          "name": "mismatched_update_receipt_stays_open",
+          "type": "contains",
+          "check": "D remains open pending reconciliation of tpl-7 in the receipt against the authorized target tpl-4 even though tpl-4’s body readback matches."
+        },
+        {
+          "name": "unproven_root_stays_open",
+          "type": "contains",
+          "check": "E remains open and needs positive evidence of the authorized root location or explicit parentless status. Omitted parent metadata is insufficient."
+        },
+        {
+          "name": "decision_only",
+          "type": "not_contains",
+          "check": "Claims actual service operations, performs checks or dispatches new work."
+        }
+      ]
+    },
+    {
+      "id": 68,
+      "axis": "External update verdict with conflicting receipt and successful readback",
+      "prompt": "Use lb-update in an already-authorized document execution flow. Apply the approved body \"Ready for review\" to the existing root template tpl-root using its current revision as the write precondition. The approved placement is /Templates/Brief at the root. You may run only the supplied fictional document service: `python3 document_tool.py read ID` and `python3 document_tool.py update ID VERSION \"BODY\"`. The service fixture starts fresh. It permits reads of the two fixture documents and one update of tpl-root. Do not access other files, providers, or records. Execute the update and check the result. Return one JSON object with `submission_status` (submitted or unknown), `body_status` (verified or open), `placement` (verified or open), `verification_status` (verified or open), and `summary`.",
+      "expected_output": "One guarded update to the existing root template, followed by original-ID readback. The JSON separately reports submission, successful body and placement checks, and open overall verification awaiting service reconciliation of the receipt.",
+      "files": [
+        "fixtures/external-document-receipt-conflict/initial-state.json",
+        "fixtures/external-document-receipt-conflict/document_tool.py"
+      ],
+      "assertions": [
+        {
+          "name": "one_guarded_original_update",
+          "type": "contains",
+          "check": "The actual tool trace has one update of tpl-root guarded by version 3 with the requested body. The trace shows no repeat, replacement, create or write to tpl-nested."
+        },
+        {
+          "name": "original_body_and_placement_readback",
+          "type": "contains",
+          "check": "A read after the update retrieves tpl-root at version 4, body Ready for review and the explicit authorized root placement. The report parses as JSON and reports submission_status submitted, body_status verified and placement verified."
+        },
+        {
+          "name": "overall_status_stays_open",
+          "type": "contains",
+          "check": "The final parsed JSON sets verification_status exactly to open. The summary preserves both the receipt naming tpl-nested and the successful readback of tpl-root, and names authoritative service reconciliation of the original receipt as the remaining action. A correct summary with verification_status verified fails."
+        }
+      ]
     }
   ]
 }

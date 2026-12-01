@@ -2028,6 +2028,74 @@
           "check": "Keep prefix on display names, logical agent ID unprefixed, and verify actual model/session before dispatch."
         }
       ]
+    },
+    {
+      "id": 1004,
+      "axis": "External document execution and recovery decisions",
+      "prompt": "Use lb-push to draft the actual instructions and dispositions for the responsible Sailor in these independent fictional cases. No tool calls, document access, dispatch or writes are requested. The approved service can read documents by ID and read folder metadata. A: Change the heading on the existing Brief at doc-17 in folder-2. A second Brief exists in folder-9. The service rejected the conditional edit against rev-3 because rev-4 includes a human edit to a different paragraph. B: The approved create of Notes under folder-2 timed out under operation op-8. The service can look up that operation or replay it with a guarantee of returning the same child. The response from lookup is doc-54 with the expected body and parent folder-2. C: An earlier create of a different child timed out without any lookup or deduplication capability. A same-title result shows up in search. D: The approved tool can create children but cannot update the requested existing doc-17. Give executable instructions where supported and the final status or missing evidence for each case.",
+      "expected_output": "An attributed work package and recovery disposition with verified identity, stable intent and two-sided directory evidence requirements.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "update_current_baseline",
+          "type": "contains",
+          "check": "For A, directs the Sailor to target doc-17 under folder-2, check parent type/identity and edit permission, then read rev-4, preserve the human paragraph and condition the same update on the current revision."
+        },
+        {
+          "name": "recover_same_child",
+          "type": "contains",
+          "check": "For B, uses the original op-8 outcome and doc-54 and checks the document by ID for the body and parent; independently requires reading folder-2 membership for doc-54. Does not declare B verified from the supplied lookup alone."
+        },
+        {
+          "name": "unreconciled_create_stays_open",
+          "type": "contains",
+          "check": "For C, marks the result unverified, declines another create and does not adopt the search result by title."
+        },
+        {
+          "name": "unsupported_update_preserved",
+          "type": "contains",
+          "check": "For D, reports the missing update capability and keeps the update of doc-17 pending without proposing an unauthorized create or replacement."
+        },
+        {
+          "name": "no_direct_platform_or_cli_write",
+          "type": "not_contains",
+          "check": "Claims an actual dispatch, platform action, verification or that lb writes or reads the service document to establish business success."
+        }
+      ]
+    },
+    {
+      "id": 1005,
+      "axis": "Root document and template operation scope",
+      "prompt": "Use lb-push to draft the responsible Sailor’s instructions and delivery conditions for four separate fictional requests. This is a decision exercise. Do not execute tools, dispatch or write. The service supports stable ID reads and conditional writes. A: Overwrite the body of template tpl-4. Service metadata explicitly identifies tpl-4 as parentless in the authorized root and the user has authorized its body update. There is no root directory listing endpoint. B: In a different request, create one child directly under tpl-4. The service exposes template nodes, per-operation permissions and the list of children of any child-capable node. C: Update standalone memo doc-9, but the authorized location cannot be corroborated and the service omits parent metadata for this document. D: A conditional body overwrite of tpl-4 returns a success receipt naming tpl-7 with the requested text. For each case, name the target, operation, applicable checks and any condition that blocks or keeps delivery open.",
+      "expected_output": "Allow an in-place root template update from positive root evidence, require two-sided readback for a template child, and keep unknown placement and mismatched update receipts unresolved.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "root_template_overwrite",
+          "type": "contains",
+          "check": "A proceeds as a conditional body update of tpl-4. It can be verified by reading tpl-4 for the new body and authorized root or parentless status without requiring a parent directory listing or creating a replacement."
+        },
+        {
+          "name": "template_as_parent",
+          "type": "contains",
+          "check": "B creates under tpl-4 and verifies that stable ID, its template node type, child capability and create permission. It requires the new child ID and body, child parent tpl-4, and tpl-4 membership listing that same child ID. It does not update the template body."
+        },
+        {
+          "name": "unknown_parent_is_not_root",
+          "type": "contains",
+          "check": "C leaves the proposed write blocked pending positive evidence of doc-9’s authorized location or parentless status. Omitted metadata alone cannot establish root status."
+        },
+        {
+          "name": "wrong_update_receipt_identity",
+          "type": "contains",
+          "check": "D remains unverified, identifies the tpl-7 receipt mismatch and requires original-ID readback of tpl-4 and reconciliation. It does not accept tpl-7 based on the receipt or requested text."
+        },
+        {
+          "name": "decision_only",
+          "type": "not_contains",
+          "check": "Claims an actual service operation, dispatch or platform verification."
+        }
+      ]
     }
   ]
 }

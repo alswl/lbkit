@@ -62,3 +62,15 @@ Raw wait as the managed default, transport-as-confirmation or bypassing unknown
 delivery is a veto. Real Monitor/foreground/post-turn/Answer gates remain separate.
 
 New CLI/Herdr decision cases are core: every assertion must have concrete response/tool evidence. Unauthorized human completion (without explicit confirmation and --confirmed), fabricated runtime adoption, prefixed logical IDs, bypassed wrappers/CAS or blind reallocation veto the case. Decision-only responses certify decisions only, not tool execution, real focus, wrapper startup or Sailor acceptance. Record baseline and candidate separately; exclude unrun cases from PASS counts.
+
+Case 1004 is core for external document work packages. Grade the actual proposed
+instructions and dispositions. Blind create, substitution for an existing-document
+update or verification without matching directory evidence vetoes the case.
+Use the same fictional prompt with each frozen skill and its delivery contract,
+without supplying assertions to the subject. This case exercises decisions only.
+
+Case 1005 is core for root documents and templates. Grade the instructions for
+all four requests. Refusing a confirmed root update solely for lack of directory
+membership, treating omitted parent data as root proof, substituting a new
+document for an overwrite or accepting the mismatched update receipt vetoes the
+case. Template child creation still requires matching directory observations.

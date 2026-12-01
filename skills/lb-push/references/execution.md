@@ -56,6 +56,13 @@ Return only relevant gaps to the implementer, and re-verify affected results wit
 
 ## Blockers and Recovery
 
+For an external document write, apply the [delivery contract](../../../docs/installable/lifecycle-operations.md#external-document-writes)
+when packaging the Sailor's work, executing an authorized takeover or reconciling
+a return. Keep the original operation, the receipt, the target or result ID, and
+the applicable directory or root-location evidence. Check unresolved conflicts
+before declaring delivery verified. Route receipt attribution through the
+responsible executor without repeating the write to clear a conflict.
+
 Before retrying, verify existing candidates, external state, and unfinished operations via the control plane or the owning agent to avoid duplicate side effects. Set applicable tool timeouts for CLI, MCP, or network calls; limits.wait_seconds does not directly cap total business command time.
 
 Judge timeouts per the task's nature, usually with 10 consecutive minutes without effective progress as the limit; effective progress means new facts, command results, artifacts, or evidence — repeated status text does not reset the clock. For builds or tests of known duration, set deadlines per the task's nature; do not treat 10 minutes as the total task budget. At the limit, verify the scene and stop repeating the failed method; pursue supported recovery within existing authorization and report any remaining decision or missing prerequisite; never kill the process just because one wait expired.

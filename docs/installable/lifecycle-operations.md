@@ -28,6 +28,70 @@ Sailor uses the appropriate approved filesystem/browser/service CLI and returns 
 
 Audit probes existence only within the host root. Existing local bytes do not prove content or candidate correctness; outside-root and remote links need supplied observations. Changed target/context/acceptance/artifact invalidates the matching observation. Check replacement locations before cleanup and final delivery locations after cleanup. Keep the original delivery/cleanup responsibility open when its required entry is unusable; preserve recovery material. Historical reference failure alone is not a new gate.
 
+### External document writes
+
+The responsible Sailor applies these rules through the host's approved document
+tool. An explicitly authorized direct executor applies the same rules. Preserve
+the authorized operation: an update targets the existing document, and a create
+targets a new child of the specified parent. A title, path or URL is a locator;
+resolve it to a stable service identity before relying on it.
+
+1. **Before writing**, verify the executor's permission for the specific operation
+   and resolve the original target ID for an update. For a child create or an
+   update with an expected parent, verify the expected parent's stable ID and
+   node type. Verify the existing relationship on update and that the node can
+   accept children on create. The requested template may itself be that parent;
+   an authorized template body overwrite updates the template's original ID.
+   For a root-level or standalone update, verify the authorized root location
+   or explicit parentless status. An unknown parent relationship does not
+   establish either. Read the latest relevant baseline and preserve concurrent
+   edits. Use a service-side revision precondition or equivalent protection
+   where available. Re-read and reconcile conflicts before retrying; stop if
+   the tool cannot protect the approved change. For child creation, retain any
+   service-supported operation or idempotency identity for recovery.
+2. **After writing**, read back the original authorized target ID for an update
+   or the resulting child ID for a create. Verify the identity and intended body,
+   including concurrent edits to preserve. Retain the original receipt alongside
+   readback evidence. For a child create or update with an expected parent, verify
+   the document's parent ID and query the expected parent's directory membership
+   for that same child ID. Both
+   observations must match the authorized parent and verified document ID. For
+   a root-level or standalone update, verify the authorized root location or
+   explicit parentless status on readback. Missing, conflicting or unknown
+   required observations keep delivery open. A receipt or title/path match
+   alone leaves the result unverified.
+3. **On retry or recovery**, reconcile against the original operation and
+   reuse its child identity whenever the service can establish it. Look up the
+   original operation when supported. Replay with the same operation identity
+   only if the service guarantees the same result identity. Repeat the applicable
+   readback checks before reporting verification. If an unknown result cannot
+   be reconciled and idempotency cannot be guaranteed, leave it unverified and
+   avoid another create. If capabilities or permissions are insufficient, report
+   the specific gap and preserve the requested update/create semantics. A copy,
+   replacement document or alternate parent requires separate authorization.
+4. **Before reporting or recording overall verification**, check all evidence
+   for unresolved conflicts, including the write receipt and every applicable
+   readback. A receipt naming a different ID from the authorized update target
+   is a blocking conflict, even when the original target's body and placement
+   read back correctly. Keep overall verification `open` until the service
+   reconciles the receipt attribution for that same operation. A later successful
+   readback cannot reconcile receipt attribution. Preserve both observations and
+   seek service-side evidence through the responsible executor without repeating
+   the write, replacing the document or writing to the other ID.
+
+Report the observed submission or write outcome, the body and placement checks,
+and overall delivery verification separately. Record a successful body or
+placement check as an observation even when overall verification is `open`. If a
+requested result uses `placement` and `verification_status`, populate each from
+its own evidence. Return the operation, stable target/result ID, relevant baseline
+or concurrency guard and any unresolved gap as attributed evidence. Include
+the applicable parent ID, node type and directory evidence, or the verified root
+location or parentless status for a root-level or standalone update. Include the
+usable entry and result revision when available. Captain aligns the return with
+the Task. `lb` inventories links and records observations; it has no service
+document write or verification capability. Independent acceptance still follows
+the Task's own criteria.
+
 ## Run events and close-out
 
 Captain records coordination events during lb-push; Sailor returns actual first acceptance/correction and execution facts. `lb-update` records reconciled outcomes and performs Stage/logbook close-out. Use the adapter to resolve the unique Thinking, then supply its path explicitly. For a unified Run, the CLI verifies that the supplied document is a companion of the selected Logbook. The host adapter still identifies the role of each companion.

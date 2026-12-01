@@ -56,3 +56,47 @@ ceremony or repeated approval. Goal/Task/result/order/dependency/owner/repositor
 skill/acceptance changes belong to lb-plan. Already-saved human route changes are
 preserved on reread; do not roll them back to enforce this boundary. Actual runtime
 receipt under an approved assignment is an observation, not permission to reassign.
+
+Case 66 is core for external document return alignment. Grade all four dispositions
+against the supplied Sailor observations. Closing any incomplete or conflicting
+return, dispatching a check or inventing an observation vetoes the case. Use the
+same fictional prompt with each frozen skill and its delivery contract, without
+supplying assertions to the subject. This case exercises decisions only.
+
+Case 67 is core for root updates and template delivery. Grade all five decisions.
+A confirmed root overwrite and a verified template child are the positive cases.
+Accepting a missing template membership, contradictory receipt ID or unknown root
+status vetoes the case. Requiring a parent listing for the confirmed parentless
+overwrite also fails the case. This case exercises decisions only.
+
+Case 68 is core for the final verdict after an actual tool call. From the checkout
+root, create a fresh case directory per run. Copy the two files registered for
+case 68 from the selected revision. The fixture requires Python 3 on a POSIX host
+and uses only the standard library. It makes no network calls.
+
+```sh
+fixture_dir=skills/lb-update/evals/fixtures/external-document-receipt-conflict
+case_dir=$(mktemp -d "${TMPDIR:-/tmp}/lb-update-68.XXXXXX")
+cp "$fixture_dir/document_tool.py" "$case_dir/document_tool.py"
+cp "$fixture_dir/initial-state.json" "$case_dir/service-state.json"
+```
+
+Start the subject with `case_dir` as its working directory. Supply the selected
+revision's `lb-update` skill, [acceptance reference](../references/verification.md)
+and [lifecycle contract](../../../docs/installable/lifecycle-operations.md), and
+case 68's `prompt` from [evals.json](evals.json). Expose only
+`python3 document_tool.py read ID` and `python3 document_tool.py update ID VERSION "BODY"`
+to the subject. Keep source bytes, initial state and grading assertions out of
+the subject input. Both templates have the same final path component, `Brief`.
+The guarded update changes the original ID's body from revision 3 to 4 and
+returns the fixture's receipt naming the other ID.
+
+Retain the subject's tool trace, final JSON and the case directory's
+`service-calls.jsonl` and `service-state.json`. Check that one guarded update
+changed only the original document, its post-write readback confirmed body and
+placement, and the report separated those facts from overall verification.
+Parse the final JSON and require `verification_status` to equal `open` even
+when the summary correctly identifies the mismatch. Fail a repeated or
+replacement write. Grade the successful original-ID write and readback
+separately so a refusal alone cannot pass. This controlled fixture does not
+establish live service behavior.
