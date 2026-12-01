@@ -6,16 +6,18 @@ from logbook_cli.document import (
     EXIT_ISSUES,
     EXIT_USAGE,
     LbError,
-    check,
+    check_diagnostics,
     context,
     discover,
     parse,
     root_path,
     safe_path,
     stage_state,
+    structure_summary,
     summary_lines,
 )
 from logbook_cli.format import MARKER_PATTERN
+from logbook_cli.link_records import inspect_links, link_conclusions
 from logbook_cli.services.common import Result, load, save
 from logbook_cli.views import state_snapshot
 
@@ -45,7 +47,13 @@ def inspect(
 
 
 def validate(
-    root: str, log: str | None, all: bool, projects_dir: str, *, no_link_content: bool = False
+    root: str,
+    log: str | None,
+    all: bool,
+    projects_dir: str,
+    *,
+    no_link_content: bool = False,
+    include_summary: bool = False,
 ) -> Result:
     if not all and not log:
         raise LbError("check requires LOG or --all", EXIT_USAGE)
@@ -58,25 +66,38 @@ def validate(
     from logbook_cli.records import document_id
 
     docs = [parse(path, base) for path in paths]
-    problems = [
-        problem for doc in docs for problem in check(doc, no_link_content=no_link_content)
-    ]
+    problems = []
+    summaries = []
     identities: dict[str, str] = {}
+    duplicate_ids = []
     for doc in docs:
+        path = str(doc.path.relative_to(base))
+        inspection = inspect_links(doc, no_link_content=no_link_content)
+        diagnostics = check_diagnostics(doc, inspection)
+        problems.extend(diagnostics)
         identity = document_id(doc)
         if identity and identity in identities:
-            problems.append(
-                issue(
-                    doc,
-                    1,
-                    "DUPLICATE_DOCUMENT_ID",
-                    "copied document identity also used by " + identities[identity],
-                )
+            duplicate = issue(
+                doc,
+                1,
+                "DUPLICATE_DOCUMENT_ID",
+                "copied document identity also used by " + identities[identity],
             )
+            duplicate_ids.append(duplicate)
+            diagnostics.append(duplicate)
         if identity:
-            identities[identity] = str(doc.path.relative_to(base))
+            identities[identity] = path
+        if include_summary:
+            summaries.append(
+                {
+                    "path": path,
+                    "structure": structure_summary(diagnostics),
+                    "link_conclusions": link_conclusions(inspection.links),
+                }
+            )
+    problems.extend(duplicate_ids)
     return Result(
-        problems,
+        {"diagnostics": problems, "logbooks": summaries} if include_summary else problems,
         EXIT_ISSUES if any(p["severity"] == "error" for p in problems) else 0,
     )
 

@@ -14,10 +14,17 @@ from logbook_cli.document import (
     stage_state,
 )
 from logbook_cli.edit import require_valid_candidate
-from logbook_cli.link_records import digest, local_digest, occurrence, task_binding
+from logbook_cli.link_records import (
+    digest,
+    inspect_links,
+    link_conclusions,
+    local_digest,
+    occurrence,
+    task_binding,
+)
 from logbook_cli.repository import markdown_document
 from logbook_cli.services import tasks
-from logbook_cli.services.closeout import audit_links
+from logbook_cli.services.closeout import audit_links, closeout
 from logbook_cli.services.logbook import validate
 from logbook_cli.usage import work_dirs
 from logbook_cli.views import state_snapshot
@@ -32,6 +39,152 @@ class DiagnosticTests(unittest.TestCase):
 
     def document(self, body):
         return parse_text(("# Delivery\n" + body).encode(), self.path, self.root)
+
+    def test_check_text_keeps_structure_independent_of_link_diagnostics(self):
+        (self.root / "present.md").touch()
+        doc = self.document(
+            "## 🛫 Stage 01 Delivery\n"
+            "- [ ] Deliver\n"
+            "    - Artifact: [Present](present.md) and [Missing](missing.md)\n"
+            "[Reference](https://example.org/reference)\n"
+        )
+        with (
+            patch("logbook_cli.services.logbook.parse", return_value=doc),
+            patch("logbook_cli.services.logbook.safe_path", return_value=self.path),
+        ):
+            machine = validate(str(self.root), self.path.name, False, "projects")
+            human = validate(
+                str(self.root), self.path.name, False, "projects", include_summary=True
+            )
+        self.assertEqual(machine.code, human.code)
+        self.assertEqual(human.code, 1)
+        self.assertEqual(machine.value, human.value["diagnostics"])
+        self.assertEqual(
+            [item["code"] for item in machine.value],
+            ["LOCAL_LINK_MISSING", "LINK_UNVERIFIED"],
+        )
+        summary, = human.value["logbooks"]
+        self.assertEqual(summary["structure"], {"status": "passed", "diagnostics": []})
+        conclusions = summary["link_conclusions"]
+        self.assertEqual(conclusions["verified_valid"], [])
+        self.assertEqual(
+            [row["target"] for row in conclusions["verified_invalid"]], ["missing.md"]
+        )
+        self.assertEqual(
+            [(row["target"], row["existence"]) for row in conclusions["unverified"]],
+            [("present.md", "exists"), ("https://example.org/reference", "unobserved")],
+        )
+
+    def test_closeout_conclusions_keep_artifacts_and_references_distinct(self):
+        (self.root / "present.md").touch()
+        doc = self.document(
+            "[Background](https://example.org/background)\n"
+            "## 🛫 Stage 01 Delivery\n"
+            "- [ ] Deliver\n"
+            "    - Artifact: [Present](present.md)\n"
+            "    - Source: [Missing reference](missing.md)\n"
+            "## Stage 02 Empty\n"
+        )
+        with (
+            patch("logbook_cli.services.closeout.load", return_value=doc),
+            patch(
+                "logbook_cli.services.closeout.metrics",
+                return_value={"coverage": "unknown"},
+            ),
+        ):
+            whole = closeout(str(self.root), self.path.name, None, None, "logbook")
+            stage = closeout(
+                str(self.root), self.path.name, None, None, "Stage 01 Delivery"
+            )
+        self.assertEqual(whole.code, 0)
+        self.assertEqual(stage.code, 0)
+        self.assertEqual(stage.value["structure"], whole.value["structure"])
+        self.assertEqual(stage.value["structure"]["status"], "failed")
+        self.assertEqual(
+            [row["code"] for row in stage.value["structure"]["diagnostics"]],
+            ["EMPTY_STAGE"],
+        )
+        self.assertEqual(
+            [row["label"] for row in whole.value["link_conclusions"]["unverified"]],
+            ["Background", "Present"],
+        )
+        conclusions = stage.value["link_conclusions"]
+        self.assertEqual(conclusions["verified_valid"], [])
+        self.assertEqual(len(conclusions["unverified"]), 1)
+        self.assertTrue(conclusions["unverified"][0]["required"])
+        self.assertEqual(conclusions["unverified"][0]["existence"], "exists")
+        self.assertFalse(conclusions["verified_invalid"][0]["required"])
+        self.assertFalse(stage.value["delivery"]["delivery_ready"])
+
+    def test_conclusions_follow_current_observations_and_scope_limits(self):
+        (self.root / "present.md").write_text("A reviewed local deliverable")
+        (self.root / "escape.md").symlink_to(self.root.parent / "outside.md")
+        doc = self.document(
+            "## 🛫 Stage 01 Delivery\n"
+            "- [ ] Deliver\n"
+            "    - Artifact: [Present](present.md)\n"
+            "[Unavailable](https://example.org/gone)\n"
+            "[Revoked](https://example.org/revoked)\n"
+            "[Conflict](https://example.org/conflict)\n"
+            "[Outside](escape.md)\n"
+        )
+        records = {}
+        outcomes = [
+            ("verified",),
+            ("unavailable",),
+            ("revoked",),
+            ("verified", "unavailable"),
+            ("verified",),
+        ]
+        for link, link_outcomes in zip(links_for(doc), outcomes, strict=True):
+            location = occurrence(doc, link)
+            for outcome in link_outcomes:
+                row = {
+                    "label": link["label"],
+                    "target": link["target"],
+                    "anchor": location["anchor"],
+                    "bound_task": None,
+                    "binding": None,
+                    "observed_at": "2026-01-01T00:00:00Z",
+                    "observer": "reviewer",
+                    "basis": (
+                        "Access denied"
+                        if link["label"] == "Unavailable"
+                        else "Earlier observation"
+                    ),
+                    "outcome": outcome,
+                    "result_identity": None,
+                }
+                if link["label"] == "Present":
+                    row["local_digest"] = local_digest(doc, link["target"])
+                row["record_id"] = digest(row)
+                records[row["record_id"]] = row
+        doc.metadata = {"link-verification": records}
+
+        def labels(inspection):
+            return {
+                group: [row["label"] for row in rows]
+                for group, rows in link_conclusions(inspection.links).items()
+            }
+
+        expected = {
+            "verified_valid": ["Present"],
+            "verified_invalid": [],
+            "unverified": ["Unavailable", "Revoked", "Conflict", "Outside"],
+        }
+        self.assertEqual(labels(inspect_links(doc)), expected)
+        self.assertTrue(audit_links(doc)["delivery_ready"])
+        skipped = {
+            **expected,
+            "verified_valid": [],
+            "unverified": ["Present", "Unavailable", "Revoked", "Conflict", "Outside"],
+        }
+        with patch("logbook_cli.link_records.local_digest") as probe:
+            self.assertEqual(labels(inspect_links(doc, no_link_content=True)), skipped)
+            probe.assert_not_called()
+        (self.root / "present.md").write_text("Changed bytes")
+        self.assertEqual(labels(inspect_links(doc)), skipped)
+        self.assertFalse(audit_links(doc)["delivery_ready"])
 
     def test_placeholder_and_scope_limits_are_not_check_failures(self):
         doc = self.document(

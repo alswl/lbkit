@@ -28,6 +28,7 @@ from logbook_cli.format import (
     split_marker,
     task_metadata,
 )
+from logbook_cli.link_records import LINK_CONTENT_SKIPPED, LinkInspection, inspect_links
 from logbook_cli.models import (
     Field,
     Stage,
@@ -728,6 +729,10 @@ def resolve_link_target(
 
 
 def check(doc: Document, *, no_link_content: bool = False) -> list[dict]:
+    return check_diagnostics(doc, inspect_links(doc, no_link_content=no_link_content))
+
+
+def check_diagnostics(doc: Document, inspection: LinkInspection) -> list[dict]:
     issues = []
     h1 = h1_count(doc)
     if h1 != 1:
@@ -847,20 +852,9 @@ def check(doc: Document, *, no_link_content: bool = False) -> list[dict]:
         )
     except LbError as exc:
         issues.append(issue(doc, 1, "TASK_STATE_INVALID", exc.message))
-    from logbook_cli.link_records import (
-        LINK_CONTENT_SKIPPED,
-        observations,
-        verified_lines,
-    )
-
-    all_links = links_for(doc)
-    verification_records, metadata_errors = observations(
-        doc, all_links, no_link_content=no_link_content
-    )
-    verified_links = verified_lines(verification_records)
     skipped_links = {
         (row["line"], row["label"], row["target"])
-        for row in verification_records
+        for row in inspection.records
         if row["invalidation_reason"] == LINK_CONTENT_SKIPPED
     }
     state_path = str(doc.state_path.relative_to(doc.root))
@@ -869,14 +863,11 @@ def check(doc: Document, *, no_link_content: bool = False) -> list[dict]:
             **issue(doc, 1, "LINK_VERIFICATION_INVALID", error["reason"]),
             "path": state_path,
         }
-        for error in metadata_errors
+        for error in inspection.errors
     )
-    for link in all_links:
-        state, _ = resolve_link_target(doc.root, doc.path, link["target"])
-        if (
-            state == "external"
-            and (link["line"], link["label"], link["target"]) not in verified_links
-        ):
+    for link in inspection.links:
+        existence = link["existence"]
+        if existence == "unobserved" and link["outcome"] != "verified":
             issues.append(
                 issue(
                     doc,
@@ -894,8 +885,10 @@ def check(doc: Document, *, no_link_content: bool = False) -> list[dict]:
                     f"{LINK_CONTENT_SKIPPED}: {link['target']}",
                 )
             )
-        elif state in {"outside", "unreadable"}:
-            reason = "outside root" if state == "outside" else "could not be inspected"
+        elif existence in {"outside-root", "unreadable"}:
+            reason = (
+                "outside root" if existence == "outside-root" else "could not be inspected"
+            )
             issues.append(
                 issue(
                     doc,
@@ -904,7 +897,7 @@ def check(doc: Document, *, no_link_content: bool = False) -> list[dict]:
                     f"local link {reason}: {link['target']}",
                 )
             )
-        elif state == "missing":
+        elif existence == "missing":
             issues.append(
                 issue(
                     doc,
@@ -926,6 +919,16 @@ def check(doc: Document, *, no_link_content: bool = False) -> list[dict]:
             )
     issues.extend(directory_issues(doc))
     return issues
+
+
+def structure_summary(diagnostics: list[dict]) -> dict:
+    issues = [
+        row
+        for row in diagnostics
+        if row["category"] == "structural_error"
+        and row["code"] != "LINK_VERIFICATION_INVALID"
+    ]
+    return {"status": "failed" if issues else "passed", "diagnostics": issues}
 
 
 def directory_issues(doc: Document) -> list[dict]:

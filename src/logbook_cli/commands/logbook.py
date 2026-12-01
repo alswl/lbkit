@@ -58,7 +58,12 @@ def check(
 ) -> None:
     finish(
         logbook.validate(
-            resolve_root(root), log, all, projects_dir, no_link_content=no_link_content
+            resolve_root(root),
+            log,
+            all,
+            projects_dir,
+            no_link_content=no_link_content,
+            include_summary=not json,
         ),
         json,
         "check",

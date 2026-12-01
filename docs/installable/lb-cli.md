@@ -325,8 +325,14 @@ Paths resolve symlinks on both read and write, and targets must still lie inside
 ## Checks, Status, and Limits
 
 Each `log check` diagnostic includes `path`, `line`, `code`, `message`, `category`
-and `severity` in JSON. Text output also shows the category and severity. Exit 1
-means at least one `error` and exit 0 allows any number of `notice` diagnostics.
+and `severity` in JSON. `log check --json` returns the diagnostic array. Text
+output shows the same diagnostics, followed by a structure result and three
+link lists for each checked Logbook. Structure passes when there are no
+structural diagnostics about the Logbook. Status and link findings are
+independent, so a structure pass can accompany unverified or invalid links.
+Invalid link observation records retain their existing diagnostic and affect
+the check exit code independently of structure. Exit 1 means at least one
+`error` and exit 0 allows any number of `notice` diagnostics.
 Exit 2 is a command parameter error, 3 is path/read refusal, and 4 is concurrency
 or write-protection refusal.
 
@@ -335,10 +341,28 @@ or write-protection refusal.
 | `structural_error` | `error` | `EMPTY_STAGE`, `INVALID_STAGE_PLACEHOLDER`, `UNKNOWN_TASK_STATE` |
 | `status` | `error` | `STAGE_EMOJI`, `SKIPPED_EXPLICIT`, `PREFLIGHT_BLOCKER` |
 | `broken_link` | `error` | `LOCAL_LINK_MISSING` for an in-root path confirmed missing |
-| `verification_limit` | `notice` | `LINK_UNVERIFIED` for external links without an applicable verified observation, `LOCAL_LINK_UNVERIFIED` for out-of-root or unreadable paths |
+| `verification_limit` | `notice` | `LINK_UNVERIFIED` for external links without an applicable verified observation, `LOCAL_LINK_UNVERIFIED` for out-of-root or unreadable paths, `LOCAL_LINK_CONTENT_UNCHECKED` for skipped local digest checks |
 | `stage_placeholder` | `notice` | `STAGE_PLACEHOLDER` for a [declared empty delivery Stage](logbook-format.md#status-and-links) |
 
+Check includes all visible link occurrences. Text check and closeout use the
+same three conclusions:
+
+- **Verified valid** (`verified_valid`) requires a current applicable
+  `verified` observation.
+- **Verified invalid** (`verified_invalid`) means an in-root path was confirmed
+  missing. This establishes a path failure only.
+- **Not checked / unverified** (`unverified`) covers links without applicable
+  conclusive evidence, including existence-only paths, skipped digest checks with no
+  other applicable observation, out-of-root or unreadable paths, revoked or
+  conflicting observations, and recorded `unavailable` outcomes without a
+  confirmed missing path. An `unavailable` outcome may reflect an access
+  failure. The recorded outcome remains visible and the free-text basis is
+  displayed as evidence in the JSON inventory.
+
 Checks run offline. Local link checks cover path existence within the root.
+An existing path gives `existence: "exists"`; it provides no evidence about
+its contents, fragment, or result identity. External links are never fetched,
+and an out-of-root target is never probed.
 Internal structural checks and edit previews skip link content and treat unchecked content as advisory.
 By default, an otherwise applicable local link observation with a stored digest
 also rechecks the target bytes. For structure-only reads use
@@ -353,10 +377,9 @@ integrity checks retain their own behavior. If an installed CLI lacks the option
 use available `log route` structure and the Logbook source, and report partial
 coverage. The current `log state` skips local link content. Older builds may
 hash link targets when deriving state through context, so use that fallback
-only on a build known to skip the reads. Default context and check may read
-link target bytes.
-External and out-of-root link notices leave availability unknown. Keep run
-identity links in the Logbook even when they have no applicable verification.
+only on a build known to skip the reads. Default context, check and closeout
+may read in-root target bytes to recheck a stored digest. Keep run identity
+links in the Logbook even when they have no applicable verification.
 
 ## The 🔮 preflight gate
 
@@ -449,9 +472,11 @@ Captain aligns the return, and the CLI records the supplied facts.
 The observation write command applies to legacy document sidecars only. The
 semantic occurrence excludes checkbox state and physical line number.
 Source/Acceptance/Artifact snapshots bind task applicability. Changed
-target, label, context or bound values invalidate old observations. Latest
-failure, revocation or equal-time conflicting observations leave the link
-unverified. Check suppresses `LINK_UNVERIFIED` only for the eligible occurrence.
+target, label, context or bound values invalidate old observations. The latest
+applicable observations determine the recorded outcome for the current link.
+Without a confirmed missing path, an `unavailable` outcome, revocation or
+equal-time conflict yields an unverified conclusion. Check suppresses
+`LINK_UNVERIFIED` only for an eligible occurrence with a verified outcome.
 Arguments and time use exit 2, path errors 3, and stale, ambiguous or unsafe
 writes 4. Legacy writes carry CAS and dry-run writes zero bytes.
 
