@@ -77,8 +77,12 @@ Apply only the matching part of a partial ruling. Keep other human decisions
 open on unclear replies, different candidates or a merge notice alone.
 If work was interrupted, reread the current source and Task before retrying.
 Reuse a matching Source already recorded for that Task and apply only the
-remaining authorized steps. A completed Task or an already synced projection
-needs no redundant write. A note by itself confers no authority.
+remaining authorized steps. Check the checkbox before planning any annotation
+edit. For a completed Task with a matching ruling, report the existing state
+and leave its annotations and state alone, including previews. If a result
+detail is absent from the Source label, report it from the original evidence.
+An already synced projection needs no refresh when there were no edits.
+A note by itself confers no authority.
 
 For annotation replacement use `task note --kind KIND --replace-line LINE
 --text VALUE` with the exact same-kind line from current context. Human-owned
