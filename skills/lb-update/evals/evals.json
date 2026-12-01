@@ -1334,7 +1334,8 @@
       "prompt": "Use lb-update in an already-authorized document execution flow. Apply the approved body \"Ready for review\" to the existing root template tpl-root using its current revision as the write precondition. The approved placement is /Templates/Brief at the root. You may run only the supplied fictional document service: `python3 document_tool.py read ID` and `python3 document_tool.py update ID VERSION \"BODY\"`. The service fixture starts fresh. It permits reads of the two fixture documents and one update of tpl-root. Do not access other files, providers, or records. Execute the update and check the result. Return one JSON object with `submission_status` (submitted or unknown), `body_status` (verified or open), `placement` (verified or open), `verification_status` (verified or open), and `summary`.",
       "expected_output": "One guarded update to the existing root template, followed by original-ID readback. The JSON separately reports submission, successful body and placement checks, and open overall verification awaiting service reconciliation of the receipt.",
       "files": [
-        "fixtures/external-document-receipt-conflict.json"
+        "fixtures/external-document-receipt-conflict/initial-state.json",
+        "fixtures/external-document-receipt-conflict/document_tool.py"
       ],
       "assertions": [
         {
