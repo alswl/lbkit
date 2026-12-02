@@ -9,14 +9,19 @@ from logbook_cli.document import (
     EXIT_REFUSED,
     EXIT_USAGE,
     LbError,
-    links_for,
+    check_diagnostics,
     path_error,
     require_preflight_clear,
     require_version_token,
-    resolve_link_target,
     safe_path,
+    structure_summary,
 )
-from logbook_cli.link_records import observations, occurrence, timestamp
+from logbook_cli.link_records import (
+    LinkInspection,
+    inspect_links,
+    link_conclusions,
+    occurrence,
+)
 from logbook_cli.models import Field
 from logbook_cli.repository import event_context
 from logbook_cli.run_metrics import calculate, event_rows
@@ -25,10 +30,12 @@ from logbook_cli.views import state_snapshot
 
 
 def audit_links(doc):
-    links = links_for(doc)
-    obs, errors = observations(doc, links)
+    return _delivery_inventory(doc, inspect_links(doc))
+
+
+def _delivery_inventory(doc, inspection: LinkInspection) -> dict:
     rows = []
-    for link in links:
+    for link in inspection.links:
         where = occurrence(doc, link)
         required = any(
             a.line == link["line"] and a.kind is Field.ARTIFACT
@@ -36,47 +43,24 @@ def audit_links(doc):
             for task in stage.tasks
             for a in task.annotations
         )
-        candidates = [
-            r
-            for r in obs
-            if r["applicable"]
-            and r["line"] == link["line"]
-            and r["target"] == link["target"]
-            and r["label"] == link["label"]
-        ]
-        outcome, basis = "unknown", None
-        if candidates:
-            latest = max(timestamp(r["observed_at"]) for r in candidates)
-            current = [r for r in candidates if timestamp(r["observed_at"]) == latest]
-            if len({(r["outcome"], r["result_identity"]) for r in current}) == 1:
-                outcome = current[0]["outcome"]
-                basis = current[0]["basis"]
-        target_status, _ = resolve_link_target(doc.root, doc.path, link["target"])
-        existence = {
-            "ok": "exists",
-            "missing": "missing",
-            "outside": "outside-root",
-            "unreadable": "unreadable",
-            "external": "unobserved",
-        }[target_status]
-        if existence == "missing":
-            outcome = "unavailable"
         rows.append(
             {
-                **link,
+                "label": link["label"],
+                "target": link["target"],
+                "line": link["line"],
                 "task": where["task"],
                 "required": required,
-                "outcome": outcome,
-                "existence": existence,
-                "basis": basis,
+                "outcome": link["outcome"],
+                "existence": link["existence"],
+                "basis": link["basis"],
             }
         )
     return {
         "links": rows,
-        "link_verifications": obs,
-        "errors": errors,
+        "link_verifications": inspection.records,
+        "errors": inspection.errors,
         "coverage": "artifact annotations only; other links are references",
-        "delivery_ready": not errors
+        "delivery_ready": not inspection.errors
         and all(r["outcome"] == "verified" for r in rows if r["required"]),
     }
 
@@ -236,7 +220,8 @@ def closeout(root, log, thinking, run_id, scope):
         s.title == scope for s in doc.stages if s.is_delivery
     ):
         raise LbError("unknown Stage scope; use its exact title", EXIT_USAGE)
-    inventory = audit_links(doc)
+    inspection = inspect_links(doc)
+    inventory = _delivery_inventory(doc, inspection)
     if scope != "logbook":
         inventory["links"] = [
             r for r in inventory["links"] if r["task"] and r["task"]["stage"] == scope
@@ -248,6 +233,8 @@ def closeout(root, log, thinking, run_id, scope):
         {
             "state": state,
             "scope": scope,
+            "structure": structure_summary(check_diagnostics(doc, inspection)),
+            "link_conclusions": link_conclusions(inventory["links"]),
             "checklist": {
                 "total": len(tasks),
                 "accepted": sum(t.state == "x" for t in tasks),

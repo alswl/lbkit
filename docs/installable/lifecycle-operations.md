@@ -101,7 +101,52 @@ Captain records coordination events during lb-push; Sailor returns actual first 
 - `lb log context THINKING --json` gives the token for the Thinking bytes and its bound event stream. Read a fresh token after an append or a document edit.
 - `lb log events record LOG --thinking PATH --input-file FILE --expect-version TOKEN --dry-run --json` appends a validated event. Repeat without dry-run only after reviewing the diff. Unclosed fences/comments refuse append without mutation; the preview diff shows the proposed event and changes no files. Inputs stay inside the approved root; scratch files are not deliverables.
 - `lb log report --view metrics LOG --thinking PATH --run-id ID --scope logbook|EXACT_STAGE --json` computes the shared event model. The old run-metrics.py entry delegates to this same calculation.
-- `lb log report --view closeout LOG --thinking PATH --run-id ID --scope logbook|EXACT_STAGE --json` returns state, checklist counts/open responsibility, link inventory and statistics. Missing Thinking/events gives explicit unknown coverage.
+- `lb log report --view closeout LOG --thinking PATH --run-id ID --scope logbook|EXACT_STAGE` prints a human-readable report. Add `--json` for state, checklist counts and open responsibilities, delivery inventory, metrics, runtime cleanup, decision, and the check results below. Missing Thinking/events gives explicit unknown metrics coverage.
+
+Closeout JSON adds `structure` with `status` (`passed` or `failed`) and
+`diagnostics` (the [check diagnostic shape](lb-cli.md#checks-status-and-limits)).
+It reports structure for the whole Logbook, including when a Stage is selected.
+`link_conclusions` contains the `verified_valid`, `verified_invalid`, and
+`unverified` arrays. Entries use the same shape and scope as `delivery.links`
+(`line`, `label`, `target`, `task`, `required`, `outcome`, `existence`,
+`basis`). A Stage scope includes links owned by Tasks of the exact Stage.
+The `required` flag identifies Artifact links. Other links are references and
+their conclusions do not gate `delivery.delivery_ready`. Closeout reports
+findings on exit 0. Argument, path and companion read errors keep their existing
+exit behavior. The metrics view keeps its existing output in both modes.
+
+Closeout text includes elapsed, wait, interruption, combined unavailable and
+remaining wall time, human interaction totals and categories, and first-pass
+counts and rate from the metrics report when available. It shows the available
+counts or intervals and explains missing values when event coverage, boundaries,
+or first outcomes are incomplete.
+
+To reproduce the check and closeout output, use a disposable fictional
+`delivery.md` with a valid delivery Stage, an Artifact link to an existing
+file inside the fixture root, and a reference to
+`https://example.org/reference`. Run these commands, add an Artifact link to an
+absent in-root file and repeat, then append an empty delivery Stage and repeat.
+Check exits 0, 1, and 1 in both modes. Closeout exits 0 in both modes for each
+fixture. The empty Stage changes the structure result to `failed`. The
+existing path is reported as unverified until an applicable observation is
+supplied. A legacy `unavailable` observation for the external reference,
+such as an access refusal, still leaves the reference unverified in both reports.
+
+Run from the lbkit checkout. Set `LOCKED_PYTHON` to the absolute path of the
+Python executable in the existing locked environment. Set `FIXTURE_ROOT`
+to the absolute path of the directory containing `delivery.md` and its
+local artifact. The assignments below use a checkout-local environment and
+an example fixture directory. Replace either path to match your setup.
+
+```sh
+LOCKED_PYTHON="$PWD/.venv/bin/python"
+FIXTURE_ROOT=/tmp/lbkit-closeout-example
+
+"$LOCKED_PYTHON" bin/lb --root "$FIXTURE_ROOT" log check delivery.md
+"$LOCKED_PYTHON" bin/lb --root "$FIXTURE_ROOT" log check delivery.md --json
+"$LOCKED_PYTHON" bin/lb --root "$FIXTURE_ROOT" log report delivery.md --view closeout
+"$LOCKED_PYTHON" bin/lb --root "$FIXTURE_ROOT" log report delivery.md --view closeout --json
+```
 
 A unified Run retains new events as independent facts scoped to the companion path. Explicit `lb log sync-state THINKING --json` refreshes the Thinking projection and preserves those facts. Metrics include retained legacy events. Legacy runs keep the existing sidecar writer. Replay an identical event with the current token to get a no-op. A changed payload for the same run/event identity, an incorrect companion or a stale token is refused. For unified runs an invalid event payload or event identity conflict exits 2. A stale token or incorrect companion exits 4. Keep event JSON out of Thinking prose. Wait/interruption intervals use unions, not duration sums. A recovery or skill switch does not reset run/package identity. Later defects correct an erroneous first-pass pass. Unknown interactions, partial timing and absent denominators remain unknown. Remaining wall time is not net execution time. The report does not run cleanup, complete human tasks, accept deliverables or create new obligations.
 

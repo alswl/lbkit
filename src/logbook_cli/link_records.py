@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from logbook_cli.format import field_value, split_marker
 from logbook_cli.models import Field
@@ -16,6 +16,12 @@ if TYPE_CHECKING:
 
 OUTCOMES = {"verified", "unavailable", "revoked"}
 LINK_CONTENT_SKIPPED = "local target bytes not checked (--no-link-content)"
+
+
+class LinkInspection(NamedTuple):
+    links: list[dict]
+    records: list[dict]
+    errors: list[dict]
 
 
 def digest(value: object) -> str:
@@ -276,22 +282,57 @@ def observations(
     return result, errors
 
 
-def verified_lines(records: list[dict]) -> set[tuple[int, str, str]]:
+def inspect_links(doc: Document, *, no_link_content: bool = False) -> LinkInspection:
+    from logbook_cli.document import links_for, resolve_link_target
+
+    links = links_for(doc)
+    records, errors = observations(doc, links, no_link_content=no_link_content)
     grouped: dict[tuple[int, str, str], list[dict]] = {}
     for record in records:
         if record["applicable"]:
             key = (record["line"], record["label"], record["target"])
             grouped.setdefault(key, []).append(record)
-    verified = set()
-    for key, values in grouped.items():
-        latest_time = max(timestamp(r["observed_at"]) for r in values)
-        latest = [r for r in values if timestamp(r["observed_at"]) == latest_time]
-        if (
-            all(r["outcome"] == "verified" for r in latest)
-            and len({r["result_identity"] for r in latest}) <= 1
-        ):
-            verified.add(key)
-    return verified
+
+    rows = []
+    for link in links:
+        key = (link["line"], link["label"], link["target"])
+        candidates = grouped.get(key, [])
+        outcome, basis = "unknown", None
+        if candidates:
+            latest = max(timestamp(r["observed_at"]) for r in candidates)
+            current = [r for r in candidates if timestamp(r["observed_at"]) == latest]
+            if len({(r["outcome"], r["result_identity"]) for r in current}) == 1:
+                outcome = current[0]["outcome"]
+                basis = current[0]["basis"]
+        target_status, _ = resolve_link_target(doc.root, doc.path, link["target"])
+        existence = {
+            "ok": "exists",
+            "missing": "missing",
+            "outside": "outside-root",
+            "unreadable": "unreadable",
+            "external": "unobserved",
+        }[target_status]
+        if existence == "missing":
+            outcome = "unavailable"
+        rows.append({**link, "outcome": outcome, "existence": existence, "basis": basis})
+    return LinkInspection(rows, records, errors)
+
+
+def link_conclusions(links: list[dict]) -> dict[str, list[dict]]:
+    conclusions: dict[str, list[dict]] = {
+        "verified_valid": [],
+        "verified_invalid": [],
+        "unverified": [],
+    }
+    for link in links:
+        if link["existence"] == "missing":
+            category = "verified_invalid"
+        elif link["existence"] in {"exists", "unobserved"} and link["outcome"] == "verified":
+            category = "verified_valid"
+        else:
+            category = "unverified"
+        conclusions[category].append(link)
+    return conclusions
 
 
 def local_digest(doc: Document, target: str) -> str | None:

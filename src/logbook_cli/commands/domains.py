@@ -124,7 +124,7 @@ def report(root, log, thinking, run_id, scope, view, json):
     from logbook_cli.services import closeout
 
     result = getattr(closeout, view)(resolve_root(root), log, thinking, run_id, scope)
-    finish(result if isinstance(result, Result) else Result(result), json)
+    finish(result if isinstance(result, Result) else Result(result), json, view)
 
 
 @click.group()
