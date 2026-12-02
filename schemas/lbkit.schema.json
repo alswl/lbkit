@@ -33,7 +33,27 @@
           "type": "object"
         },
         "limits": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "execution_seats": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "default": {
+                  "$ref": "#/$defs/seat_limit"
+                },
+                "machines": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^(?!\\s)(?!.*[\\u0000-\\u001f]).*\\S$"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/seat_limit"
+                  }
+                }
+              }
+            }
+          }
         },
         "runtime": {
           "type": "object"
@@ -109,6 +129,12 @@
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "seat_limit": {
+      "type": ["integer", "null"],
+      "minimum": 0
     }
   }
 }

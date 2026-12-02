@@ -29,6 +29,21 @@ def scope_command(machine):
     )
 
 
+def machine_profile(machine, value):
+    if not isinstance(value, list) or any(
+        not isinstance(profile, dict) for profile in value
+    ):
+        raise LbError("machine profiles unavailable", EXIT_REFUSED)
+    matches = [profile for profile in value if profile.get("id") == machine]
+    if not matches:
+        matches = [profile for profile in value if profile.get("label") == machine]
+    if len(matches) != 1:
+        raise LbError(
+            "missing or ambiguous machine profile; no fallback allowed", EXIT_REFUSED
+        )
+    return matches[0]
+
+
 def scope_machine(machine, server, value):
     """Validate a binding's server and pin remote selectors to a stable ID."""
     if machine == "local":
@@ -41,18 +56,7 @@ def scope_machine(machine, server, value):
         ):
             raise LbError("server scope mismatch; no fallback allowed", EXIT_REFUSED)
         return machine
-    if not isinstance(value, list) or any(
-        not isinstance(profile, dict) for profile in value
-    ):
-        raise LbError("machine profiles unavailable", EXIT_REFUSED)
-    matches = [profile for profile in value if profile.get("id") == machine]
-    if not matches:
-        matches = [profile for profile in value if profile.get("label") == machine]
-    if len(matches) != 1:
-        raise LbError(
-            "missing or ambiguous machine profile; no fallback allowed", EXIT_REFUSED
-        )
-    profile = matches[0]
+    profile = machine_profile(machine, value)
     identity = profile.get("id")
     if (
         profile.get("enabled") is not True
@@ -60,6 +64,7 @@ def scope_machine(machine, server, value):
         or not isinstance(identity, str)
         or not identity.strip()
         or identity == "local"
+        or sum(item.get("id") == identity for item in value) != 1
     ):
         raise LbError(
             "machine/server scope mismatch; no fallback allowed", EXIT_REFUSED
@@ -95,7 +100,7 @@ def invoke_native(argv, capture=False):
     return subprocess.run(["herdr", *argv], capture_output=capture)
 
 
-def invoke(machine, *args, mutation=False, raw=False):
+def invoke(machine, *args, mutation=False, raw=False, server=None):
     if os.environ.get("HERDR_ENV") != "1":
         raise LbError(
             "Herdr operations require a managed caller (HERDR_ENV=1)", EXIT_REFUSED
@@ -103,6 +108,8 @@ def invoke(machine, *args, mutation=False, raw=False):
     command = ["herdr"]
     if machine != "local":
         command += ["--machine", machine]
+    elif server is not None:
+        command += ["--session", server]
     try:
         result = subprocess.run(
             command + list(args), capture_output=True, text=True, timeout=30

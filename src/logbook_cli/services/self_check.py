@@ -182,8 +182,12 @@ def send(root, log, input_file, execution_token, dry_run=False):
         )
     execution.require_delegation(doc, owner=check["subject_id"], task_id=task_id)
 
+    from logbook_cli.services import herdr_capacity
+
     with nullcontext() if dry_run else observation.action_lock(doc, recipient.native):
         pinned, current = _live(recipient)
+        if dry_run:
+            herdr_capacity.check_reuse(doc.root, pinned)
         cwd = recipient.cwd
         correlation = uuid.uuid4().hex
         message = _prompt(check, correlation)
@@ -212,6 +216,7 @@ def send(root, log, input_file, execution_token, dry_run=False):
         }
 
         def persist():
+            herdr_capacity.check_reuse(doc.root, pinned)
             with unified.writer(doc.root, doc.path):
                 latest, _ = require_synced(root, log, task_id)
                 target, current_run = unified.locate(

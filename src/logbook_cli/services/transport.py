@@ -7,6 +7,7 @@ import json
 from logbook_cli import execution, records
 from logbook_cli.adapters import herdr
 from logbook_cli.document import EXIT_REFUSED, LbError
+from logbook_cli.services import herdr_capacity
 from logbook_cli.services.common import Result
 
 DISPATCH_PACKAGE_FIELDS = (
@@ -172,11 +173,14 @@ def send(
     def persist_intent():
         nonlocal intent_token
         check_readiness()
+        herdr_capacity.check_reuse(doc.root, native)
         intent_token = execution.write(doc, state["name"], changed, token, False)[
             "version_token"
         ]
 
     native, ssh_target = herdr.resolve_binding_scope(binding)
+    if dry_run:
+        herdr_capacity.check_reuse(doc.root, native)
     require_matching_versions(
         native,
         expected_observation,
@@ -397,6 +401,7 @@ def send_task(
 
     def persist():
         nonlocal intent_saved
+        herdr_capacity.check_reuse(doc.root, pinned)
         with unified.writer(doc.root, doc.path):
             current, _ = require_synced(root, log, task_id)
             if current.data != doc.data:
@@ -427,6 +432,8 @@ def send_task(
 
     with nullcontext() if dry_run else observation.action_lock(doc, native):
         pinned, ssh_target = herdr.resolve_binding_scope(native)
+        if dry_run:
+            herdr_capacity.check_reuse(doc.root, pinned)
         if first_start:
             work_context = binding.get("work_context", {})
             require_matching_versions(

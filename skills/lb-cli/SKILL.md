@@ -128,10 +128,14 @@ prefix belongs to visible tab/pane names; never put it on the logical Agent ID.
 `agent herdr open` is a native-runtime pane fallback, not a replacement for an
 approved wrapper. Generic `agent open/close-session` no longer exist.
 
-For recognized unsafe creation, B forwards original argv once and reports
-configuration_not_applied; preserve native stdout/exit and append no rename/get.
-Inspect the returned resource before relying on naming. Unknown commands pass
-through. On partial naming failure retain known IDs; never blindly allocate again,
+For a configured execution-seat policy, inspect `lb agent herdr capacity --json`
+and use supported managed creation syntax. Exit 4 refuses allocation when
+capacity cannot be enforced. With the policy omitted, unsupported creation
+retains native forwarding with `configuration_not_applied`. Unknown commands
+pass through. An arithmetic remainder grants no parallel dispatch permission.
+On uncertain allocation, retain the operation ID and follow the
+[capacity reconciliation contract](../../docs/installable/lb-cli.md#herdr-execution-seat-capacity)
+before retrying. On partial naming failure retain known IDs; never blindly allocate again,
 delete resources or rename an unrelated resource. The proxy does not replace guarded
 business send. `config check` and `resolve` prove no runtime adoption.
 

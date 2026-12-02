@@ -1,11 +1,12 @@
 """Herdr-specific native session provisioning and owned-pane cleanup."""
 
 import json
+from contextlib import nullcontext
 
 from logbook_cli import records
 from logbook_cli.adapters import herdr
 from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError, safe_path
-from logbook_cli.services import herdr_labels
+from logbook_cli.services import herdr_capacity, herdr_labels
 from logbook_cli.services.common import Result
 
 
@@ -18,7 +19,9 @@ def session_operation(root, input_file, action):
 
     base = root_path(root)
     try:
-        request = json.loads(safe_path(base, input_file, field="--input-file").read_text())
+        request = json.loads(
+            safe_path(base, input_file, field="--input-file").read_text()
+        )
         if not isinstance(request, dict):
             raise ValueError("object required")
         if action == "open":
@@ -67,108 +70,25 @@ def session_operation(root, input_file, action):
     binding_machine = machine
     machine = herdr.scope_machine(machine, server, scope)
     if action == "open":
-        if machine != "local":
-            parent = herdr.invoke(machine, "pane", "get", request["parent_pane"])
+        capacity = herdr_capacity.policy(base)
+        if machine != "local" or capacity is not None:
+            selectors = {"server": server} if machine == "local" else {}
+            parent = herdr.invoke(
+                machine, "pane", "get", request["parent_pane"], **selectors
+            )
             if (
                 parent.get("result", {}).get("pane", {}).get("pane_id")
                 != request["parent_pane"]
             ):
                 raise LbError("parent pane scope unavailable", EXIT_REFUSED)
         prefix = herdr_labels.prefix(base)
-        created = []
-        display_policy = None
-        try:
-            pane = (
-                herdr.invoke(
-                    machine,
-                    "pane",
-                    "split",
-                    request["parent_pane"],
-                    "--direction",
-                    "right",
-                    "--cwd",
-                    request["cwd"],
-                    "--no-focus",
-                    mutation=True,
-                )
-                .get("result", {})
-                .get("pane", {})
-            )
-            pane_id = pane.get("pane_id")
-            if not isinstance(pane_id, str) or not pane_id:
-                raise LbError("created pane identity unavailable", EXIT_REFUSED)
-            created.append(pane_id)
-            display_policy = herdr_labels.apply(
-                lambda *args: herdr.invoke(
-                    machine, *args, mutation=args[1] == "rename"
-                ),
-                "pane",
-                pane_id,
-                prefix,
-                request["name"],
-            )
-            herdr.invoke(
-                machine,
-                "agent",
-                "start",
-                request["name"],
-                "--kind",
-                request["runtime"],
-                "--pane",
-                pane_id,
-                mutation=True,
-            )
-            pane = (
-                herdr.invoke(machine, "pane", "get", pane_id)
-                .get("result", {})
-                .get("pane", {})
-            )
-            agent = (
-                herdr.invoke(machine, "agent", "get", pane_id)
-                .get("result", {})
-                .get("agent", {})
-            )
-            observed = herdr.binding_observation(
-                {"machine": binding_machine, "server": server}, pane, agent
-            )
-            if (
-                observed["binding"]["pane_id"] != pane_id
-                or agent.get("agent") != request["runtime"]
-                or (
-                    agent.get("foreground_cwd")
-                    or pane.get("foreground_cwd")
-                    or pane.get("cwd")
-                )
-                != request["cwd"]
-            ):
-                raise LbError(
-                    "started identity or working directory differs", EXIT_REFUSED
-                )
-            ready = observed["state"] in {"idle", "done"}
-            return Result(
-                {
-                    "status": "ready" if ready else "unknown",
-                    **observed,
-                    "owned_panes": created,
-                    "display_policy": display_policy,
-                },
-                code=0 if ready else 1,
-            )
-        except LbError as exc:
-            return Result(
-                {
-                    "status": "unknown",
-                    "owned_panes": created,
-                    "reason": exc.message,
-                    "retry": "inspect created resources; do not repeat open blindly",
-                    **(
-                        {"failure_stage": exc.stage, "display_policy": exc.policy}
-                        if isinstance(exc, herdr_labels.LabelFailure)
-                        else {"display_policy": display_policy}
-                    ),
-                },
-                code=1,
-            )
+        admission = (
+            herdr_capacity.allocate(base, machine, server)
+            if capacity is not None
+            else nullcontext((machine, server, None, None))
+        )
+        with admission as allocation:
+            return open_session(request, prefix, binding_machine, server, allocation)
     b = request["binding"]
     pane = (
         herdr.invoke(machine, "pane", "get", b["pane_id"])
@@ -210,6 +130,113 @@ def session_operation(root, input_file, action):
                 "binding": b,
                 "remaining_owned_panes": [b["pane_id"]],
                 "reason": exc.message,
+            },
+            code=1,
+        )
+
+
+def open_session(request, prefix, binding_machine, server, allocation):
+    machine, _, operation, bind = allocation
+    scope = {"server": server} if bind is not None and machine == "local" else {}
+    created = []
+    display_policy = None
+    try:
+        pane = (
+            herdr.invoke(
+                machine,
+                "pane",
+                "split",
+                request["parent_pane"],
+                "--direction",
+                "right",
+                "--cwd",
+                request["cwd"],
+                "--no-focus",
+                mutation=True,
+                **scope,
+            )
+            .get("result", {})
+            .get("pane", {})
+        )
+        pane_id = pane.get("pane_id")
+        if not isinstance(pane_id, str) or not pane_id:
+            raise LbError("created pane identity unavailable", EXIT_REFUSED)
+        created.append(pane_id)
+        terminal_id = pane.get("terminal_id")
+        if bind is not None:
+            bind(pane_id, terminal_id)
+        display_policy = herdr_labels.apply(
+            lambda *args: herdr.invoke(
+                machine, *args, mutation=args[1] == "rename", **scope
+            ),
+            "pane",
+            pane_id,
+            prefix,
+            request["name"],
+        )
+        if bind is not None:
+            bind(pane_id, terminal_id, starting=True)
+        herdr.invoke(
+            machine,
+            "agent",
+            "start",
+            request["name"],
+            "--kind",
+            request["runtime"],
+            "--pane",
+            pane_id,
+            mutation=True,
+            **scope,
+        )
+        pane = (
+            herdr.invoke(machine, "pane", "get", pane_id, **scope)
+            .get("result", {})
+            .get("pane", {})
+        )
+        agent = (
+            herdr.invoke(machine, "agent", "get", pane_id, **scope)
+            .get("result", {})
+            .get("agent", {})
+        )
+        observed = herdr.binding_observation(
+            {"machine": binding_machine, "server": server}, pane, agent
+        )
+        if (
+            observed["binding"]["pane_id"] != pane_id
+            or agent.get("agent") != request["runtime"]
+            or (
+                agent.get("foreground_cwd")
+                or pane.get("foreground_cwd")
+                or pane.get("cwd")
+            )
+            != request["cwd"]
+        ):
+            raise LbError("started identity or working directory differs", EXIT_REFUSED)
+        ready = observed["state"] in {"idle", "done"}
+        if bind is not None:
+            bind(pane_id, terminal_id)
+        return Result(
+            {
+                "status": "ready" if ready else "unknown",
+                **observed,
+                "owned_panes": created,
+                "display_policy": display_policy,
+            },
+            code=0 if ready else 1,
+        )
+    except LbError as exc:
+        return Result(
+            {
+                "status": "unknown",
+                "owned_panes": created,
+                "reason": exc.message,
+                **({"allocation_operation": operation} if operation else {}),
+                "retry": "inspect created resources; do not repeat open blindly",
+                **(
+                    {"failure_stage": exc.stage, "display_policy": exc.policy}
+                    if isinstance(exc, herdr_labels.LabelFailure)
+                    else {"display_policy": display_policy}
+                ),
             },
             code=1,
         )

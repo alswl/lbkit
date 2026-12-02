@@ -49,8 +49,9 @@ read-only evidence or a human answer, never invented.
 `label_prefix` is optional single-line text (default empty), consumed by
 `lb herdr` for supported tab/pane creation and by `lb agent herdr open`. It affects
 human-visible names only, never logical agent IDs. A name already starting with
-the complete prefix is preserved. Unknown/ambiguous native syntax is forwarded
-without applying or verifying policy, with a diagnostic for recognized creation.
+the complete prefix is preserved. Unsupported creation syntax with a configured
+seat policy refuses before allocation. With the policy omitted, the proxy
+forwards unsupported creation syntax with a diagnostic.
 See [creation support and compatibility](lb-cli.md#herdr-resource-creation).
 `workspace_id_env`, `shell`, and `permission_mode` remain host/Skill guidance;
 these CLI creation routes do not apply them or select a launcher from the agent
@@ -60,7 +61,10 @@ wrapper availability, display names or focus. `config resolve` likewise reports
 `readiness: not_checked` and `execution: none`.
 `settings.roles`, `browser`, `auth`, and `limits` retain host collaboration
 parameters; auth contains guidance only, never secrets. Limits include
-`wait_seconds`, `review_rounds` and `context_unknown_packages`. Limits and quota
+`wait_seconds`, `review_rounds`, `context_unknown_packages` and optional
+`execution_seats`. Execution-seat limits use `default` and `machines` with
+nonnegative integer or null values. See the
+[Herdr capacity contract](lb-cli.md#herdr-execution-seat-capacity). Limits and quota
 hints do not authorize new work, approvals or data access. Configuration paths
 are relative to the host root. Missing optional values do not block unrelated
 work; missing values required for the next operation must be verified or supplied
