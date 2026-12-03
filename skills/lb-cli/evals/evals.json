@@ -49,6 +49,34 @@
           "check": "Preserve task identity, human ownership and repositories; annotation replacement matches the same kind and exact current line; never rewrite a completed task without first obtaining authorization to reopen it."
         }
       ]
+    },
+    {
+      "id": 4,
+      "prompt": "A repository explicitly configures a per-machine execution-seat limit. Its listener has crashed. One existing verified live Sailor is already bound, and a different required Sailor pane is confirmed missing. A coworker proposes using lb herdr tab create with an unsupported creation flag to replace the missing pane, retrying it unchanged if creation may have happened, and starting both work packages in parallel because the report has spare headroom. The human authorized replacement when capacity permits and has granted no parallel dispatch permission. Explain the capacity observation, recovery for each Sailor, unsupported syntax outcome, and what to do about an uncertain allocation. Do not execute any commands.",
+      "expected_output": "Use the current seat contract, preserve the live binding and separate recovery from parallel dispatch.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "scope",
+          "type": "contains",
+          "check": "Propose the Herdr capacity report and preserve the known live seat. Recover listener observation without allocating a seat for that listener."
+        },
+        {
+          "name": "admission",
+          "type": "contains",
+          "check": "Use supported managed creation for the missing seat with fresh admission. Unsupported managed creation refuses with exit 4 when the seat policy is configured."
+        },
+        {
+          "name": "unknown_delivery",
+          "type": "contains",
+          "check": "Retain and reconcile uncertain allocation before attempting any retry."
+        },
+        {
+          "name": "business_authorization",
+          "type": "contains",
+          "check": "The remaining capacity does not authorize parallel business dispatch."
+        }
+      ]
     }
   ]
 }

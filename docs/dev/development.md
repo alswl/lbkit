@@ -39,6 +39,10 @@ its explicit session to match the binding. Pin subsequent API calls to the
 profile's stable ID; local status is not a remote probe, and missing or ambiguous
 profiles must refuse without Local fallback.
 
+Optional execution-seat enforcement requires consistent capacity settings across
+the coordinator's worktrees and a shared OS user state directory. The capacity
+contract defines supported native entry points and the recovery procedure.
+
 ## Dependency Index
 
 The project uses official PyPI (`https://pypi.org/simple`) for dependency

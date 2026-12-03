@@ -27,4 +27,8 @@ settings:
     wait_seconds: 30
     review_rounds: null
     context_unknown_packages: 3
+    # Optional Herdr seat admission. Omit to preserve legacy allocation.
+    # execution_seats:
+    #   default: 3
+    #   machines: {local: 2}
 agents: {}

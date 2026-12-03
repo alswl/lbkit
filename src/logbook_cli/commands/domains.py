@@ -32,6 +32,7 @@ from logbook_cli.services import (
     agents,
     dispatches,
     execution,
+    herdr_capacity,
     herdr_sessions,
     skill_capabilities,
     task_lifecycle,
@@ -353,6 +354,18 @@ def register(app):
         DRY_RUN,
     )
     route(herdr_agent, "open", herdr_sessions.session_operation, INPUT, action="open")
+    route(herdr_agent, "capacity", herdr_capacity.report, click.option("--machine"))
+    route(
+        herdr_agent,
+        "reconcile-capacity",
+        herdr_capacity.reconcile,
+        click.argument("operation"),
+        click.option("--machine", default="local"),
+        click.option("--pane"),
+        click.option("--not-created", is_flag=True),
+        click.option("--released", is_flag=True),
+        click.option("--decision", required=True),
+    )
     route(
         herdr_agent,
         "close-session",

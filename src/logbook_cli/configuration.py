@@ -104,6 +104,28 @@ def common(group, identity, obj):
             refuse(f"{group}.{identity}.{key} must be text")
 
 
+def execution_seats(settings):
+    limits = settings.get("limits", {})
+    if "execution_seats" not in limits:
+        return None
+    policy = limits["execution_seats"]
+    field = "settings.limits.execution_seats"
+    if not isinstance(policy, dict) or set(policy) - {"default", "machines"}:
+        refuse(f"{field} must contain only default and machines")
+    machines = policy.get("machines", {})
+    if not isinstance(machines, dict):
+        refuse(f"{field}.machines must be a mapping")
+    for selector in machines:
+        if not selector or selector != selector.strip() or any(
+            ord(char) < 32 for char in selector
+        ):
+            refuse(f"{field}.machines requires nonempty machine selectors")
+    for limit in (policy.get("default"), *machines.values()):
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0):
+            refuse(f"{field} limits must be nonnegative integers or null")
+    return policy
+
+
 def validate(value, name=NAME):
     if value.get("version") != VERSION:
         refuse(f"version must be {VERSION}; format release decision is pending")
@@ -133,6 +155,7 @@ def validate(value, name=NAME):
     for key in ("documents", "runtime", "roles", "browser", "auth", "limits"):
         if key in settings and not isinstance(settings[key], dict):
             refuse(f"settings.{key} must be a mapping")
+    execution_seats(settings)
     for identity, obj in value["agents"].items():
         common("agents", identity, obj)
         launcher = obj.get("launcher")

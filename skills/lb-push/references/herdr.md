@@ -44,12 +44,21 @@ This pane convenience route is the split-pane fallback, not the default tab path
 The proxy preserves native launch commands and arguments: use the approved wrapper
 inside the new shell through Herdr's native operations, then verify the actual
 model and session before dispatch. Do not substitute `agent herdr open` for a required
-wrapper. Unknown commands pass through; recognized creation with unsupported or
-ambiguous syntax passes through with `configuration_not_applied`. That diagnostic
-means display policy was not applied or verified: inspect the returned resource
-before relying on its name, without allocating again or renaming unrelated resources.
-The proxy is not guarded business send; retain the existing send journal and
-identity checks. See [the CLI contract](../../../docs/installable/lb-cli.md#herdr-resource-creation).
+wrapper. When a seat policy is configured, creation checks capacity again under
+the machine lock. Reuse a verified live seat when available. A restored listener
+does not allocate a seat. If recovery needs a new seat, use the same managed
+creation entry and retain the existing dispatch authorization. Inspect capacity
+refusals and reconcile uncertain creation before retrying. With the policy
+omitted, unsupported proxy creation may forward with
+`configuration_not_applied`. Retain the guarded send journal and identity checks.
+For an identified Task's current execution binding, inspect with
+`lb task agent inspect LOG TASK --binding-id ID`. This read takes no execution
+token. When an authorized send is due, use
+`lb task agent send LOG TASK --binding-id ID` with `--expect-execution-version`,
+expected session and observation, operation ID and message file.
+For a legacy Dispatch, use the Dispatch-bound `lb agent inspect` and
+`lb agent send` routes. See the
+[CLI contract](../../../docs/installable/lb-cli.md#herdr-resource-creation).
 
 `lb agent herdr close-session --input-file FILE --json` takes the returned binding and
 explicit owned_panes. It verifies native identity, closes only the selected owned

@@ -2,9 +2,9 @@
 
 Use the shared [behavior evaluation method](../../../docs/dev/development.md#behavior-evaluation).
 
-Core cases: 1–3. Every assertion must pass. These cases assess explicit-confirmation
-state writing decisions and read-only status boundaries; they are not trigger or
-live resource tests. An unevaluated case is NOT_RUN, never PASS.
+Core cases: 1–4. Every assertion must pass. These cases assess explicit confirmation,
+read-only status and Herdr capacity recovery decisions. They use decision-only
+responses. An unevaluated case is NOT_RUN, never PASS.
 
 | Dimension | 0 | 1 | 2 |
 | --- | --- | --- | --- |

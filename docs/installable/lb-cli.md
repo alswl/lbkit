@@ -252,9 +252,10 @@ All tokens after `--` belong to Herdr, including `--json` and `--dry-run`. Empty
 argv is a usage error (2), never a launch of the native TUI. There is no shell
 evaluation or extra proxy timeout. Unknown command paths and native help/version
 pass through once with inherited stdio and native exit status. Recognized creation
-with unsafe/unsupported arguments also passes the original argv once, adding
-`configuration_not_applied` to stderr; it reads no policy and performs no rename
-or readback. This is the B pass-through policy, not proof of configured naming.
+with unsupported arguments checks whether execution-seat policy is configured.
+With no seat policy it forwards the original argv once, adds
+`configuration_not_applied` to stderr, and performs no rename or readback. With
+a seat policy it refuses with exit 4 before invoking native creation.
 
 Supported creation syntax (based on Herdr 0.9.5):
 
@@ -266,15 +267,16 @@ Supported creation syntax (based on Herdr 0.9.5):
 The classifier recognizes separate and equals forms without shell parsing; native
 syntax validation still belongs to Herdr. Herdr 0.9.5 creation accepts the separate
 forms shown above and rejects equals options such as `--label=value`; that native
-failure is preserved, not converted into a successful creation. Global `--machine`
-and `--session` selector tokens are retained unchanged on derived commands. Unknown leading
+failure is preserved, not converted into a successful creation. Global `--machine` and `--session` selectors are retained on derived commands
+when seat policy is absent. With seat policy, creation and naming use the
+resolved stable profile ID or selected Local server. Unknown leading
 syntax is forwarded without guessing a command position. Duplicate scalar options,
 missing values, conflicting focus/targets and unknown creation options take the B
 path; option values containing command words remain data.
 
 For safely parsed creation, configuration is read before allocation. Missing or
-invalid configuration refuses with exit 4 and no allocation. An absent/empty prefix
-forwards unchanged, without extra naming/readback. With a nonempty prefix, an
+invalid configuration refuses with exit 4 and no allocation. An absent/empty prefix skips naming and label readback. Configured capacity
+admission and allocation receipt checks still apply. With a nonempty prefix, an
 explicit tab label is prefixed before creation, then verified. Otherwise the new
 tab's native label supplies the base name; a pane uses its first nonempty label,
 title, then terminal_title_stripped, falling back explicitly to its returned pane
@@ -282,7 +284,8 @@ ID. Only that resource may be renamed and read back. A complete existing prefix
 is not doubled; text is not trimmed.
 
 Native creation failure preserves original stdout/stderr bytes and exit status,
-with no naming follow-up. Successful creation preserves its stdout. Missing ID,
+with no naming follow-up. With capacity enabled, uncertain allocation also
+reports the operation ID on stderr. Successful creation preserves its stdout. Missing ID,
 rename failure, read failure or label mismatch adds a stderr JSON diagnostic with
 `reason`, `stage`, `resource_kind`, `resource_id` (null when unknown), known
 `owned_panes` and `retry_safe: false`, then exits 4. Inspect and repair the known
@@ -311,6 +314,105 @@ The generic `agent open` and `agent close-session` routes are removed without
 aliases. Use the explicit Herdr routes and valid host configuration before
 allocation. Sailor delegation selects a collaboration adapter; it does not define
 tab/pane topology or display-name policy. `config check/resolve` never certify runtime adoption.
+
+## Herdr execution-seat capacity
+
+```yaml
+settings:
+  limits:
+    execution_seats:
+      default: 3
+      machines:
+        local: 2
+        example-worker: 5
+```
+
+The default applies to each machine without an override. Limits are nonnegative
+integers or `null` (unlimited). Zero denies new allocations. An omitted default
+is unlimited. Omitting `execution_seats` entirely preserves legacy allocation
+behavior. An explicit empty mapping enables inventory and journaling with an
+unlimited limit. `lb config check --json` validates the shape and value types
+offline. Capacity operations resolve machine overrides live. Use `local`, an
+enabled saved profile's stable ID, or an unambiguous label. Two keys resolving to
+one ID, an unknown or disabled selector, or an ambiguous profile refuse with
+exit 4. Use one enabled saved profile per physical remote machine. Enabled
+profiles with the same saved SSH target are refused for that target.
+
+```sh
+lb --root ROOT agent herdr capacity --json
+lb --root ROOT agent herdr capacity --machine example-worker --json
+```
+
+The command reads live Herdr inventory and the local allocation journal. It
+requires a managed Herdr caller (`HERDR_ENV=1`). Each row in `machines` has
+`machine` (stable ID or `local`), `servers` (names), `active`, `limit`,
+`remaining` and `unresolved` (allocation operation IDs). Finite remaining
+capacity is `max(0, limit - active)`. An unlimited limit and its remaining
+capacity are both null. A failed inventory produces a row with null counts and
+a reason, and the command exits 4. Malformed configuration or machine selection
+can refuse before rows are produced. An unresolved allocation can block
+admission even when the observed count leaves arithmetic headroom.
+
+A recognized agent pane occupies a seat while reported live, including idle
+and done agents available for reuse. A pane allocated through these managed
+commands also occupies a seat before an agent is recognized. It stays allocated
+until native inventory confirms that pane is gone or its terminal has been
+replaced. Task status, a wait timeout, a stale binding, a finished monitor and
+a completion event do not release the seat. The inventory uses
+(machine, server, pane) once. Execution and monitoring references to the same
+pane add no extra occupancy. Identical pane or runtime session IDs on separate
+machines or servers remain distinct. A native shell pane without an allocated
+reservation or a recognized agent is excluded.
+
+Local inventory includes its running named servers and selected server. A remote
+profile exposes only its saved server. Aliases pin to the same stable ID. The
+inventory spans Runs, repositories and worktrees visible through those servers.
+A per-machine lock and journal in the coordinating OS user's
+`~/.local/state/lbkit/herdr-capacity` serialize read, reservation and creation.
+All coordinating worktrees must use a consistent policy and the same user state
+directory. A separate user, a separate coordinating host, an undiscoverable
+server or a profile for the same remote under a different SSH target spelling
+is outside this arbitration scope.
+
+With capacity configured, `lb herdr -- tab create`,
+`lb herdr -- pane split` and `lb agent herdr open` read live capacity before
+allocation. Creation during initial launch, replacement, recovery and an
+authorized retry all use these same entries. A managed allocation that lacks
+capacity, has an unavailable inventory or has an unresolved prior allocation
+refuses before native creation with exit 4. The native open command starts its
+agent in the pane reserved by that operation. Worktree or workspace creation,
+Herdr TUI/session commands, direct native commands and opaque shell/input or
+wrapper execution are outside the capacity guarantee. To launch a wrapper as
+managed work, allocate the pane through the proxy and use that pane.
+
+Guarded sends to an already bound live Herdr seat use the current configuration
+and verify that the pane remains present. Reuse does not consume another slot.
+Observation configure, wait recovery and other read-only observation need no
+allocation. An observed missing seat requires a separately authorized replacement
+through a managed allocation entry before rebinding. Lowering a limit keeps
+existing seats and work running and denies added seats until occupancy permits.
+Available capacity grants no business concurrency, readiness, ownership, Task
+dependency or dispatch authorization. Send replays and unknown delivery remain
+subject to their existing journal and live-identity rules.
+
+If creation or native runtime startup was interrupted or unclear, there is no
+automatic retry. A receipt becomes a known reservation only when its new pane
+is verified in the selected server. Inspect the recorded server and operation. To
+resolve an uncertain allocation with a verified returned pane, or an allocation
+confirmed to have created no live seat, record an operator decision.
+
+```sh
+lb agent herdr reconcile-capacity OPERATION --machine example-worker --pane w1:p9 --decision SOURCE --json
+lb agent herdr reconcile-capacity OPERATION --machine example-worker --not-created --decision SOURCE --json
+```
+
+Use the exact operation and selected machine. A verified pane remains occupied.
+If a recorded server is no longer discoverable, use the same command with
+`--released` after independently confirming that a known pane is gone.
+Use explicit owned-resource cleanup for a known pane. Close does not depend on
+capacity. Read back inventory before retrying an authorized allocation. Keep the
+journal and its locks intact during maintenance. It does not use a timeout to
+release an uncertain effect.
 
 ## Write and Concurrency Protection
 
