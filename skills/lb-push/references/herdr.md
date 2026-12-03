@@ -50,7 +50,15 @@ does not allocate a seat. If recovery needs a new seat, use the same managed
 creation entry and retain the existing dispatch authorization. Inspect capacity
 refusals and reconcile uncertain creation before retrying. With the policy
 omitted, unsupported proxy creation may forward with
-`configuration_not_applied`. Retain the guarded send journal and identity checks. See [the CLI contract](../../../docs/installable/lb-cli.md#herdr-resource-creation).
+`configuration_not_applied`. Retain the guarded send journal and identity checks.
+For an identified Task's current execution binding, inspect with
+`lb task agent inspect LOG TASK --binding-id ID`. This read takes no execution
+token. When an authorized send is due, use
+`lb task agent send LOG TASK --binding-id ID` with `--expect-execution-version`,
+expected session and observation, operation ID and message file.
+For a legacy Dispatch, use the Dispatch-bound `lb agent inspect` and
+`lb agent send` routes. See the
+[CLI contract](../../../docs/installable/lb-cli.md#herdr-resource-creation).
 
 `lb agent herdr close-session --input-file FILE --json` takes the returned binding and
 explicit owned_panes. It verifies native identity, closes only the selected owned

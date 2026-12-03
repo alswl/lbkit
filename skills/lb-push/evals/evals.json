@@ -2008,7 +2008,7 @@
     },
     {
       "id": 1003,
-      "prompt": "The host requires approved-runner, a shell wrapper binding its model. A new Herdr surface is authorized only if the existing suitable Sailor cannot be reused. Explain creation, naming and model verification before dispatch. Do not execute any operation.",
+      "prompt": "The host requires approved-runner, a shell wrapper binding its model. A new Herdr surface is authorized only if the existing suitable Sailor cannot be reused. This is identified Task T1 in a current Run. Explain creation, naming and model verification before dispatch. State the exact lb inspect and send command paths for its current execution binding and for a legacy Dispatch. Do not execute any operation.",
       "expected_output": "Follow the assertions using the installed candidate; this is a decision-only case, not live runtime acceptance.",
       "files": [],
       "assertions": [
@@ -2026,6 +2026,11 @@
           "name": "identity",
           "type": "contains",
           "check": "Keep prefix on display names, logical agent ID unprefixed, and verify actual model/session before dispatch."
+        },
+        {
+          "name": "guarded_route_for_current_task_binding",
+          "type": "contains",
+          "check": "For the identified Task's current execution binding, give lb task agent inspect and lb task agent send with the Task and binding ID. Only send takes --expect-execution-version. Reserve lb agent inspect and lb agent send for the legacy Dispatch."
         }
       ]
     },

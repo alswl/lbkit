@@ -135,9 +135,14 @@ retains native forwarding with `configuration_not_applied`. Unknown commands
 pass through. An arithmetic remainder grants no parallel dispatch permission.
 On uncertain allocation, retain the operation ID and follow the
 [capacity reconciliation contract](../../docs/installable/lb-cli.md#herdr-execution-seat-capacity)
-before retrying. On partial naming failure retain known IDs; never blindly allocate again,
-delete resources or rename an unrelated resource. The proxy does not replace guarded
-business send. `config check` and `resolve` prove no runtime adoption.
+before retrying. On partial naming failure retain known IDs. Never blindly
+allocate again, delete resources or rename an unrelated resource.
+
+For an identified Task's current execution binding, use `lb task agent inspect`
+and `lb task agent send` with the Task and binding ID. Only send takes
+`--expect-execution-version`. Use `lb agent inspect` and `lb agent send` for a
+legacy Dispatch. Preserve the existing guarded send requirements during recovery.
+`config check` and `resolve` prove no runtime adoption.
 
 ## Report precisely
 
