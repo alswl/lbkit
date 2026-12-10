@@ -33,6 +33,7 @@ Follow the [installation and upgrade guide](docs/guide/install.md). mind-forge i
 | [lb-handback](skills/lb-handback/SKILL.md) | Return execution to Sailor with verified receipt |
 | [lb-update](skills/lb-update/SKILL.md) | Record current facts, results and Task state while preserving the route; reread human edits without writing by default |
 | [lb-status](skills/lb-status/SKILL.md) | Report current status without writes or cleanup |
+| [lb-overview](skills/lb-overview/SKILL.md) | Map the full delivery route, cross-repository handoffs and human decisions |
 | [lb-retro](skills/lb-retro/SKILL.md) | Consolidate cross-logbook lessons, feedback and skill adoption |
 
 Only `lb-plan` changes the route. Pause/resume and actual blockers are state updates handled by `lb-update`; they do not authorize bypassing dependencies or reassigning work. A mixed request applies its authorized planning changes first, reads back the saved route, then updates progress against the current conditions. Existing explicit decisions need no repeated confirmation.
