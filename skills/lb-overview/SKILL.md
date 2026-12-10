@@ -1,7 +1,7 @@
 ---
 name: lb-overview
 version: 0.6.1-dev
-description: "Turn an existing Logbook into an end-to-end delivery overview for handoff, release or acceptance review. Use for Stage and Task maps, cross-repository sequences, delivery handoffs and human decisions. Use lb-status for current progress and lb-plan for route changes."
+description: "Turn an existing Logbook into an end-to-end delivery overview with Mermaid diagrams for handoff, release or acceptance review. Use for Stage and Task maps, cross-repository sequences, delivery handoffs and human decisions. Use lb-status for current progress and lb-plan for route changes."
 ---
 
 # Map the delivery route
@@ -12,15 +12,15 @@ Follow the consuming repository's root `AGENTS.md` and the [document read workfl
 
 Read relevant authorized Thinking and result records for candidates, entry points, gates and handoff evidence. Apply evidence only to the route, candidate and environment it covers. Label historical evidence, proposals and unverified facts where they affect a handoff. Reconcile conflicting route and Task data against the current source before drawing dependencies.
 
-## Present the delivery
+## Required output
 
-- Lead with the delivery goal, current breakpoint or recorded outcome, and the condition for the next handoff. Summarize each Stage in route order with its responsible repository or role, deliverable and exit condition.
-- For cross-repository delivery, use a sequence or swimlane view for each relevant Stage. Include only participants with an action or handoff. Label arrows with the deliverable and recipient, and attach verified tool or platform entry points to the actions that use them. Show independent verification, execution, observation and human decisions under their recorded owners. Give each gate its review input, applicable candidate or environment, and clearance condition.
-- When Task detail is requested, list each Task under its Stage with its ID, recorded owner, direct prerequisites and current state. Keep unresolved owners and dependencies visible. Draw dependencies from the route graph.
+1. **Summary.** State the delivery goal, current breakpoint or recorded outcome, and the condition for the next handoff.
+2. **Mermaid.** Include at least one diagram for every overview. Use a `flowchart` for a simple route and a `sequenceDiagram` for each Stage with cross-repository handoffs. Draw dependency arrows from the route graph. Give each participant an action or a handoff and label handoff arrows with the deliverable. Attach verified tool or platform entry points to the actions that use them. Show independent verification, execution, observation and human decisions under their recorded owners.
+3. **Stage table.** List Stages in route order with the responsible repository or role, deliverable and exit condition. At each human gate, name the review input, applicable candidate or environment, and clearance condition. When Task detail is requested, add Task IDs, recorded owners, direct prerequisites and current states under the corresponding Stage. Keep unresolved facts visible.
 
 ## Share and verify
 
-Default to a compact Markdown overview. Use Mermaid where the destination renders it and a text sequence or table elsewhere. For requested HTML, use an available renderer and provide a readable text fallback. Open the generated page and verify diagrams, navigation and readability at wide and narrow widths. Report verification gaps.
+Default to a compact Markdown overview with fenced Mermaid blocks. For a destination without Mermaid rendering, deliver the Mermaid source with a rendered diagram or readable text sequence. For requested HTML, include the Mermaid diagrams and a readable text fallback. Where a renderer is available, verify that every diagram renders. Open requested HTML at wide and narrow widths to check readability and any navigation. Report verification gaps.
 
 Keep reusable examples fictional. For shared output, include only details approved for the audience and use stable aliases to preserve relationships when redacting identifiers. Exclude credentials and raw CLI payloads. Check prose, diagrams, links and embedded HTML data for private names, URLs and local paths before delivery.
 
