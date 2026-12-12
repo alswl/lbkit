@@ -16,7 +16,7 @@ from logbook_cli.document import (
     require_token,
     summary_lines,
 )
-from logbook_cli.models import Field
+from logbook_cli.models import Field, Stage
 from logbook_cli.services.common import Result, load, save
 from logbook_cli.task_identity import acceptance_issues
 
@@ -81,6 +81,29 @@ def get(doc: Document) -> dict:
     return {**item, "managed": True}
 
 
+def current_status(doc: Document, value: str) -> tuple[Stage | None, bool, bool]:
+    """Return the Stage and wait markers selected for the compact status."""
+    if value not in {"draft", "ready", "active", "unknown"}:
+        return None, False, False
+    if value == "active":
+        for stage in doc.stages:
+            if not stage.is_delivery:
+                continue
+            active = next(
+                (t for t in stage.tasks if t.effective_state == "active"), None
+            )
+            if active:
+                return stage, active.human and not doc.preflight, False
+            if any(t.effective_state == "blocked" for t in stage.tasks):
+                return stage, False, True
+    task = next_task(doc)
+    if task is None:
+        return None, False, False
+    stage = next(s for s in doc.stages if s.is_delivery and task in s.tasks)
+    blocked = any("🚨" in a.value for a in task.annotations)
+    return stage, task.human and not doc.preflight, blocked
+
+
 def compact(doc: Document) -> str:
     item = get(doc)
     value = item["value"]
@@ -93,30 +116,15 @@ def compact(doc: Document) -> str:
     line = f"> {'Status: ' if english else '状态：'}{emoji} {en if english else zh}"
     if inconsistent:
         return line + (" · Inconsistent" if english else " · 状态不一致")
+    stage, awaiting_human, blocked = current_status(doc, value)
     if value in {"draft", "ready", "active", "unknown"}:
-        task = next_task(doc)
-        stage_name = task.stage if task else ""
-        blocked = bool(task and any("🚨" in a.value for a in task.annotations))
-        if value == "active":
-            for stage in doc.stages:
-                if not stage.is_delivery:
-                    continue
-                active = next(
-                    (t for t in stage.tasks if t.effective_state == "active"), None
-                )
-                has_blocked = any(t.effective_state == "blocked" for t in stage.tasks)
-                if active or has_blocked:
-                    task = active
-                    stage_name = stage.title
-                    blocked = has_blocked and active is None
-                    break
-        if stage_name:
-            match = re.search(r"Stage\s+\d+[a-z]?", stage_name, re.I)
+        if stage:
+            match = re.search(r"Stage\s+\d+[a-z]?", stage.title, re.I)
             if match:
                 line += " · " + match[0]
         if doc.preflight:
             line += " · 🔮"
-        elif task and task.human:
+        elif awaiting_human:
             line += " · " + ("Awaiting human" if english else "待人工")
         elif blocked:
             line += " · " + ("Blocked" if english else "受阻")

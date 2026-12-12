@@ -40,6 +40,102 @@ class DiagnosticTests(unittest.TestCase):
     def document(self, body):
         return parse_text(("# Delivery\n" + body).encode(), self.path, self.root)
 
+    def test_state_checklist_counts_parsed_items_and_retains_stage_counts(self):
+        doc = self.document(
+            "## Overview\n"
+            "- [ ] Optional notes\n"
+            "## Stage 01b Review\n"
+            "- [X] Recorded\n"
+            "    - [x] Nested evidence\n"
+            "- [-] Deferred\n"
+            "- [/] Prepare report\n"
+            "- [ ] Approve report 👱\n"
+            "## Stage 02 Delivery\n"
+            "- [x] Recorded\n"
+            "- [x] Reviewed\n"
+            "- [ ] Publish\n"
+            "## Stage 03 Empty\n"
+        )
+        state = state_snapshot(doc)
+        self.assertEqual(
+            state["checklist"],
+            {"done": 3, "total": 8, "completion_percent": 38, "human_pending": 1},
+        )
+        self.assertEqual(
+            [stage["checklist"]["completion_percent"] for stage in state["stages"]],
+            [0, 25, 67, None],
+        )
+        first = state["stages"][1]
+        self.assertEqual(
+            first["tasks"],
+            {"todo": 1, "doing": 1, "done": 1, "skipped": 1, "human_pending": 1},
+        )
+        self.assertEqual(first["checklist"]["total"], 4)
+        self.assertEqual(state["overall"]["done"], 0)
+        self.assertEqual(state["current_stage"], {"title": first["title"], "line": 4})
+        self.assertFalse(state["awaiting_human"])
+        self.assertEqual(state["next_task"], context(doc)["next_task"])
+
+    def test_state_empty_checklist_has_no_rate_or_current_stage(self):
+        state = state_snapshot(self.document("## Stage 01 Empty\n"))
+        self.assertEqual(
+            state["checklist"],
+            {"done": 0, "total": 0, "completion_percent": None, "human_pending": 0},
+        )
+        self.assertEqual(state["stages"][0]["checklist"], state["checklist"])
+        self.assertIsNone(state["current_stage"])
+        self.assertIsNone(state["next_task"])
+        self.assertFalse(state["awaiting_human"])
+
+    def test_state_human_wait_follows_generated_status_and_preflight_priority(self):
+        for marker in ("", " 🔮"):
+            with self.subTest(marker=marker):
+                state = state_snapshot(
+                    self.document(
+                        "## Stage 01 Review\n"
+                        f"- [ ] Approve report 👱{marker}\n"
+                        "- [ ] Publish report\n"
+                    )
+                )
+                self.assertEqual(
+                    state["current_stage"], {"title": "Stage 01 Review", "line": 2}
+                )
+                self.assertEqual(state["next_task"]["line"], 3)
+                self.assertEqual(state["awaiting_human"], not marker)
+                self.assertEqual(bool(state["preflight_blockers"]), bool(marker))
+                self.assertEqual(
+                    state["generated_status"].endswith("Awaiting human"), not marker
+                )
+
+    def test_state_managed_current_stage_can_differ_from_next_task(self):
+        for lifecycle, awaiting in (("🚧 Active", True), ("⏸ Paused", False)):
+            with self.subTest(lifecycle=lifecycle):
+                doc = markdown_document(
+                    (
+                        f"# Delivery\n> Status: {lifecycle}\n"
+                        "## Stage 01 Prepare\n"
+                        "- [ ] Prepare\n"
+                        "## Stage 02 Review\n"
+                        "- [/] Approve report 👱\n"
+                    ).encode(),
+                    self.path,
+                    self.root,
+                )
+                with patch(
+                    "logbook_cli.execution.view",
+                    return_value={"reply_prefix": None, "state": None},
+                ):
+                    state = state_snapshot(doc)
+                self.assertEqual(state["awaiting_human"], awaiting)
+                if awaiting:
+                    self.assertEqual(
+                        state["current_stage"], {"title": "Stage 02 Review", "line": 5}
+                    )
+                    self.assertEqual(state["next_task"]["line"], 4)
+                else:
+                    self.assertIsNone(state["current_stage"])
+                    self.assertIsNone(state["next_task"])
+
     def test_check_text_keeps_structure_independent_of_link_diagnostics(self):
         (self.root / "present.md").touch()
         doc = self.document(
