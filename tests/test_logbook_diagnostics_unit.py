@@ -59,13 +59,28 @@ class DiagnosticTests(unittest.TestCase):
         state = state_snapshot(doc)
         self.assertEqual(
             state["checklist"],
-            {"done": 3, "total": 8, "completion_percent": 38, "human_pending": 1},
+            {
+                "done": 3,
+                "total": 7,
+                "skipped": 1,
+                "completion_percent": 43,
+                "human_pending": 1,
+            },
+        )
+        overview, first, second, empty = state["stages"]
+        self.assertIsNone(overview["checklist"])
+        self.assertEqual(
+            overview["tasks"],
+            {"todo": 1, "doing": 0, "done": 0, "skipped": 0, "human_pending": 0},
         )
         self.assertEqual(
-            [stage["checklist"]["completion_percent"] for stage in state["stages"]],
-            [0, 25, 67, None],
+            [stage["checklist"]["completion_percent"] for stage in (first, second, empty)],
+            [25, 67, None],
         )
-        first = state["stages"][1]
+        self.assertEqual(
+            [stage["checklist"]["skipped"] for stage in (first, second, empty)],
+            [1, 0, 0],
+        )
         self.assertEqual(
             first["tasks"],
             {"todo": 1, "doing": 1, "done": 1, "skipped": 1, "human_pending": 1},
@@ -80,7 +95,13 @@ class DiagnosticTests(unittest.TestCase):
         state = state_snapshot(self.document("## Stage 01 Empty\n"))
         self.assertEqual(
             state["checklist"],
-            {"done": 0, "total": 0, "completion_percent": None, "human_pending": 0},
+            {
+                "done": 0,
+                "total": 0,
+                "skipped": 0,
+                "completion_percent": None,
+                "human_pending": 0,
+            },
         )
         self.assertEqual(state["stages"][0]["checklist"], state["checklist"])
         self.assertIsNone(state["current_stage"])

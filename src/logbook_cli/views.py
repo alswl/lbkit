@@ -18,6 +18,7 @@ def _checklist(tasks: list[Task]) -> dict[str, int | None]:
     return {
         "done": done,
         "total": total,
+        "skipped": sum(t.state == "-" for t in tasks),
         "completion_percent": (200 * done + total) // (2 * total) if total else None,
         "human_pending": sum(t.human and not t.settled for t in tasks),
     }
@@ -32,12 +33,12 @@ def _stage_snapshot(stage: Stage) -> dict:
         "derived_emoji": stage_state(stage),
         "delivery": stage.is_delivery,
         "placeholder_reason": stage.placeholder_reason,
-        "checklist": checklist,
+        "checklist": checklist if stage.is_delivery else None,
         "tasks": {
             "todo": sum(t.state == " " for t in stage.tasks),
             "doing": sum(t.state == "/" for t in stage.tasks),
             "done": checklist["done"],
-            "skipped": sum(t.state == "-" for t in stage.tasks),
+            "skipped": checklist["skipped"],
             "human_pending": checklist["human_pending"],
         },
     }
@@ -59,7 +60,9 @@ def state_snapshot(doc: Document) -> dict:
         "summary": generated[2:] if lifecycle["managed"] else summary_derived(doc),
         "lifecycle": lifecycle,
         "generated_status": generated,
-        "checklist": _checklist([t for s in doc.stages for t in s.tasks]),
+        "checklist": _checklist(
+            [t for s in doc.stages if s.is_delivery for t in s.tasks]
+        ),
         "current_stage": {"title": stage.title, "line": stage.line} if stage else None,
         "awaiting_human": awaiting_human,
         "actionable": lifecycle["value"]

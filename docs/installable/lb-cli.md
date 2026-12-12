@@ -506,11 +506,15 @@ the candidate. The whole-log 🔮 gate retains display priority. `next_task` sti
 reports the scheduling candidate and can point to a later Stage. Execution
 continues to enforce dependencies and the other admission gates.
 
-The top-level `checklist` counts every recognized top-level checkbox item
-under a level-two heading in the logbook. Each `stages[]` row has a
-`checklist` of the same shape, scoped to its section. `done` counts checked
-items (`[x]` or `[X]`). `total` includes skipped items and excludes nested
-items. `completion_percent` is the checklist completion rate, computed as
+The top-level `checklist` counts recognized top-level tasks in delivery
+stages, matching the unfiltered `task list`. Each delivery `stages[]` row
+has a `checklist` of the same shape scoped to that stage. Non-delivery rows
+such as Overview have `checklist: null` and retain their section-local
+`tasks` counts.
+
+`done` counts checked items (`[x]` or `[X]`). `skipped` counts items
+marked `[-]`, which also count toward `total`. Nested items are excluded.
+`completion_percent` is the checklist completion rate, computed as
 `100 × done / total` and rounded to the nearest integer with halves rounded
 up. It is `null` when `total` is zero. `human_pending` counts human-owned
 items that remain unsettled, using the same rule as `stages[].tasks.human_pending`.
