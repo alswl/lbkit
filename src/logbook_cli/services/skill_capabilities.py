@@ -86,7 +86,7 @@ def usage(root, log, thinking):
     doc, target = dispatches.documents(root, log, thinking)
     rows = [
         r
-        for _, r in records.read(target, "skill-usage")
+        for _, r in records.read(target, "skill-usage", retained=True)
         if r.get("log") == str(doc.path.relative_to(doc.root))
     ]
     return Result(

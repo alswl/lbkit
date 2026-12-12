@@ -2,8 +2,9 @@
 
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 
-from logbook_cli import execution, records, task_identity
+from logbook_cli import execution, records, task_identity, unified
 from logbook_cli.document import (
     EXIT_REFUSED,
     EXIT_USAGE,
@@ -26,12 +27,54 @@ TRANSITIONS = {
 }
 
 
+def _run_thinking(doc, run_path, run):
+    identity = run["identity"]
+    companions = set(identity["document_paths"]) - {identity["log_path"]}
+    migration = run.get("legacy_migration")
+    if migration and migration["execution_name"] is not None:
+        from logbook_cli.legacy_migration import verify_legacy_sources
+
+        source = verify_legacy_sources(
+            doc.root, run_path.parent, migration, run["execution"]
+        )
+        if (
+            source
+            and source["log"] == identity["log_path"]
+            and source["thinking"] in companions
+        ):
+            return source["thinking"]
+        raise LbError(
+            "retained execution is missing a Thinking binding for this Logbook",
+            EXIT_REFUSED,
+        )
+
+    # Run identity records association alone. The adapter layout identifies
+    # Thinking companions when there is no verified legacy role binding.
+    candidates = {key for key in companions if Path(key).parts[:1] == ("thinking",)}
+    if len(candidates) > 1:
+        raise LbError(
+            "multiple Thinking companions bound to this Logbook run", EXIT_REFUSED
+        )
+    if candidates:
+        return next(iter(candidates))
+    raise LbError("missing Thinking role in Logbook run document bindings", EXIT_REFUSED)
+
+
 def documents(root, log, thinking):
     doc = load(root, log)
-    target = load(root, thinking_path(doc, thinking))
-    execution_path, execution_data, state = execution.read(doc)
-    if state and target.path != execution.project(doc) / state["thinking"]:
-        raise LbError("dispatch Thinking differs from execution binding", EXIT_REFUSED)
+    path = thinking_path(doc, thinking)
+    if doc.markdown_authority:
+        execution_path, run = unified.locate(doc.root, doc.path, required=True)
+        bound = _run_thinking(doc, execution_path, run)
+        key = unified.companion_key(doc.root, doc.path, path, run["identity"], thinking)
+        if key != bound:
+            raise LbError("dispatch Thinking differs from execution binding", EXIT_REFUSED)
+        execution_data = unified.section_content(run, "execution")
+    else:
+        execution_path, execution_data, state = execution.read(doc)
+        if state and path != execution.project(doc) / state["thinking"]:
+            raise LbError("dispatch Thinking differs from execution binding", EXIT_REFUSED)
+    target = load(root, path)
     target.dependencies = [(doc.path, doc.data)]
     target.state_dependencies = [(doc.path, doc.state_data)]
     if execution_path:
@@ -39,10 +82,10 @@ def documents(root, log, thinking):
     return doc, target
 
 
-def read(doc, thinking, dispatch_id=None):
+def read(doc, thinking, dispatch_id=None, *, retained=False):
     rows = [
         r
-        for _, r in records.read(thinking, "dispatch")
+        for _, r in records.read(thinking, "dispatch", retained=retained)
         if r.get("log_id") == records.document_id(doc)
         and records.document_id(doc) is not None
     ]
@@ -72,7 +115,10 @@ def guard(doc, target, token, advancing, dispatch_id=None, owner=None):
 def show(root, log, thinking, dispatch_id=None):
     doc, target = documents(root, log, thinking)
     return Result(
-        {"dispatches": read(doc, target, dispatch_id), "version_token": target.token}
+        {
+            "dispatches": read(doc, target, dispatch_id, retained=True),
+            "version_token": target.token,
+        }
     )
 
 
