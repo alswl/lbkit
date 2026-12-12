@@ -76,6 +76,13 @@ class CodexReplyTests(TestCase):
         del reply["payload"]["status"]
         return reply
 
+    def turn_context(self, cwd, *, turn_id="turn-example"):
+        return {
+            "type": "turn_context",
+            "timestamp": self.time.isoformat(),
+            "payload": {"turn_id": turn_id, "cwd": str(cwd)},
+        }
+
     def native_turn(self):
         return (
             self.event("task_started"),
@@ -102,6 +109,39 @@ class CodexReplyTests(TestCase):
         self.assertEqual(self.read_journal(), observed)
         self.assertEqual(self.journal.read_bytes(), before)
 
+    def test_same_turn_working_directory_mismatch_leaves_reply_unverified(self):
+        start, user, reply, complete = self.native_turn()
+        foreign = self.turn_context(self.root / "other-repo")
+        matching = self.turn_context(self.cwd)
+        older_start = self.event("task_started", stamp="2026-01-01T11:59:59Z")
+        final_reply = self.message("assistant", self.response)
+        for case, rows in {
+            "context before prompt": (start, foreign, user, reply, complete),
+            "context after prompt": (start, user, foreign, reply, complete),
+            "context after assistant": (start, user, reply, foreign, complete),
+            "conflicting snapshots": (start, foreign, user, matching, reply, complete),
+            "explicit final reply": (start, foreign, user, final_reply),
+            "explicit final reply in an older turn": (older_start, foreign, user, final_reply),
+        }.items():
+            with self.subTest(case=case):
+                self.assertIsNone(self.lookup(*rows))
+
+    def test_matching_or_unrelated_turn_context_preserves_reply_attribution(self):
+        start, user, reply, complete = self.native_turn()
+        prior = self.event("task_started", turn_id="prior")
+        prior_context = self.turn_context(self.root / "other-repo", turn_id="prior")
+        for case, rows in {
+            "matching context": (start, self.turn_context(self.cwd), user, reply, complete),
+            "explicit final reply": (
+                start, self.turn_context(self.cwd), user, self.message("assistant", self.response),
+            ),
+            "historical context missing": (start, user, reply, complete),
+            "prior turn context": (prior, prior_context, start, user, reply, complete),
+            "unrelated turn context": (start, user, prior_context, reply, complete),
+        }.items():
+            with self.subTest(case=case):
+                self.assertIsNotNone(self.lookup(*rows))
+
     def test_native_completion_requires_the_original_request_and_prompt(self):
         start, user, reply, complete = self.native_turn()
         requested = self.response.replace('"example"', '"other"')
@@ -124,6 +164,9 @@ class CodexReplyTests(TestCase):
         for case, rows in {
             "missing completion": (start, user, reply),
             "missing start": (user, reply, complete),
+            "older start": (
+                self.event("task_started", stamp="2026-01-01T11:59:59Z"), user, reply, complete,
+            ),
             "missing assistant": (start, user, complete),
             "different completion turn": (
                 start, user, reply,

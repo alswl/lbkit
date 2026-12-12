@@ -86,6 +86,7 @@ def read_reply(
         verified = False
         awaiting = False
         turn: tuple[str, datetime] | None = None
+        cwd_conflict = False
         prompt_at: datetime | None = None
         last_message: tuple[str, datetime] | None = None
         for raw in handle:
@@ -107,37 +108,48 @@ def read_reply(
                     )
                 verified = True
                 turn = prompt_at = last_message = None
+                cwd_conflict = False
                 continue
             if not verified:
                 continue
+            if item.get("type") == "turn_context":
+                if turn is not None and payload.get("turn_id") == turn[0]:
+                    cwd = payload.get("cwd")
+                    if (
+                        not isinstance(cwd, str)
+                        or not Path(cwd).is_absolute()
+                        or Path(cwd).resolve() != directory.resolve()
+                    ):
+                        cwd_conflict = True
+                        awaiting = False
+                        prompt_at = last_message = None
+                continue
             kind = payload.get("type")
             if item.get("type") == "event_msg":
+                if kind not in ("task_started", "task_complete", "turn_aborted"):
+                    continue
                 turn_id = payload.get("turn_id")
-                if kind == "task_started":
-                    when = _time(item)
-                    turn = (
-                        (turn_id, when)
-                        if isinstance(turn_id, str)
-                        and turn_id.strip()
-                        and when is not None
-                        and when >= not_before
-                        else None
-                    )
-                    prompt_at = last_message = None
-                elif kind in ("task_complete", "turn_aborted"):
-                    when = _time(item)
-                    if (
-                        kind == "task_complete"
-                        and turn is not None
-                        and turn_id == turn[0]
-                        and last_message is not None
-                        and when is not None
-                        and when >= last_message[1]
-                        and payload.get("error") is None
-                        and payload.get("last_agent_message") == last_message[0]
-                    ):
-                        return _result(last_message[0], request_id, when)
-                    turn = prompt_at = last_message = None
+                when = _time(item)
+                if (
+                    kind == "task_complete"
+                    and turn is not None
+                    and turn_id == turn[0]
+                    and last_message is not None
+                    and when is not None
+                    and when >= last_message[1]
+                    and payload.get("error") is None
+                    and payload.get("last_agent_message") == last_message[0]
+                ):
+                    return _result(last_message[0], request_id, when)
+                turn = prompt_at = last_message = None
+                cwd_conflict = False
+                if (
+                    kind == "task_started"
+                    and isinstance(turn_id, str)
+                    and turn_id.strip()
+                    and when is not None
+                ):
+                    turn = (turn_id, when)
                 continue
             if item.get("type") != "response_item" or kind != "message":
                 continue
@@ -150,8 +162,11 @@ def read_reply(
             if when is None or when < not_before:
                 continue
             if role == "user":
-                awaiting = _digest(_text(payload, "input_text")) == prompt_digest
-                if awaiting and turn is not None and when >= turn[1]:
+                awaiting = (
+                    not cwd_conflict
+                    and _digest(_text(payload, "input_text")) == prompt_digest
+                )
+                if awaiting and turn is not None and when >= turn[1] >= not_before:
                     prompt_at = when
             elif role == "assistant" and awaiting:
                 phase, status = payload.get("phase"), payload.get("status")
