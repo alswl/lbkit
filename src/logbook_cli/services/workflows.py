@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import date
+from pathlib import PurePosixPath
 
 from logbook_cli import records
 from logbook_cli.document import (
@@ -16,10 +18,11 @@ from logbook_cli.document import (
     require_token,
     root_path,
     safe_path,
+    visible_lines,
 )
 from logbook_cli.edit import ADVISORY_ISSUES
 from logbook_cli.services.common import Result, load
-from logbook_cli.state import encode
+from logbook_cli.state import decode_json, encode
 from logbook_cli.state import token as state_token
 from logbook_cli.storage import write_bytes
 
@@ -106,6 +109,26 @@ def catalog(root):
     return Result({"workflows": rows})
 
 
+def validate_inputs(inputs):
+    if not isinstance(inputs, dict) or set(inputs) != {
+        "date",
+        "working_directories",
+        "rulings",
+    }:
+        raise ValueError("inputs require exactly date, working_directories, rulings")
+    if not isinstance(inputs["rulings"], dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and v.strip()
+        for k, v in inputs["rulings"].items()
+    ):
+        raise ValueError("rulings must map exact placeholder names to nonempty text")
+    if (
+        not isinstance(inputs["working_directories"], str)
+        or not inputs["working_directories"].strip()
+    ):
+        raise ValueError("working_directories must be Markdown grouped by machine")
+    date.fromisoformat(inputs["date"])
+
+
 def render(root, name, inputs_file, token):
     doc = template(root, name)
     if token != doc.token:
@@ -115,29 +138,7 @@ def render(root, name, inputs_file, token):
         raise LbError("invalid template: " + "; ".join(info["issues"]), EXIT_REFUSED)
     try:
         inputs = json.loads(safe_path(doc.root, inputs_file, field="--input-file").read_text())
-        if not isinstance(inputs, dict) or set(inputs) != {
-            "date",
-            "working_directories",
-            "rulings",
-        }:
-            raise ValueError(
-                "inputs require exactly date, working_directories, rulings"
-            )
-        if not isinstance(inputs["rulings"], dict) or not all(
-            isinstance(k, str) and isinstance(v, str) and v.strip()
-            for k, v in inputs["rulings"].items()
-        ):
-            raise ValueError(
-                "rulings must map exact placeholder names to nonempty text"
-            )
-        if (
-            not isinstance(inputs["working_directories"], str)
-            or not inputs["working_directories"].strip()
-        ):
-            raise ValueError("working_directories must be Markdown grouped by machine")
-        from datetime import date
-
-        date.fromisoformat(inputs["date"])
+        validate_inputs(inputs)
     except (ValueError, TypeError, KeyError) as exc:
         raise LbError(f"invalid workflow inputs: {exc}", EXIT_USAGE) from exc
     body = section(doc.text)
@@ -247,17 +248,65 @@ def instantiate(root, name, inputs_file, token, output, dry_run):
             "initialization_required": True,
             "bindings": "pending",
             "managed_workflow_complete": False,
-            "next": "log init-state, identify Tasks and log sync-state; record workflow provenance through the host document adapter",
+            "next": "Preserve the creation receipt, verify both companions and save provenance through the host adapter before log init-state",
         }
     )
+
+
+def read_creation_provenance(doc):
+    """Read the host-persisted provenance from one selected Run document."""
+    headings = [
+        (index, doc.lines[index].rstrip())
+        for index, line in visible_lines(doc.lines)
+        if line and re.match(r"^#{1,2}[ \t]", line)
+    ]
+    matches = [
+        position for position, (_, heading) in enumerate(headings)
+        if heading == "## Workflow creation receipt"
+    ]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise LbError("one pinned workflow record is required", EXIT_REFUSED)
+    position = matches[0]
+    start = headings[position][0] + 1
+    end = headings[position + 1][0] if position + 1 < len(headings) else len(doc.lines)
+    body = "".join(doc.lines[start:end]).strip()
+    block = re.fullmatch(r"```json[ \t]*\r?\n(.*?)\r?\n```", body, re.DOTALL)
+    try:
+        if not block:
+            raise ValueError("expected one fenced JSON object")
+        value = decode_json(block[1].encode())
+        if not isinstance(value, dict) or set(value) != {
+            "workflow", "template_digest", "inputs",
+        }:
+            raise ValueError("expected workflow, template_digest and inputs")
+        workflow = value["workflow"]
+        if (
+            not isinstance(workflow, str)
+            or not workflow.strip()
+            or any(char in workflow for char in "\r\n\0")
+            or PurePosixPath(workflow).is_absolute()
+            or ".." in PurePosixPath(workflow).parts
+        ):
+            raise ValueError("workflow must be a repository-relative path")
+        digest = value["template_digest"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("invalid template digest")
+        validate_inputs(value["inputs"])
+    except (ValueError, TypeError) as exc:
+        raise LbError(f"invalid workflow creation receipt: {exc}", EXIT_REFUSED) from exc
+    return value
 
 
 def difference(root, log):
     doc = load(root, log)
     rows = records.read(doc, "workflow")
-    if len(rows) != 1:
+    item = rows[0][1] if len(rows) == 1 else None
+    if not rows and doc.unified_state_path is not None:
+        item = read_creation_provenance(doc)
+    if item is None:
         raise LbError("one pinned workflow record is required", EXIT_REFUSED)
-    item = rows[0][1]
     current = load(root, item["workflow"])
     return Result(
         {
