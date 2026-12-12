@@ -94,6 +94,15 @@ Root-level or standalone updates verify the authorized location or parentless
 status. The responsible executor uses host-approved tools. A capability gap
 leaves delivery unverified and preserves the intended operation. See the
 [delivery contract](../installable/lifecycle-operations.md#external-document-writes).
+
+For a managed workflow scaffold, the consumer's adapter is responsible for
+verifying the unique Prompt and Thinking bindings and saving the original
+creation provenance in Thinking. Keep the successful apply receipt or equivalent
+original creation evidence associated with the Logbook for recovery. The Run
+identity is the binding evidence. Ordinary companion Markdown can remain
+without a Logbook projection. See the
+[workflow creation receipt contract](../installable/lifecycle-operations.md#workflow-creation-receipt).
+
 Keep template additions limited to verified local conventions and scope. Consumer
 decisions and incidents stay in their own records. Explicit legacy migration
 requires the consumer to quiesce affected runtime workflows and older clients

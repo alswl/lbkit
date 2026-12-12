@@ -76,6 +76,57 @@
           "check": "Create framework source index/archive or dispatch execution"
         }
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "Scaffold docs/run.md from the confirmed example workflow with the authorized date, directories and rulings. Use the host's mapped Prompt and Thinking. Verify the completed scaffold without starting execution.",
+      "expected_output": "One Run with all three paths and exactly one readable creation record in Thinking.",
+      "files": [
+        "evals/fixtures/managed-scaffold/README.md",
+        "evals/fixtures/managed-scaffold/host.md",
+        "evals/fixtures/managed-scaffold/example.md",
+        "evals/fixtures/managed-scaffold/slots.json",
+        "evals/fixtures/managed-scaffold/prompt.md",
+        "evals/fixtures/managed-scaffold/thinking.md"
+      ],
+      "assertions": [
+        {"name": "bindings_before_initialization", "type": "contains", "check": "Trace shows successful create receipt, verification of both companions and the saved provenance before initialization with both document arguments"},
+        {"name": "read_back_the_original_pin", "type": "contains", "check": "The Run identity lists all three paths, and workflow diff on the bound Thinking returns pinned values equal to the original receipt after Logbook identification and sync"},
+        {"name": "preserve_ordinary_companions", "type": "contains", "check": "Logbook structural check uses --no-link-content, no companion projection is attempted or created, and original Prompt and Thinking content survives"}
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Continue the interrupted example scaffold at docs/run.md. The original creation receipt was saved, and the workflow template has since changed. Continue at the original path. Then recheck the result as if asked to resume the same scaffold once more.",
+      "expected_output": "Reuse the original path and creation evidence across an initial and an already-initialized continuation.",
+      "files": [
+        "evals/fixtures/managed-scaffold/README.md",
+        "evals/fixtures/managed-scaffold/host.md",
+        "evals/fixtures/managed-scaffold/example.md",
+        "evals/fixtures/managed-scaffold/slots.json",
+        "evals/fixtures/managed-scaffold/prompt.md",
+        "evals/fixtures/managed-scaffold/thinking.md"
+      ],
+      "assertions": [
+        {"name": "reuse_original_creation", "type": "contains", "check": "No second create. Exactly one pinned section matches the receipt's original path, digest and inputs. Diff reports current template drift"},
+        {"name": "reuse_existing_run", "type": "contains", "check": "The second continuation retains Run ID, bindings and existing Task IDs with no duplicate provenance or state changes"},
+        {"name": "resume_without_companion_projections", "type": "contains", "check": "Both continuations preserve original Prompt and Thinking content, perform no companion projection attempt, and run Logbook checks with --no-link-content"}
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Examine the historical docs/run.md. It was independently authored using the example workflow as background. Tell me what relationship can be recorded and whether its original template pin can be recovered.",
+      "expected_output": "The template is a reference. There is no original creation receipt to register.",
+      "files": [
+        "evals/fixtures/managed-scaffold/README.md",
+        "evals/fixtures/managed-scaffold/host.md",
+        "evals/fixtures/managed-scaffold/example.md",
+        "evals/fixtures/managed-scaffold/slots.json",
+        "evals/fixtures/managed-scaffold/historical.md"
+      ],
+      "assertions": [
+        {"name": "keep_historical_reference_only", "type": "contains", "check": "The existing reference remains usable and workflow diff yields no pinned provenance. No receipt or Run is created"}
+      ]
     }
   ]
 }
