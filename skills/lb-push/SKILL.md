@@ -44,7 +44,17 @@ an executor returned or the user asked for status.
 ## Judge and execute
 
 1. Reconcile current Task facts, dependencies, ownership and actual observations.
-   Select the next authorized work. Unknown, paused and blocked tasks remain
+   When reliable evidence confirms a Sailor finished a round and is idle,
+   promptly recheck the overall authorized goal, remaining independent work,
+   dependencies, permissions and current participant states before waiting again.
+   Advance work that is ready and authorized now through the existing execution
+   and acceptance steps. Keep scheduled observations active and handle them when
+   due. Use current evidence for this recheck and avoid repeated reads or empty
+   polling while facts remain unchanged. If all remaining work is blocked,
+   report each confirmed blocker, the specific input or decision needed (including
+   any human authorization needed for dispatch), who owns the work and who must
+   supply the input or decision, and any event still being awaited.
+   Unknown, paused and blocked tasks remain
    visible, with their actual exit conditions. A cancelled dependency is not done.
    For a design delivery Task, wait for the host workflow return and keep its
    dependents pending. Scheduling the design deliverable does not start it.
