@@ -1059,6 +1059,12 @@ root, collect it again using its existing operation ID. A known submitted
 check with no usable reply can be sent with a new
 operation ID 30 minutes after the original intent. An unknown delivery still
 requires reconciliation.
+The reply has exactly three fields. For example,
+`{"self_check":"example-request-id","status":"passed","evidence":"fixture.txt contains 2 nonempty lines"}`.
+Use the prompt's `self_check` value, a `status` of `"passed"` or `"failed"`, and
+a nonempty JSON string for `evidence`. An object is invalid. For a current,
+attributable completed reply with the wrong `evidence` type, observation exits
+with code 4 and identifies the field without echoing its value or caching it.
 An unsupported host leaves the check unverified. The send journal and temporary
 cache have separate lifetimes.
 

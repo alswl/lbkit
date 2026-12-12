@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from logbook_cli.adapters.codex_replies import read_reply
+from logbook_cli.adapters.codex_replies import InvalidEvidenceType, read_reply
 from logbook_cli.document import LbError
 
 
@@ -213,6 +213,50 @@ class CodexReplyTests(TestCase):
         ):
             with self.subTest(events=events):
                 self.assertIsNone(self.lookup(*events))
+
+    def test_only_wrong_evidence_type_produces_a_field_diagnostic(self):
+        user = self.message("user", self.prompt)
+        for evidence in ({"lines": 2}, ["input exists"], 2, True, None):
+            with self.subTest(evidence=evidence):
+                response = json.dumps(
+                    {"self_check": "example", "status": "passed", "evidence": evidence}
+                )
+                result = self.lookup(user, self.message("assistant", response))
+                self.assertEqual(result, InvalidEvidenceType(self.time))
+        for response in (
+            self.response.replace("input exists", " "),
+            '{"self_check":"example","status":"passed"}',
+            '{"self_check":"example","status":"pending","evidence":{}}',
+            '{"self_check":"example","status":"passed","evidence":{},"extra":0}',
+            '{"self_check":"example","status":"passed","evidence":{},"evidence":{}}',
+        ):
+            with self.subTest(response=response):
+                self.assertIsNone(self.lookup(user, self.message("assistant", response)))
+
+    def test_invalid_evidence_requires_attribution_and_completion(self):
+        user = self.message("user", self.prompt)
+        response = '{"self_check":"example","status":"passed","evidence":{"lines":2}}'
+        final = self.message("assistant", response)
+        start = self.event("task_started")
+        unmarked = self.unmarked_reply(response)
+        completion = self.event("task_complete", last_agent_message=response)
+        self.assertEqual(
+            self.lookup(start, user, unmarked, completion), InvalidEvidenceType(self.time)
+        )
+        for rows in (
+            (user, self.message("assistant", response.replace("example", "other"))),
+            (self.message("user", "different prompt"), final),
+            (user, self.message("assistant", response, phase="commentary")),
+            (start, user, unmarked),
+            (start, user, unmarked, self.event("task_complete", turn_id="other",
+                                               last_agent_message=response)),
+            (start, user, self.turn_context(self.root / "other-repo"), final),
+            (start, user, self.event("turn_aborted"), final),
+            (start, user, self.event("task_started", turn_id="other"), final),
+            (user, self.message("user", "different prompt", stamp="2026-01-01T11:00:00Z"), final),
+        ):
+            with self.subTest(rows=rows):
+                self.assertIsNone(self.lookup(*rows))
 
     def test_journal_identity_and_working_directory_must_match(self):
         for field, value in {"id": "other-session", "cwd": str(self.root / "other-repo")}.items():

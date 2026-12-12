@@ -23,6 +23,11 @@ class Reply:
     evidence: str
 
 
+@dataclass(frozen=True)
+class InvalidEvidenceType:
+    observed_at: datetime
+
+
 def _text(payload, kind):
     parts = payload.get("content", ())
     if not isinstance(parts, list) or any(not isinstance(part, dict) for part in parts):
@@ -55,7 +60,7 @@ def read_reply(
     not_before: datetime,
     *,
     journal_root: Path | None = None,
-) -> Reply | None:
+) -> Reply | InvalidEvidenceType | None:
     try:
         if str(uuid.UUID(session_id)) != session_id:
             raise ValueError("noncanonical ID")
@@ -107,6 +112,7 @@ def read_reply(
                         "native Codex session or work directory changed", EXIT_REFUSED
                     )
                 verified = True
+                awaiting = False
                 turn = prompt_at = last_message = None
                 cwd_conflict = False
                 continue
@@ -141,6 +147,7 @@ def read_reply(
                     and payload.get("last_agent_message") == last_message[0]
                 ):
                     return _result(last_message[0], request_id, when)
+                awaiting = False
                 turn = prompt_at = last_message = None
                 cwd_conflict = False
                 if (
@@ -157,6 +164,7 @@ def read_reply(
             if role in ("user", "assistant"):
                 last_message = None
             if role == "user":
+                awaiting = False
                 prompt_at = None
             when = _time(item)
             if when is None or when < not_before:
@@ -185,7 +193,9 @@ def read_reply(
     return None
 
 
-def _result(message: str, request_id: str, when: datetime) -> Reply | None:
+def _result(
+    message: str, request_id: str, when: datetime
+) -> Reply | InvalidEvidenceType | None:
     try:
         value = json.loads(message, object_pairs_hook=state.unique_object)
     except (TypeError, ValueError, RecursionError):
@@ -195,8 +205,11 @@ def _result(message: str, request_id: str, when: datetime) -> Reply | None:
         or set(value) != {"self_check", "status", "evidence"}
         or value["self_check"] != request_id
         or value["status"] not in ("passed", "failed")
-        or not isinstance(value["evidence"], str)
-        or not value["evidence"].strip()
     ):
         return None
-    return Reply(value["status"], when.isoformat(), _digest(message), value["evidence"].strip())
+    evidence = value["evidence"]
+    if not isinstance(evidence, str):
+        return InvalidEvidenceType(when)
+    if not evidence.strip():
+        return None
+    return Reply(value["status"], when.isoformat(), _digest(message), evidence.strip())
