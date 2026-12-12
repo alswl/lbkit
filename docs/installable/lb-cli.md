@@ -1000,6 +1000,19 @@ saved Thinking document. The input carries `run_ref` (the run ID) and arrays
 `confirmations`, `observations` and `grants`. Preserve each existing array as a
 prefix of the updated array.
 
+Store the evidence in the dedicated `## 路线确认与预检` section of the bound
+Thinking document. The section contains exactly one fenced `json` block and
+optional blank lines. The next H2 ends the section. An adjacent H2 needs no
+blank separator, and an append preserves the neighboring section.
+
+If ordinary prose appears inside the section but outside its one valid JSON
+block, `lb log readiness` identifies the Thinking file and line, returns the
+complete recorded `evidence` and the readiness check results, and reports
+`decision: "blocked"`. Execution remains blocked while the format error is
+present. `lb log record-readiness`, including dry-run, reports the file and
+line and exits with code 4. The Thinking document stays byte-for-byte intact.
+Malformed JSON and duplicate evidence sections are errors.
+
 All readiness records carry a nonempty string `source` and a `route_ref`.
 `record-readiness` refuses newly added records whose source is missing, blank
 or a different JSON type, including in dry-run. Previously saved rows remain

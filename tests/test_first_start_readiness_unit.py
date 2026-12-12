@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from logbook_cli.document import LbError, parse_text
@@ -9,6 +10,72 @@ from logbook_cli.services.readiness import _evaluate_evidence, evaluate, takeove
 
 
 class FirstStartReadinessTests(unittest.TestCase):
+    def test_misplaced_prose_keeps_readiness_checks_and_blocks_execution_and_write(self):
+        from logbook_cli.document import EXIT_REFUSED
+        from logbook_cli.repository import markdown_document
+        from logbook_cli.services.readiness import require_ready
+        from logbook_cli.services.route_evidence import (
+            replace_evidence,
+            update_evidence,
+        )
+        from logbook_cli.services.route_scope import route_scope
+        from logbook_cli.task_identity import criteria, lookup
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            doc = markdown_document(
+                b"# Work\n\n## Stage 1\n\n- [ ] Task\n    <!-- lb-task A -->\n",
+                root / "log.md", root,
+            )
+            thinking = root / "thinking.md"
+            run = {
+                "identity": {
+                    "run_id": "run", "log_path": "log.md",
+                    "document_paths": ["log.md", "thinking.md"],
+                },
+                "execution": {"operations": {}},
+            }
+            row = {"source": "fixture", "route_ref": route_scope(doc)["route_ref"]}
+            evidence = {
+                "run_ref": "run",
+                "confirmations": [{**row, "status": "confirmed"}],
+                "observations": [{
+                    **row, "status": "ready", "task_id": "A", "skills": [],
+                    "criteria_digest": criteria(lookup(doc, "A")[0]),
+                    "evidence": "original check result",
+                }],
+                "grants": [{
+                    **row, "status": "granted", "task_id": "A",
+                    "action": "dispatch", "actor": "runner",
+                }],
+            }
+            original = replace_evidence("# Thinking\n" + "\n" * 40, evidence)
+            thinking.write_text(original)
+            clean = evaluate(doc, run, "A", "runner")
+            self.assertEqual(clean["decision"], "ready")
+
+            malformed = original.replace("\n\n```json", "\nMisplaced note.\n\n```json")
+            thinking.write_text(malformed)
+            inspected = evaluate(doc, run, "A", "runner")
+            self.assertEqual(inspected["evidence"], evidence)
+            self.assertEqual(inspected["checks"], {**clean["checks"], "route": "blocked"})
+            self.assertEqual(inspected["decision"], "blocked")
+            self.assertIn(f"{thinking}:43:", inspected["recovery"][0])
+            with self.assertRaisesRegex(LbError, r"thinking\.md:43:") as refusal:
+                require_ready(doc, run, "A", "runner")
+            self.assertEqual(refusal.exception.code, EXIT_REFUSED)
+            with (
+                patch("logbook_cli.unified.locate", return_value=(None, run)),
+                patch("logbook_cli.repository.sync_status", return_value="synced"),
+                patch("logbook_cli.repository.edit_document") as edit,
+            ):
+                for dry_run in (True, False):
+                    with self.assertRaisesRegex(LbError, r"thinking\.md:43:") as refusal:
+                        update_evidence(doc, "thinking.md", evidence, dry_run=dry_run)
+                    self.assertEqual(refusal.exception.code, EXIT_REFUSED)
+                edit.assert_not_called()
+            self.assertEqual(thinking.read_text(), malformed)
+
     def test_takeover_admission_requires_explicit_current_authority(self):
         instruction = {
             "id": "takeover", "kind": "takeover", "origin": "explicit",

@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from logbook_cli.document import EXIT_REFUSED, LbError
@@ -5,6 +6,50 @@ from logbook_cli.services.route_evidence import parse_evidence, replace_evidence
 
 
 class RouteEvidenceTests(unittest.TestCase):
+    def test_adjacent_h2_preserves_legacy_history_and_neighbor_on_append(self):
+        from logbook_cli.services.route_evidence import merge_evidence
+
+        old = {
+            "run_ref": "run", "confirmations": [{"source": {"ref": "legacy"}}],
+            "observations": [], "grants": [],
+        }
+        prefix = "# Thinking\n\nKeep this.\n\n"
+        neighbor = "##\tNeighbor\n\nKeep this too.\n"
+        original = replace_evidence(prefix, old).rstrip() + "\n" + neighbor
+        previous = parse_evidence(original)
+        self.assertEqual(previous, old)
+        new = {**old, "confirmations": [*old["confirmations"], {"source": "review"}]}
+        changed = replace_evidence(original, merge_evidence(previous, new, "run"))
+        self.assertEqual(parse_evidence(changed), new)
+        self.assertTrue(changed.startswith(prefix))
+        self.assertTrue(changed.endswith(neighbor))
+
+    def test_inspection_prose_recovery_never_masks_damaged_or_duplicate_evidence(self):
+        path = "/example/thinking.md"
+        diagnostics = []
+        heading = "## 路线确认与预检\n"
+        prefix = "# Thinking\n" + "\n" * 40 + heading + "Ordinary prose.\n\n"
+        value = {"run_ref": "run", "confirmations": [], "observations": [], "grants": []}
+        block = f"```json\n{json.dumps(value)}\n```\n"
+        suffix = "Extra note.\n## Other\n"
+        self.assertEqual(
+            parse_evidence(prefix + block + suffix, path=path, on_format_error=diagnostics.append),
+            value,
+        )
+        self.assertEqual(len(diagnostics), 2)
+        self.assertIn(f"{path}:43:", str(diagnostics[0]))
+        self.assertIn(f"{path}:48:", str(diagnostics[1]))
+        for content, message in (
+            (block.replace('"run"', ""), "invalid route readiness evidence JSON"),
+            (block.replace('"run"', '"run", "run_ref": "duplicate"'), "invalid route readiness evidence JSON"),
+            (block + block, "expected one fenced"),
+            (block + heading + block, "duplicate route readiness evidence sections"),
+        ):
+            diagnostics.clear()
+            with self.subTest(message=message), self.assertRaisesRegex(LbError, message):
+                parse_evidence(prefix + content, path=path, on_format_error=diagnostics.append)
+            self.assertEqual(diagnostics, [])
+
     def test_missing_section_is_empty(self):
         self.assertIsNone(parse_evidence("# Thinking\n\nNotes\n"))
 
@@ -48,6 +93,12 @@ class RouteEvidenceTests(unittest.TestCase):
             merge_evidence(base, {**base, "confirmations": []}, "run")
         with self.assertRaises(LbError):
             merge_evidence(None, base, "different")
+        with self.assertRaisesRegex(LbError, "history changed"):
+            merge_evidence(
+                {**base, "confirmations": [{"source": "first", "detail": True}]},
+                {**base, "confirmations": [{"source": "first", "detail": 1}]},
+                "run",
+            )
 
     def test_new_readiness_sources_must_be_nonempty_strings(self):
         from logbook_cli.services.route_evidence import merge_evidence

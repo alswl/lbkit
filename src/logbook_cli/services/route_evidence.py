@@ -14,8 +14,12 @@ from logbook_cli.document import (
 from logbook_cli.state import unique_object
 
 HEADING = "## 路线确认与预检"
-HEADINGS = re.compile(r"(?m)^## 路线确认与预检[ \t]*\r?$")
-NEXT_HEADING = re.compile(r"(?m)^#{1,2} ")
+HEADINGS = re.compile(r"^## 路线确认与预检[ \t]*\r?$")
+NEXT_HEADING = re.compile(r"^ {0,3}#{1,2}(?=[ \t\r\n]|$)")
+FENCE_LINE = re.compile(r"(?m)^[ \t]*(?:`{3,}|~{3,})[^\r\n]*")
+JSON_BLOCK = re.compile(
+    r"(?ms)^[ \t]*```json\r?\n(.*?)\r?\n^```[ \t]*(?:\r?\n|$)"
+)
 FIELDS = {"run_ref", "confirmations", "observations", "grants"}
 
 
@@ -35,7 +39,7 @@ def _validate_observation(row):
         )
 
 
-def _section(text):
+def _section(text, path=None):
     lines = text.splitlines(keepends=True)
     offsets = [0]
     for line in lines:
@@ -51,7 +55,8 @@ def _section(text):
         if HEADINGS.fullmatch(line.rstrip("\n"))
     ]
     if len(matches) > 1:
-        raise LbError("duplicate route readiness evidence sections", EXIT_REFUSED)
+        line = headings[matches[1]][0] + 1
+        raise _evidence_error(path, line, "duplicate route readiness evidence sections")
     if not matches:
         return None
     i = matches[0]
@@ -77,23 +82,47 @@ def _validate(value):
         _validate_observation(observation)
 
 
-def parse_evidence(text):
-    section = _section(text)
+def _evidence_error(path, line, message):
+    location = f"{path}:{line}" if path is not None else f"line {line}"
+    return LbError(f"{location}: {message}", EXIT_REFUSED)
+
+
+def _reject_json_constant(constant):
+    raise ValueError(f"invalid JSON constant: {constant}")
+
+
+def parse_evidence(text, *, path=None, on_format_error=None):
+    """Read one section, optionally reporting surrounding content for inspection."""
+    section = _section(text, path)
     if section is None:
         return None
-    content = text[section[0] : section[1]]
-    match = re.fullmatch(
-        r"## 路线确认与预检[ \t]*\r?\n\s*```json\r?\n(.*?)\r?\n```[ \t]*\s*",
-        content,
-        re.DOTALL,
-    )
-    if not match:
-        raise LbError("invalid route readiness evidence section", EXIT_REFUSED)
+    start, end = section
+    heading_line = text.count("\n", 0, start) + 1
+    body = text[start:end].partition("\n")[2]
+    fences = list(FENCE_LINE.finditer(body))
+    match = JSON_BLOCK.search(body)
+    if len(fences) != 2 or match is None:
+        raise _evidence_error(path, heading_line, "expected one fenced route evidence JSON block")
+    json_line = heading_line + 1 + body.count("\n", 0, match.start(1))
     try:
-        value = json.loads(match.group(1), object_pairs_hook=unique_object)
-    except (ValueError, TypeError) as exc:
-        raise LbError("invalid route readiness evidence JSON", EXIT_REFUSED) from exc
-    _validate(value)
+        value = json.loads(
+            match.group(1), object_pairs_hook=unique_object, parse_constant=_reject_json_constant
+        )
+    except (ValueError, RecursionError) as exc:
+        line = json_line + (exc.lineno - 1 if isinstance(exc, json.JSONDecodeError) else 0)
+        raise _evidence_error(path, line, "invalid route readiness evidence JSON") from exc
+    try:
+        _validate(value)
+    except LbError as exc:
+        raise _evidence_error(path, json_line, str(exc)) from exc
+    for offset, outside in ((0, body[:match.start()]), (match.end(), body[match.end():])):
+        if outside.strip():
+            first = len(outside) - len(outside.lstrip())
+            line = heading_line + 1 + body.count("\n", 0, offset + first)
+            error = _evidence_error(path, line, "unexpected content outside route evidence JSON block")
+            if on_format_error is None:
+                raise error
+            on_format_error(error)
     return value
 
 
@@ -103,7 +132,11 @@ def replace_evidence(text, value):
     if section is not None and parse_evidence(text) == value:
         return text
     newline = "\r\n" if "\r\n" in text else "\n"
-    serialized = json.dumps(value, ensure_ascii=False, indent=2).replace("\n", newline)
+    try:
+        serialized = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)
+    except ValueError as exc:
+        raise LbError("invalid route readiness evidence JSON", EXIT_REFUSED) from exc
+    serialized = serialized.replace("\n", newline)
     replacement = f"{HEADING}{newline}{newline}```json{newline}{serialized}{newline}```{newline}{newline}"
     if section is None:
         prefix = text
@@ -123,7 +156,8 @@ def merge_evidence(previous, proposed, run_id):
     ):
         raise LbError("route evidence belongs to a different run", EXIT_REFUSED)
     if previous is not None and any(
-        proposed[key][: len(previous[key])] != previous[key]
+        json.dumps(proposed[key][: len(previous[key])], sort_keys=True)
+        != json.dumps(previous[key], sort_keys=True)
         for key in FIELDS - {"run_ref"}
     ):
         raise LbError(
@@ -149,7 +183,7 @@ def bound_thinking(doc, identity, thinking):
     return path
 
 
-def read_bound_evidence(doc, identity):
+def read_bound_evidence(doc, identity, *, on_format_error=None):
     base = state.project(doc.path, doc.root)
     if doc.path.relative_to(base).as_posix() != identity["log_path"]:
         raise LbError("route evidence requires the run's Logbook", EXIT_REFUSED)
@@ -161,7 +195,11 @@ def read_bound_evidence(doc, identity):
         path = state.project_file(base, name, field)
         if path != base / name:
             raise path_error(field, name, base, "bound document path changed")
-        value = parse_evidence(_read_thinking(base, path, field, name).decode())
+        value = parse_evidence(
+            _read_thinking(base, path, field, name).decode(),
+            path=path,
+            on_format_error=on_format_error,
+        )
         if value is not None:
             evidence.append(value)
     if len(evidence) == 1 and evidence[0]["run_ref"] == identity["run_id"]:
@@ -204,7 +242,7 @@ def update_evidence(doc, thinking, proposed, dry_run=False):
     data = _read_thinking(doc.root, path, "--thinking", thinking)
     target = markdown_document(data, path, doc.root)
     target.sync_status = sync_status(target, run)
-    previous = parse_evidence(target.text)
+    previous = parse_evidence(target.text, path=path)
     value = merge_evidence(previous, proposed, run["identity"]["run_id"])
     first_new = len(previous["observations"]) if previous is not None else 0
     base = state.project(doc.path, doc.root)
