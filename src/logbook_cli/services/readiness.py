@@ -86,6 +86,7 @@ def evaluate(doc, run, task_id, actor=None, action="dispatch"):
         )
 
     route_ref = None
+    evidence = None
     decision = "blocked"
     execution = run["execution"]
     if unresolved_operation(execution, task_id, across_tasks=True):
@@ -100,7 +101,9 @@ def evaluate(doc, run, task_id, actor=None, action="dispatch"):
             require_preflight_clear(doc)
             scope = route_scope(doc)
             route_ref = scope["route_ref"]
-            evidence = read_bound_evidence(doc, identity)
+            evidence = read_bound_evidence(
+                doc, identity, on_format_error=lambda error: gap("route", str(error))
+            )
             if evidence is None:
                 gap(
                     "evidence",
@@ -152,6 +155,7 @@ def evaluate(doc, run, task_id, actor=None, action="dispatch"):
         "route_ref": route_ref,
         "decision": decision,
         "checks": checks,
+        "evidence": evidence,
         "gaps": gaps,
         "human_actions": [
             entry["human_action"] for entry in gaps if entry["human_action"]
