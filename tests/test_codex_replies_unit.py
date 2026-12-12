@@ -1,9 +1,10 @@
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from logbook_cli.adapters.codex_replies import read_reply
 from logbook_cli.document import LbError
@@ -50,6 +51,9 @@ class CodexReplyTests(TestCase):
         self.journal.write_text(
             "".join(json.dumps(row) + "\n" for row in (self.session_meta, *rows))
         )
+        return self.read_journal()
+
+    def read_journal(self):
         return read_reply(
             self.session,
             self.cwd,
@@ -58,6 +62,94 @@ class CodexReplyTests(TestCase):
             self.time,
             journal_root=self.root,
         )
+
+    def event(self, kind, *, turn_id="turn-example", stamp=None, **payload):
+        return {
+            "type": "event_msg",
+            "timestamp": stamp or self.time.isoformat(),
+            "payload": {"type": kind, "turn_id": turn_id, **payload},
+        }
+
+    def unmarked_reply(self, text):
+        reply = self.message("assistant", text)
+        del reply["payload"]["phase"]
+        del reply["payload"]["status"]
+        return reply
+
+    def native_turn(self):
+        return (
+            self.event("task_started"),
+            self.message("user", self.prompt),
+            self.unmarked_reply(self.response),
+            self.event(
+                "task_complete",
+                stamp=(self.time + timedelta(seconds=1)).isoformat(),
+                last_agent_message=self.response,
+            ),
+        )
+
+    def test_native_completion_confirms_unmarked_assistant_reply(self):
+        observed = self.lookup(*self.native_turn())
+        self.assertIsNotNone(observed)
+        self.assertEqual(observed.status, "passed")
+        self.assertEqual(observed.evidence, "input exists")
+        self.assertEqual(observed.observed_at, (self.time + timedelta(seconds=1)).isoformat())
+        self.assertEqual(observed.digest, hashlib.sha256(self.response.encode()).hexdigest())
+
+    def test_native_observation_leaves_the_journal_unchanged(self):
+        observed = self.lookup(*self.native_turn())
+        before = self.journal.read_bytes()
+        self.assertEqual(self.read_journal(), observed)
+        self.assertEqual(self.journal.read_bytes(), before)
+
+    def test_native_completion_requires_the_original_request_and_prompt(self):
+        start, user, reply, complete = self.native_turn()
+        requested = self.response.replace('"example"', '"other"')
+        for case, rows in {
+            "wrong request": (
+                start, user, self.unmarked_reply(requested),
+                self.event("task_complete", last_agent_message=requested),
+            ),
+            "wrong prompt": (start, self.message("user", "Other preparation"), reply, complete),
+            "older prompt": (
+                start, self.message("user", self.prompt, stamp="2026-01-01T11:59:59Z"), reply, complete
+            ),
+            "later prompt": (start, user, reply, self.message("user", "Later request"), complete),
+        }.items():
+            with self.subTest(case=case):
+                self.assertIsNone(self.lookup(*rows))
+
+    def test_native_completion_requires_the_same_finished_turn_and_last_message(self):
+        start, user, reply, complete = self.native_turn()
+        for case, rows in {
+            "missing completion": (start, user, reply),
+            "missing start": (user, reply, complete),
+            "missing assistant": (start, user, complete),
+            "different completion turn": (
+                start, user, reply,
+                self.event("task_complete", turn_id="other", last_agent_message=self.response),
+            ),
+            "new turn before reply": (
+                start, user, self.event("task_started", turn_id="other"), reply,
+                self.event("task_complete", turn_id="other", last_agent_message=self.response),
+            ),
+            "aborted turn": (start, user, reply, self.event("turn_aborted"), complete),
+            "failed turn": (
+                start, user, reply,
+                self.event("task_complete", error={"message": "failed"}, last_agent_message=self.response),
+            ),
+            "different completion text": (
+                start, user, reply, self.event("task_complete", last_agent_message="other text"),
+            ),
+            "superseded assistant": (
+                start, user, reply, self.message("assistant", "Later message", phase="commentary"), complete,
+            ),
+            "completion before reply timestamp": (
+                start, user, {**reply, "timestamp": (self.time + timedelta(seconds=2)).isoformat()}, complete,
+            ),
+        }.items():
+            with self.subTest(case=case):
+                self.assertIsNone(self.lookup(*rows))
 
     def test_only_correlated_final_assistant_reply_counts(self):
         user = self.message("user", self.prompt)
@@ -80,9 +172,13 @@ class CodexReplyTests(TestCase):
                 self.assertIsNone(self.lookup(*events))
 
     def test_journal_identity_and_working_directory_must_match(self):
-        self.session_meta["payload"]["cwd"] = str(self.root / "another-repo")
-        with self.assertRaisesRegex(LbError, "directory changed"):
-            self.lookup(self.message("user", self.prompt))
+        for field, value in {"id": "other-session", "cwd": str(self.root / "other-repo")}.items():
+            with (
+                self.subTest(field=field),
+                patch.dict(self.session_meta["payload"], {field: value}),
+                self.assertRaisesRegex(LbError, "session or work directory changed"),
+            ):
+                self.lookup(*self.native_turn())
 
     def test_channel_requires_session_metadata_even_before_a_reply_exists(self):
         self.journal.touch()

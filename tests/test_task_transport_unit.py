@@ -71,11 +71,16 @@ class TaskTransportTests(unittest.TestCase):
             patch.object(self_check, "_live"),
             patch.object(self_check.codex_replies, "read_reply", return_value=reply),
             patch.object(self_check, "Cache") as cache,
+            patch.object(herdr, "control") as control,
+            patch.object(self_check.unified, "publish_run") as publish,
         ):
             with self.assertRaisesRegex(LbError, "reconcile the original preparation operation"):
                 self_check.collect(root, "log.md", "observe.json")
             cache.assert_not_called()
             op["outcome"] = "submitted"
+            preview = self_check.collect(root, "log.md", "observe.json", dry_run=True)
+            self.assertEqual(preview.value["status"], "passed")
+            cache.assert_not_called()
             result = self_check.collect(root, "log.md", "observe.json")
             self.assertEqual(result.value["status"], "passed")
             self.assertEqual(result.value["evidence"], "build inputs present")
@@ -88,6 +93,8 @@ class TaskTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(LbError, "no matching preparation operation"):
                 self_check.collect(root, "log.md", "observe.json")
             cache.assert_not_called()
+            control.assert_not_called()
+            publish.assert_not_called()
 
     def test_unanswered_submitted_self_check_can_be_retried_after_expiry(self):
         sent = datetime(2026, 1, 1, tzinfo=timezone.utc)
