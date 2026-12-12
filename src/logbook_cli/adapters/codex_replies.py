@@ -85,6 +85,10 @@ def read_reply(
             raise LbError("unsafe native Codex journal", EXIT_REFUSED)
         verified = False
         awaiting = False
+        turn: tuple[str, datetime] | None = None
+        cwd_conflict = False
+        prompt_at: datetime | None = None
+        last_message: tuple[str, datetime] | None = None
         for raw in handle:
             if not raw.endswith(b"\n"):
                 break  # A writer may still be appending its last record.
@@ -103,25 +107,79 @@ def read_reply(
                         "native Codex session or work directory changed", EXIT_REFUSED
                     )
                 verified = True
+                turn = prompt_at = last_message = None
+                cwd_conflict = False
                 continue
-            if (
-                not verified
-                or item.get("type") != "response_item"
-                or payload.get("type") != "message"
-            ):
+            if not verified:
                 continue
+            if item.get("type") == "turn_context":
+                if turn is not None and payload.get("turn_id") == turn[0]:
+                    cwd = payload.get("cwd")
+                    if (
+                        not isinstance(cwd, str)
+                        or not Path(cwd).is_absolute()
+                        or Path(cwd).resolve() != directory.resolve()
+                    ):
+                        cwd_conflict = True
+                        awaiting = False
+                        prompt_at = last_message = None
+                continue
+            kind = payload.get("type")
+            if item.get("type") == "event_msg":
+                if kind not in ("task_started", "task_complete", "turn_aborted"):
+                    continue
+                turn_id = payload.get("turn_id")
+                when = _time(item)
+                if (
+                    kind == "task_complete"
+                    and turn is not None
+                    and turn_id == turn[0]
+                    and last_message is not None
+                    and when is not None
+                    and when >= last_message[1]
+                    and payload.get("error") is None
+                    and payload.get("last_agent_message") == last_message[0]
+                ):
+                    return _result(last_message[0], request_id, when)
+                turn = prompt_at = last_message = None
+                cwd_conflict = False
+                if (
+                    kind == "task_started"
+                    and isinstance(turn_id, str)
+                    and turn_id.strip()
+                    and when is not None
+                ):
+                    turn = (turn_id, when)
+                continue
+            if item.get("type") != "response_item" or kind != "message":
+                continue
+            role = payload.get("role")
+            if role in ("user", "assistant"):
+                last_message = None
+            if role == "user":
+                prompt_at = None
             when = _time(item)
             if when is None or when < not_before:
                 continue
-            if payload.get("role") == "user":
-                awaiting = _digest(_text(payload, "input_text")) == prompt_digest
-            elif (
-                awaiting
-                and payload.get("role") == "assistant"
-                and payload.get("phase") == "final_answer"
-                and payload.get("status") == "completed"
-            ):
-                return _result(_text(payload, "output_text"), request_id, when)
+            if role == "user":
+                awaiting = (
+                    not cwd_conflict
+                    and _digest(_text(payload, "input_text")) == prompt_digest
+                )
+                if awaiting and turn is not None and when >= turn[1] >= not_before:
+                    prompt_at = when
+            elif role == "assistant" and awaiting:
+                phase, status = payload.get("phase"), payload.get("status")
+                if phase == "final_answer" and status == "completed":
+                    return _result(_text(payload, "output_text"), request_id, when)
+                # Unmarked messages need the turn's matching terminal record.
+                if (
+                    phase is None
+                    and status is None
+                    and prompt_at is not None
+                    and when >= prompt_at
+                ):
+                    last_message = (_text(payload, "output_text"), when)
     if not verified:
         raise LbError("native Codex session metadata unavailable", EXIT_REFUSED)
     return None
