@@ -506,6 +506,30 @@ the candidate. The whole-log 🔮 gate retains display priority. `next_task` sti
 reports the scheduling candidate and can point to a later Stage. Execution
 continues to enforce dependencies and the other admission gates.
 
+The top-level `checklist` counts recognized top-level tasks in delivery
+stages, matching the unfiltered `task list`. Each delivery `stages[]` row
+has a `checklist` of the same shape scoped to that stage. Non-delivery rows
+such as Overview have `checklist: null` and retain their section-local
+`tasks` counts.
+
+`done` counts checked items (`[x]` or `[X]`). `skipped` counts items
+marked `[-]`, which also count toward `total`. Nested items are excluded.
+`completion_percent` is the checklist completion rate, computed as
+`100 × done / total` and rounded to the nearest integer with halves rounded
+up. It is `null` when `total` is zero. `human_pending` counts human-owned
+items that remain unsettled, using the same rule as `stages[].tasks.human_pending`.
+`overall.done` continues to count settled delivery stages.
+
+`current_stage` gives the full Stage title and heading line as
+`{"title": ..., "line": ...}`, using the Stage selected for `generated_status`.
+It is `null` when the generated status selects no Stage, including paused,
+completed, and terminated lifecycle states. `awaiting_human` is true when the
+generated status displays a human wait for its selected task. It is false if
+there is no selected human wait or the 🔮 gate takes display priority. A human
+item later in the checklist contributes to `human_pending` while the current
+wait follows the generated status. These fields describe status display;
+`next_task` continues to report the scheduling candidate.
+
 Running tests:
 
 ```sh

@@ -9,23 +9,62 @@ from logbook_cli.document import (
     summary_derived,
     summary_lines,
 )
-from logbook_cli.models import StageStatus, derive_stage_status
+from logbook_cli.models import Stage, StageStatus, Task, derive_stage_status
+
+
+def _checklist(tasks: list[Task]) -> dict[str, int | None]:
+    done = sum(t.state == "x" for t in tasks)
+    total = len(tasks)
+    return {
+        "done": done,
+        "total": total,
+        "skipped": sum(t.state == "-" for t in tasks),
+        "completion_percent": (200 * done + total) // (2 * total) if total else None,
+        "human_pending": sum(t.human and not t.settled for t in tasks),
+    }
+
+
+def _stage_snapshot(stage: Stage) -> dict:
+    checklist = _checklist(stage.tasks)
+    return {
+        "title": stage.title,
+        "line": stage.line,
+        "emoji": stage.emoji,
+        "derived_emoji": stage_state(stage),
+        "delivery": stage.is_delivery,
+        "placeholder_reason": stage.placeholder_reason,
+        "checklist": checklist if stage.is_delivery else None,
+        "tasks": {
+            "todo": sum(t.state == " " for t in stage.tasks),
+            "doing": sum(t.state == "/" for t in stage.tasks),
+            "done": checklist["done"],
+            "skipped": checklist["skipped"],
+            "human_pending": checklist["human_pending"],
+        },
+    }
 
 
 def state_snapshot(doc: Document) -> dict:
-    from logbook_cli.lifecycle import compact, get
+    from logbook_cli.lifecycle import compact, current_status, get
     from logbook_cli.task_identity import acceptance_issues
 
     lifecycle = get(doc)
     delivery = {s.title: derive_stage_status(s) for s in doc.stages if s.is_delivery}
     records = summary_lines(doc)
+    stage, awaiting_human, _ = current_status(doc, lifecycle["value"])
+    generated = compact(doc)
     return {
         "sync_status": doc.sync_status,
         "path": str(doc.path.relative_to(doc.root)),
         "version_token": doc.token,
-        "summary": compact(doc)[2:] if lifecycle["managed"] else summary_derived(doc),
+        "summary": generated[2:] if lifecycle["managed"] else summary_derived(doc),
         "lifecycle": lifecycle,
-        "generated_status": compact(doc),
+        "generated_status": generated,
+        "checklist": _checklist(
+            [t for s in doc.stages if s.is_delivery for t in s.tasks]
+        ),
+        "current_stage": {"title": stage.title, "line": stage.line} if stage else None,
+        "awaiting_human": awaiting_human,
         "actionable": lifecycle["value"]
         not in {"draft", "ready", "paused", "completed", "terminated"}
         and not doc.preflight,
@@ -56,26 +95,7 @@ def state_snapshot(doc: Document) -> dict:
         "next_task": None
         if lifecycle["value"] in {"paused", "completed", "terminated"}
         else context(doc, no_link_content=True)["next_task"],
-        "stages": [
-            {
-                "title": s.title,
-                "line": s.line,
-                "emoji": s.emoji,
-                "derived_emoji": stage_state(s),
-                "delivery": s.is_delivery,
-                "placeholder_reason": s.placeholder_reason,
-                "tasks": {
-                    "todo": sum(1 for t in s.tasks if t.state == " "),
-                    "doing": sum(1 for t in s.tasks if t.state == "/"),
-                    "done": sum(1 for t in s.tasks if t.state == "x"),
-                    "skipped": sum(1 for t in s.tasks if t.state == "-"),
-                    "human_pending": sum(
-                        1 for t in s.tasks if t.human and not t.settled
-                    ),
-                },
-            }
-            for s in doc.stages
-        ],
+        "stages": [_stage_snapshot(s) for s in doc.stages],
         "page_status_lines": [
             {"line": r["line"], "owned": r["owned"]} for r in records
         ],
