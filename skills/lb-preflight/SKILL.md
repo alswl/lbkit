@@ -84,6 +84,11 @@ and approved work package. Preserve each Sailor's Task, role, and check. Record
 only the exact authorized list with `lb log preflight-plan`. Use an empty list
 only when the confirmed scope calls for no Sailor checks. An unresolved
 assignment or unreadable declaration leaves the affected checks unverified.
+If the preview refuses authorization, report the missing grant, conflicting
+grant IDs and differences, mismatched fields, or revocation it reports. Keep
+the declaration tied to the approved work package. Obtain an authorized
+revision for any disputed grant and preserve the prior record with `supersedes`.
+See the [synthetic grant, declaration, and revision example](references/preflight-plan.md).
 Use the assigned Sailor's current Binding when available. For preparation
 before business binding, use an environment named in the approved declaration
 and verify its machine, native session and work directory. A changed environment
