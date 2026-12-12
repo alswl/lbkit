@@ -1028,6 +1028,14 @@ authorized empty list explicitly records that no Sailor checks apply. Resolve
 conflicting current grants before saving or using a declaration. Preview
 with `--dry-run` and use the current execution token when saving.
 
+On a preview grant refusal, stderr distinguishes a missing current grant,
+conflicting current grants, a declaration mismatch, and a recorded revocation.
+Conflict details identify the grants and the fields that differ. A declaration
+mismatch shows the declared and granted values for `candidate_ref`, `checks`,
+or both. Historical records without an ID are identified by their source.
+Grant refusals still exit 4, including with `--json`. See the
+[synthetic grant and revision example](../../skills/lb-preflight/references/preflight-plan.md).
+
 An approved runnable check includes its `instruction` and can name a
 `binding_task_id` for a separately assigned Sailor. To check before a Task Binding
 exists, include `environment: {binding, working_directory}` in the approved check.

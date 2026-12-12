@@ -1,5 +1,6 @@
 """Authorized declarations of the self-checks a Task requires."""
 
+import json
 from pathlib import PurePosixPath
 
 from logbook_cli import unified
@@ -69,7 +70,49 @@ def declaration(payload):
     return {**payload, "checks": sorted(checks, key=lambda row: row["check_id"])}
 
 
-def grant_source(evidence, scope, task_id, plan):
+def _grant_diagnostic(approved, revoked, plan):
+    def display(value):
+        return json.dumps(value, sort_keys=True)
+
+    def label(row):
+        if "id" in row:
+            return f"grant {display(row['id'])}"
+        return f"grant with source {display(row.get('source'))}"
+
+    if revoked:
+        labels = ", ".join(sorted(label(row) for row in revoked))
+        return f"preflight-plan authorization is revoked by {labels}"
+    if not approved:
+        return "missing current preflight-plan grant for this Task and actor"
+
+    fields = ("candidate_ref", "checks")
+    first = approved[0]
+    conflicting_fields = [
+        field
+        for field in (*fields, "source")
+        if any(row.get(field) != first.get(field) for row in approved)
+    ]
+    if conflicting_fields:
+        details = []
+        for row in approved:
+            values = ", ".join(
+                f"{field}={display(row.get(field))}" for field in conflicting_fields
+            )
+            details.append(f"{label(row)} ({values})")
+        return "conflicting current preflight-plan grants: " + ", ".join(sorted(details))
+
+    details = []
+    for row in approved:
+        values = ", ".join(
+            f"{field}: declared={display(plan[field])}, granted={display(row.get(field))}"
+            for field in fields
+            if row.get(field) != plan[field]
+        )
+        details.append(f"{label(row)} ({values})")
+    return "preflight-plan grant mismatch: " + ", ".join(sorted(details))
+
+
+def grant_source(evidence, scope, task_id, plan, *, diagnose=False):
     """Match the complete check set, including an explicitly authorized empty set."""
     scope_ref = scope["task_scopes"].get(task_id)
     if evidence is None or scope_ref is None or scope_ref != plan["scope_ref"]:
@@ -102,6 +145,7 @@ def grant_source(evidence, scope, task_id, plan):
         if row.get("status") == "granted"
     ]
     sources = {row["source"] for row in approved}
+    revoked = [row for row in grant_rows if row.get("status") == "revoked"]
     if (
         len(sources) != 1
         or any(
@@ -109,10 +153,13 @@ def grant_source(evidence, scope, task_id, plan):
             or row.get("checks") != plan["checks"]
             for row in approved
         )
-        or any(row.get("status") == "revoked" for row in grant_rows)
+        or revoked
     ):
         raise LbError(
-            "record authorization for this exact preflight check set", EXIT_REFUSED
+            _grant_diagnostic(approved, revoked, plan)
+            if diagnose
+            else "record authorization for this exact preflight check set",
+            EXIT_REFUSED,
         )
     return sources.pop()
 
@@ -148,7 +195,11 @@ def save(root, log, task_id, input_file, token, dry_run=False):
         if get(doc)["value"] in {"paused", "completed", "terminated"}:
             raise LbError("lifecycle stops ordinary writes", EXIT_REFUSED)
         source = grant_source(
-            read_bound_evidence(doc, run["identity"]), route_scope(doc), task_id, plan
+            read_bound_evidence(doc, run["identity"]),
+            route_scope(doc),
+            task_id,
+            plan,
+            diagnose=dry_run,
         )
         managed = run.setdefault("preflight", {"enrolled": [], "plans": {}})
         record = {**plan, "source": source}
