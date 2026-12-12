@@ -79,10 +79,13 @@ class WorkflowDiffTests(unittest.TestCase):
         return f"## Workflow creation receipt\n\n```json\n{payload}\n```\n"
 
     def test_reads_only_selected_bound_record_and_reports_drift(self):
-        body = "# Thinking\n\nNotes\n\n" + self.section() + "\n## Follow-up\n\nNotes\n"
+        body = "Notes\n\n" + self.section() + "\n  ## Follow-up\n\nNotes\n"
         doc = self.document(body.replace("\n", "\r\n"))
-        current = self.document("# Template\n", bound=False)
-        with patch.object(workflows, "load", side_effect=[doc, current]) as load:
+        current = parse_text(b"# Template\n", self.root / self.provenance["workflow"], self.root)
+        with (
+            patch.object(workflows, "load", return_value=doc) as load,
+            patch.object(workflows, "template", return_value=current) as template,
+        ):
             result = workflows.difference(str(self.root), self.thinking)
         self.assertEqual(result.value, {
             "pinned": self.provenance,
@@ -90,17 +93,18 @@ class WorkflowDiffTests(unittest.TestCase):
             "changed": True,
             "instance_modified": False,
         })
-        self.assertEqual(load.call_args_list[0].args, (str(self.root), self.thinking))
-        self.assertEqual(load.call_args_list[1].args, (str(self.root), self.provenance["workflow"]))
+        load.assert_called_once_with(str(self.root), self.thinking)
+        template.assert_called_once_with(str(self.root), "example")
         self.assertEqual(doc.text, body.replace("\n", "\r\n"))
 
     def test_keeps_legacy_workflow_record(self):
         doc = self.document("# Legacy\n", bound=False)
         current = self.document("# Template\n", bound=False)
-        legacy = {**self.provenance, "template_digest": current.token, "id": "original"}
+        legacy = {**self.provenance, "workflow": "notes.md", "template_digest": current.token, "id": "original"}
         doc.metadata = {"workflow": {"original": legacy}}
-        with patch.object(workflows, "load", side_effect=[doc, current]):
+        with patch.object(workflows, "load", side_effect=[doc, current]) as load:
             result = workflows.difference(str(self.root), self.thinking)
+        self.assertEqual(load.call_args.args, (str(self.root), "notes.md"))
         self.assertEqual(result.value["pinned"], legacy)
         self.assertFalse(result.value["changed"])
 
@@ -125,6 +129,8 @@ class WorkflowDiffTests(unittest.TestCase):
         for payload in (
             '{"workflow":"first","workflow":"second"}',
             json.dumps({**self.provenance, "workflow": "../outside.md"}),
+            json.dumps({**self.provenance, "workflow": "notes.md"}),
+            json.dumps({**self.provenance, "workflow": "workflows/example/docs/archive/example.md"}),
             json.dumps({**self.provenance, "template_digest": "not-a-token"}),
             json.dumps({**self.provenance, "inputs": {}}),
         ):
@@ -135,3 +141,23 @@ class WorkflowDiffTests(unittest.TestCase):
                         workflows.difference(str(self.root), self.thinking)
                 self.assertEqual(error.exception.code, EXIT_REFUSED)
                 load.assert_called_once()
+
+    def test_refuses_path_to_another_document_in_workflow_docs(self):
+        payload = json.dumps({**self.provenance, "workflow": "workflows/example/docs/notes.md"})
+        doc = self.document(self.section(payload))
+        current = parse_text(b"# Template\n", self.root / self.provenance["workflow"], self.root)
+        with (
+            patch.object(workflows, "load", return_value=doc),
+            patch.object(workflows, "template", return_value=current),
+            self.assertRaisesRegex(LbError, "pinned path does not identify") as error,
+        ):
+            workflows.difference(str(self.root), self.thinking)
+        self.assertEqual(error.exception.code, EXIT_REFUSED)
+
+    def test_refuses_indented_duplicate_receipt_headings(self):
+        for indent in (" ", "  ", "   "):
+            with self.subTest(indent=indent):
+                doc = self.document(self.section() + "\n" + indent + self.section())
+                with self.assertRaisesRegex(LbError, "one pinned workflow record") as error:
+                    workflows.read_creation_provenance(doc)
+                self.assertEqual(error.exception.code, EXIT_REFUSED)
