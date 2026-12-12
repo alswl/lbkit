@@ -52,7 +52,7 @@ def anchors(doc: Document, *, require_closed: bool = False) -> list[tuple[int, s
 
 
 def read(
-    doc: Document, kind: str, *, require_closed: bool = False
+    doc: Document, kind: str, *, require_closed: bool = False, retained: bool = False
 ) -> list[tuple[int, dict]]:
     positions = anchors(doc, require_closed=require_closed)
     if doc.markdown_authority and kind == "task":
@@ -61,7 +61,8 @@ def read(
             raise LbError("duplicate task identity", EXIT_REFUSED)
         doc.metadata["task"] = {identity: {"id": identity} for _, identity in positions}
         return [(index, {"id": identity}) for index, identity in positions]
-    rows = doc.metadata.get(kind, {})
+    groups = doc.legacy_history if retained and doc.markdown_authority else doc.metadata
+    rows = groups.get(kind, {})
     for key, row in rows.items():
         identity = row.get("id") or row.get("record_id")
         if identity is not None and identity != key:

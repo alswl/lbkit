@@ -146,6 +146,7 @@ def verify_legacy_sources(root, directory, manifest, execution):
                 if current == expected:
                     continue
         refuse(f"retained legacy operation changed without reconciliation: {key}")
+    return old_execution
 
 
 def scope(root, log, name, documents):
