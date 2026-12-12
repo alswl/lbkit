@@ -104,16 +104,23 @@ class ExecutionDocumentsTest(TestCase):
                 with self.assertRaisesRegex(LbError, "missing Thinking role"):
                     query(self.root, self.log_key, self.prompt_key)
 
-    def test_single_roleless_companion_is_compatible(self):
-        notes = "notes.md"
-        self.thinking_doc = self.document(notes)
-        self.run["identity"]["document_paths"] = [self.log_key, notes]
-        self.assertEqual(
-            dispatches.show(self.root, self.log_key, notes).value["dispatches"], []
-        )
-        self.run["identity"]["document_paths"].append("other.md")
-        with self.assertRaisesRegex(LbError, "missing Thinking role"):
-            dispatches.show(self.root, self.log_key, notes)
+    def test_untyped_attachment_cannot_establish_thinking_role(self):
+        prompt = "inputs/prompt.md"
+        notes = "notes/thinking.md"
+        self.thinking_doc = self.document(prompt)
+        self.document(notes)
+        for companions in ([prompt], [prompt, notes], [notes, prompt], [notes]):
+            self.run["identity"]["document_paths"] = [self.log_key, *companions]
+            for query in (dispatches.show, skill_capabilities.usage):
+                for path in companions:
+                    with self.subTest(
+                        query=query.__name__, companions=companions, path=path
+                    ):
+                        with self.assertRaisesRegex(
+                            LbError, "missing Thinking role"
+                        ) as refused:
+                            query(self.root, self.log_key, path)
+                        self.assertEqual(refused.exception.code, EXIT_REFUSED)
 
     def test_verified_migration_binding_precedes_layout(self):
         notes = "decisions.md"
@@ -135,8 +142,10 @@ class ExecutionDocumentsTest(TestCase):
             "sources": {"lb/original.json": legacy_conversion.checksum(payload)},
             "send_task_mapping": {},
         }
-        self.assertEqual(
-            dispatches.show(self.root, self.log_key, notes).value["dispatches"], []
-        )
-        with self.assertRaisesRegex(LbError, "Thinking differs"):
-            dispatches.show(self.root, self.log_key, self.thinking_key)
+        for query, field in (
+            (dispatches.show, "dispatches"),
+            (skill_capabilities.usage, "usage"),
+        ):
+            self.assertEqual(query(self.root, self.log_key, notes).value[field], [])
+            with self.assertRaisesRegex(LbError, "Thinking differs"):
+                query(self.root, self.log_key, self.thinking_key)

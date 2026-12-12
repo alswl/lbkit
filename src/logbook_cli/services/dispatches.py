@@ -48,8 +48,8 @@ def _run_thinking(doc, run_path, run):
             EXIT_REFUSED,
         )
 
-    # Run identity has no role field. The adapter layout identifies role-named
-    # companions, and older two-document Runs bind a single role-less companion.
+    # Run identity records association alone. The adapter layout identifies
+    # Thinking companions when there is no verified legacy role binding.
     candidates = {key for key in companions if Path(key).parts[:1] == ("thinking",)}
     if len(candidates) > 1:
         raise LbError(
@@ -57,10 +57,6 @@ def _run_thinking(doc, run_path, run):
         )
     if candidates:
         return next(iter(candidates))
-    if len(companions) == 1:
-        (key,) = companions
-        if Path(key).parts[:1] != ("prompts",):
-            return key
     raise LbError("missing Thinking role in Logbook run document bindings", EXIT_REFUSED)
 
 
