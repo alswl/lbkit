@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from logbook_cli import bootstrap, execution, execution_facts, unified
 from logbook_cli.adapters import herdr
 from logbook_cli.bootstrap import CliIdentity
-from logbook_cli.document import LbError, parse_text
+from logbook_cli.document import EXIT_REFUSED, LbError, parse_text
 from logbook_cli.services import self_check
 from logbook_cli.services.readiness import unresolved_operation
 from logbook_cli.services.self_check import _live, check_recipient
@@ -69,7 +69,7 @@ class TaskTransportTests(unittest.TestCase):
             patch.object(self_check, "_planned", return_value=(plan, check, recipient)),
             patch.object(self_check.unified, "locate", return_value=(None, run)),
             patch.object(self_check, "_live"),
-            patch.object(self_check.codex_replies, "read_reply", return_value=reply),
+            patch.object(self_check.codex_replies, "read_reply", return_value=reply) as read,
             patch.object(self_check, "Cache") as cache,
             patch.object(herdr, "control") as control,
             patch.object(self_check.unified, "publish_run") as publish,
@@ -77,7 +77,16 @@ class TaskTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(LbError, "reconcile the original preparation operation"):
                 self_check.collect(root, "log.md", "observe.json")
             cache.assert_not_called()
+            invalid = self_check.codex_replies.InvalidEvidenceType(datetime.now(timezone.utc))
+            read.return_value = invalid
+            with self.assertRaisesRegex(LbError, "reconcile the original preparation operation"):
+                self_check.collect(root, "log.md", "observe.json")
             op["outcome"] = "submitted"
+            with self.assertRaisesRegex(LbError, "evidence must be a nonempty JSON string") as refusal:
+                self_check.collect(root, "log.md", "observe.json")
+            self.assertEqual(refusal.exception.code, EXIT_REFUSED)
+            cache.assert_not_called()
+            read.return_value = reply
             preview = self_check.collect(root, "log.md", "observe.json", dry_run=True)
             self.assertEqual(preview.value["status"], "passed")
             cache.assert_not_called()

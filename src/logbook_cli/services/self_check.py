@@ -96,13 +96,22 @@ def _planned(doc, run, task_id, check_id):
 
 
 def _prompt(check, correlation):
+    example = json.dumps(
+        {
+            "self_check": correlation,
+            "status": "passed",
+            "evidence": "fixture.txt contains 2 nonempty lines",
+        }
+    )
     return (
         "Perform only this authorized preparation check. Do not start business work "
         "or change project files. Report the actual checked condition and result.\n"
         f"Check: {check['instruction']}\n"
         "Return a JSON object with keys self_check, status and evidence. "
         f"Use {json.dumps(correlation)} for self_check. "
-        'Status must be "passed" or "failed". Evidence must describe the observation.'
+        'Status must be "passed" or "failed". Evidence must be a nonempty JSON string '
+        "describing the observation. Do not use an object for evidence.\n"
+        f"Example: {example}"
     )
 
 
@@ -124,7 +133,7 @@ def _require_no_pending_reply(operations, request, cwd, now):
             recorded["message_digest"],
             sent_at,
         )
-        if reply is None:
+        if reply is None or isinstance(reply, codex_replies.InvalidEvidenceType):
             raise LbError(
                 "inspect the original submitted self-check before sending another. "
                 f"If its reply is unavailable, retry after {retry_at.isoformat()}",
@@ -306,6 +315,17 @@ def collect(root, log, input_file, dry_run=False):
     if op["outcome"] == "unknown":
         raise LbError(
             "reconcile the original preparation operation before using its reply",
+            EXIT_REFUSED,
+        )
+    if isinstance(reply, codex_replies.InvalidEvidenceType):
+        now = datetime.now(timezone.utc)
+        if not reply.observed_at <= now < reply.observed_at + RESULT_LIFETIME:
+            raise LbError(
+                "self-check reply expired; run the affected check again", EXIT_REFUSED
+            )
+        raise LbError(
+            "self-check reply rejected: evidence must be a nonempty JSON string "
+            "describing the observation. Use a string on the next authorized check.",
             EXIT_REFUSED,
         )
     row = Observation(
