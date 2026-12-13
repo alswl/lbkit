@@ -7,7 +7,7 @@ import json
 import re
 from datetime import date
 
-from logbook_cli import records
+from logbook_cli import execution, records, state, unified
 from logbook_cli.document import (
     EXIT_REFUSED,
     EXIT_USAGE,
@@ -23,7 +23,7 @@ from logbook_cli.edit import ADVISORY_ISSUES
 from logbook_cli.services.common import Result, load
 from logbook_cli.state import decode_json, encode
 from logbook_cli.state import token as state_token
-from logbook_cli.storage import write_bytes
+from logbook_cli.storage import legacy_document_lock, write_bytes
 
 WORKFLOW_NAME = r"[a-zA-Z0-9][a-zA-Z0-9_-]*"
 RECEIPT_TEMPLATE_PATH = re.compile(rf"workflows/({WORKFLOW_NAME})/docs/[^/\\\x00-\x1f]+\.md")
@@ -91,7 +91,7 @@ def inspect_document(doc, name):
     }
 
 
-def catalog(root):
+def catalog(root, *, pair=False):
     base = root_path(root)
     directory = base / "workflows"
     rows = []
@@ -99,7 +99,12 @@ def catalog(root):
         for path in sorted(directory.iterdir()):
             if path.is_dir() and path.resolve().is_relative_to(base):
                 try:
-                    rows.append(inspect(root, path.name))
+                    if pair:
+                        from logbook_cli.services import workflow_pairs
+                        info = workflow_pairs.inspect(root, path.name)
+                        rows.append({key: info[key] for key in ("name", "contract_valid", "issues", "version_token")})
+                    else:
+                        rows.append(inspect(root, path.name))
                 except LbError as exc:
                     rows.append(
                         {
@@ -131,15 +136,17 @@ def validate_inputs(inputs):
     date.fromisoformat(inputs["date"])
 
 
-def render(root, name, inputs_file, token):
+def render(root, name, inputs_file, token, *, input_bytes=None):
     doc = template(root, name)
     if token != doc.token:
         raise LbError("template changed; reread workflow show", EXIT_REFUSED)
-    info = inspect(root, name)
+    info = inspect_document(doc, name)
     if info["issues"]:
         raise LbError("invalid template: " + "; ".join(info["issues"]), EXIT_REFUSED)
     try:
-        inputs = json.loads(safe_path(doc.root, inputs_file, field="--input-file").read_text())
+        if input_bytes is None:
+            input_bytes = safe_path(doc.root, inputs_file, field="--input-file").read_bytes()
+        inputs = json.loads(input_bytes)
         validate_inputs(inputs)
     except (ValueError, TypeError, KeyError) as exc:
         raise LbError(f"invalid workflow inputs: {exc}", EXIT_USAGE) from exc
@@ -211,14 +218,44 @@ def render(root, name, inputs_file, token):
     )
 
 
-def instantiate(root, name, inputs_file, token, output, dry_run):
-    if lifecycle(template(root, name)) in {"draft", "deprecated", "retired"}:
+def instantiate(
+    root,
+    name,
+    inputs_file,
+    token,
+    output,
+    dry_run,
+    *,
+    pair=False,
+    preview=None,
+    recovery_dir=None,
+):
+    from logbook_cli.services import workflow_pairs
+
+    if pair:
+        rendered = workflow_pairs.render(root, name, inputs_file, token)
+        chain = rendered.value["selection"]["chain"]
+        if any(item["status"] in {"draft", "deprecated", "retired"} for item in chain):
+            raise LbError("workflow is not available for new instances", EXIT_REFUSED)
+        expected_owner = chain[-1]["name"]
+    else:
+        rendered = None
+        expected_owner = name
+    if not pair and lifecycle(template(root, name)) in {
+        "draft",
+        "deprecated",
+        "retired",
+    }:
         raise LbError("workflow is not available for new instances", EXIT_REFUSED)
-    rendered = render(root, name, inputs_file, token)
+    if rendered is None:
+        rendered = render(root, name, inputs_file, token)
     provenance = rendered.value["provenance"]
     source = RECEIPT_TEMPLATE_PATH.fullmatch(provenance["workflow"])
-    if not source or source[1] != name:
-        raise LbError("workflow template must resolve inside its workflow docs directory", EXIT_REFUSED)
+    if not source or source[1] != expected_owner:
+        raise LbError(
+            "workflow template must resolve inside its workflow docs directory",
+            EXIT_REFUSED,
+        )
     base = root_path(root)
     raw_destination = base / output
     if raw_destination.is_symlink():
@@ -227,14 +264,30 @@ def instantiate(root, name, inputs_file, token, output, dry_run):
     if not destination.is_relative_to(base) or not destination.parent.is_dir():
         raise LbError("output requires an existing parent inside root", EXIT_REFUSED)
     content = rendered.value["content"]
-    if destination.exists() or destination.is_symlink():
+    if pair:
+        if raw_destination != destination or destination.is_relative_to(
+            base / "workflows"
+        ):
+            raise LbError(
+                "main requires a physical non-template destination", EXIT_REFUSED
+            )
+        from logbook_cli.services import workflow_publication as publication
+
+        store = publication.private_store(base, recovery_dir)
+        receipt_file = publication.receipt_path(base, destination, store)
+        recovering = receipt_file.with_suffix(".intent").is_file()
+    else:
+        recovering = False
+    if (destination.exists() or destination.is_symlink()) and not recovering:
         raise LbError(
             "create-only output already exists; inspect partial scaffold before retry",
             EXIT_REFUSED,
         )
     candidate = parse_text(content.encode(), destination, base)
     issues = [
-        i for i in check(candidate, no_link_content=True) if i["code"] not in ADVISORY_ISSUES
+        i
+        for i in check(candidate, no_link_content=True)
+        if i["code"] not in ADVISORY_ISSUES
     ]
     if issues:
         raise LbError(
@@ -244,19 +297,65 @@ def instantiate(root, name, inputs_file, token, output, dry_run):
         )
     from logbook_cli.storage import create_bytes
 
-    create_bytes(destination, content.encode("utf-8"), dry_run)
-    return Result(
+    extra = {}
+    if pair:
+        extra = {key: rendered.value[key] for key in ("selection", "content_token")}
+        extra["selection"] = {
+            **extra["selection"],
+            "main": destination.relative_to(base).as_posix(),
+        }
+        extra["preview_token"] = workflow_pairs.check_preview(
+            ["create", str(base), str(destination), str(store), rendered.value],
+            preview,
+            dry_run,
+        )
+        extra["receipt_file"] = str(receipt_file.relative_to(base))
+    else:
+        create_bytes(destination, content.encode("utf-8"), dry_run)
+    result = Result(
         {
             "path": str(destination.relative_to(base)),
             "dry_run": dry_run,
             "content": content if dry_run else None,
             "provenance": provenance,
+            **extra,
             "initialization_required": True,
             "bindings": "pending",
             "managed_workflow_complete": False,
             "next": "Preserve the creation receipt, verify both companions and save provenance through the host adapter before log init-state",
         }
     )
+    if pair:
+        with legacy_document_lock(base, state.project(destination, base), shared=True):
+            if (
+                unified.locate(base, destination)[0]
+                or execution.find_legacy(base, destination, include_thinking=True)[0]
+            ):
+                raise LbError(
+                    "destination belongs to an existing Run; resume in place",
+                    EXIT_REFUSED,
+                )
+            if not dry_run:
+
+                def check_sources():
+                    current = workflow_pairs.render(
+                        root, name, inputs_file, token
+                    ).value
+                    if current != rendered.value:
+                        raise LbError(
+                            "pair creation inputs changed; review again", EXIT_REFUSED
+                        )
+
+                result.value = publication.publish(
+                    base,
+                    destination,
+                    content.encode(),
+                    store,
+                    extra["preview_token"],
+                    result.value,
+                    revalidate=check_sources,
+                )
+    return result
 
 
 def read_creation_provenance(doc):
@@ -322,13 +421,15 @@ def difference(root, log):
     )
 
 
-def replace_template(root, name, content_file, token, dry_run):
+def replace_template(root, name, content_file, token, dry_run, *, reviewed_bytes=None):
     """Replace one reviewed template; no companion writes or instance propagation."""
     import difflib
 
     doc = template(root, name)
     require_token(doc, token)
     content = safe_path(doc.root, content_file).read_bytes()
+    if reviewed_bytes is not None and content != reviewed_bytes:
+        raise LbError("candidate changed since preview", EXIT_REFUSED)
     candidate = parse_text(content, doc.path, doc.root, source=doc)
     # Lifecycle stays in the sidecar; replacement content cannot carry it inline.
     records.anchors(candidate, require_closed=True)
@@ -372,6 +473,9 @@ def create_template(root, name, content_file, dry_run):
         if p.resolve().is_relative_to(base)
     ):
         raise LbError("workflow already has a template; use replace", EXIT_REFUSED)
+    from logbook_cli.services.workflow_pairs import parent
+    if any(parent(safe_path(base, str(p)).read_text()) for p in directory.glob("*.md")):
+        raise LbError("workflow already declares a parent", EXIT_REFUSED)
     path = directory / (name + ".md")
     content = safe_path(base, content_file).read_bytes()
     doc = parse_text(content, path, base)

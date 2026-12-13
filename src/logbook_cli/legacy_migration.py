@@ -573,8 +573,17 @@ def run(root, log, name, documents, *, dry_run, is_rollback, token):
         refuse("invalid migration plan token; obtain a fresh dry-run")
     if not directory.is_dir():
         refuse("no legacy sources bind this Logbook")
+    from logbook_cli.services.workflow_pairs import guard_structural_write
+
+    def guard_documents():
+        if not dry_run:
+            for relative in [request["log"], *request["documents"]]:
+                guard_structural_write(base, base / relative)
+
+    guard_documents()
     try:
         with transaction(base, directory, dry_run) as fd:
+            guard_documents()
             current = read_at(fd, target.name)
             envelope = load_json(current)
             before = read_at(fd, backup_name)

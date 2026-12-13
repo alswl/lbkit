@@ -400,6 +400,9 @@ def writer(doc, dry_run=False):
         return
     import fcntl
 
+    from logbook_cli.services.workflow_pairs import guard_structural_write
+
+    guard_structural_write(doc.root, doc.path)
     base = directory(doc)
     base.mkdir(exist_ok=True)
     fd = os.open(base / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -412,6 +415,7 @@ def writer(doc, dry_run=False):
             ) from exc
         from logbook_cli import unified
 
+        guard_structural_write(doc.root, doc.path)
         if bool(unified.locate(doc.root, doc.path)[0]) != doc.markdown_authority:
             raise LbError("execution authority changed; reread context", EXIT_REFUSED)
         yield

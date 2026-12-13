@@ -324,8 +324,10 @@ def writer(root, log, dry_run=False):
         return
     import fcntl
 
+    from logbook_cli.services.workflow_pairs import guard_structural_write
     from logbook_cli.storage import WriterBusy
 
+    guard_structural_write(root, log)
     directory = state.directory(log, root)
     directory.mkdir(exist_ok=True)
     with state.open_directory(root, directory) as directory_fd:
@@ -340,6 +342,7 @@ def writer(root, log, dry_run=False):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise WriterBusy("writer_busy: another run writer is active") from exc
+            guard_structural_write(root, log)
             yield
         finally:
             os.close(fd)
@@ -390,6 +393,10 @@ def initialization_writer(root, log, documents, dry_run):
         root, directory.parent, shared=dry_run,
         busy="writer_busy: another legacy writer is active",
     ):
+        from logbook_cli.services.workflow_pairs import guard_structural_write
+
+        for document in documents:
+            guard_structural_write(root, document)
         sections = legacy_run.disjoint_sidecars(
             root, directory, documents, "old layout conflict; no migration", initializing=True
         )
@@ -403,6 +410,7 @@ def initialization_writer(root, log, documents, dry_run):
 def initialize(root, log, name, documents, dry_run=False):
     from logbook_cli import execution
     from logbook_cli.document import safe_path
+    from logbook_cli.services import workflow_publication
 
     validate_name(name)
     base = state.project(log, root)
@@ -424,20 +432,24 @@ def initialize(root, log, name, documents, dry_run=False):
                 "old execution layout conflict; use log migrate-state --dry-run",
                 EXIT_REFUSED,
             )
-        if target.exists():
+        pending_id = workflow_publication.pending_state_id(root, target, log_key, paths)
+        existing = target.exists()
+        if existing:
             prior = read(target, root)
             if prior["identity"]["document_paths"] != paths or prior["identity"][
                 "log_path"
             ] != log_key:
                 raise LbError("run identity conflict", EXIT_REFUSED)
-            return {
+            replay = {
                 "changed": False,
                 "path": str(target.relative_to(root)),
                 "dry_run": dry_run,
             }
+            if pending_id is None or dry_run:
+                return replay
         for document in selected:
             found, _ = locate(root, document)
-            if found:
+            if found and found != target:
                 raise LbError(
                     "document already associated with another run", EXIT_REFUSED
                 )
@@ -451,7 +463,7 @@ def initialize(root, log, name, documents, dry_run=False):
         value = {
             "format": FORMAT,
             "identity": {
-                "run_id": uuid.uuid4().hex,
+                "run_id": pending_id or uuid.uuid4().hex,
                 "log_path": log_key,
                 "document_paths": paths,
             },
@@ -460,7 +472,9 @@ def initialize(root, log, name, documents, dry_run=False):
             "monitoring": None,
         }
         if not dry_run:
-            publish(target, value)
+            workflow_publication.publish_initial_state(root, target, encode(value), value["identity"])
+        if existing:
+            return replay
         return {
             "changed": True,
             "path": str(target.relative_to(root)),

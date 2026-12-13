@@ -620,6 +620,8 @@ history sources are read-only evidence. Their observations always have
 current observations and in-root existence checks for its current link rows
 and delivery readiness.
 
+Pair validation locates a missing dependency at the task declaring it. For a cycle it reports each task in one witnessed cycle in task ID order, with its stage and rendered body line.
+
 ## Lifecycle and maintenance command groups
 
 See [lifecycle operations](lifecycle-operations.md) for state-set, workflow, run, closeout, retro and runtime command ownership, input schemas and limitations. Existing-document writes support dry-run. Unified Run document edits omit the caller token and require explicit projection sync; legacy edits use the document/state token. Run/runtime writes retain their own context token requirements. CLI commands do not execute skills automatically.
@@ -1200,3 +1202,13 @@ decision source. When coverage is unclear, obtain confirmation of the
 affected scope. Preserve previous decisions and revocations.
 A whole-route decision uses the output's top-level `route_ref`. A Task scope
 includes its position, preceding work and transitive dependencies.
+
+### Workflow pairs and create-once startup
+
+Use `workflow list --pair` for pair-aware discovery. Use `workflow show|check NAME --pair` to resolve a logical workflow, its structural docs (including declared parents and legacy aliases), local Prompt, pair token and static findings. A parent declaration uses one simple catalog name in outer Markdown YAML front matter. Use `workflow render NAME --pair --expect-version TOKEN --input-file FILE` to render main and Prompt together. Legacy docs tokens remain valid for docs-only reads and existing unshared maintenance.
+
+For `log create --pair`, supply `--from-workflow NAME --input-file FILE --expect-version TOKEN --recovery-dir DIR`. Review `--dry-run` first and apply with `--expect-preview`. Store recovery data in an approved owner-private directory on the same filesystem. A complete staged file is linked exclusively. A competing creator survives. A matching original operation can reconcile its private stage after interruption. Retain the original receipt, intent digest and separate selection record. A completed operation cannot recreate a missing or diverged file.
+
+Use `workflow init-prompt NAME --project PROJECT --mind MIND --log LOG --receipt-file RECEIPT --input-file FILE --expect-version TOKEN` with the same preview/apply procedure. It supports registered category and bundle minds. The main must be an existing host-resolved output of the stated owner. Existing Prompts yield a diff, including empty placeholders. Absent Prompts use the documented layout path, exclusive publication and subsequent host role readback. Authoritative verification of both companions after indexing precedes Run initialization. Resume preserves the original Run. Keep human decisions in the reviewed rulings and preserve all existing bodies.
+
+`workflow update --pair --component docs|prompt` previews the selected target. Shared docs and existing startup Prompts yield reviewable differences. An authorized unshared structural edit requires both version and preview tokens. `workflow migrate NAME --dry-run` reports the legacy layout and proposed parent declaration. Migration writes are deferred. `workflow diff THINKING --pair` reports original docs provenance and separately compares the saved logical selection, chain and Prompt. Historical receipts without selection retain unknown logical identity.
