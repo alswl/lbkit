@@ -41,7 +41,7 @@ class UnifiedTests(unittest.TestCase):
         with self.assertRaises(LbError):
             unified.initialize(self.root, other, "work", [], False)
 
-    def interrupt_initial_state(self, after_link):
+    def interrupt_initial_state(self, after_link, documents=()):
         link = os.link
 
         def interrupt(source, destination, **kwargs):
@@ -52,10 +52,48 @@ class UnifiedTests(unittest.TestCase):
             raise OSError("interrupted state publication")
 
         with patch.object(os, "link", interrupt), self.assertRaises(OSError):
-            unified.initialize(self.root, self.log, "work", [])
+            unified.initialize(self.root, self.log, "work", documents)
         directory = self.root / "lb"
         owner = json.loads((directory / "work.json.owner").read_bytes())
         return directory / owner["temporary"]
+
+    def test_pending_run_reserves_target_and_each_document(self):
+        for name in ["prompt.md", "thinking.md", "other.md"]:
+            (self.root / name).write_text("# Synthetic")
+        documents = ["thinking.md", "prompt.md"]
+        scratch = self.interrupt_initial_state(False, documents)
+        original = scratch.read_bytes()
+        other = self.root / "other.md"
+        for main, name, companions in (
+            (self.log, "alternate", documents),
+            (other, "alternate", ["thinking.md"]),
+            (self.root / "prompt.md", "alternate", []),
+            (other, "work", []),
+        ):
+            for preview in (True, False):
+                with self.subTest(name=name, main=main, preview=preview):
+                    with self.assertRaisesRegex(LbError, "pending Run work.json reserves"):
+                        unified.initialize(self.root, main, name, companions, preview)
+        self.assertEqual(scratch.read_bytes(), original)
+        preview = unified.initialize(self.root, other, "independent", [], True)
+        self.assertTrue(preview["changed"])
+        self.assertFalse((scratch.parent / "independent.json").exists())
+        self.assertTrue(unified.initialize(self.root, other, "independent", [])["changed"])
+        self.assertFalse(unified.initialize(self.root, other, "independent", [])["changed"])
+        result = unified.initialize(self.root, self.log, "work", list(reversed(documents)))
+        self.assertEqual(result["state"]["identity"], json.loads(original)["identity"])
+        self.assertFalse(unified.initialize(self.root, self.log, "work", documents)["changed"])
+
+    def test_unattributable_reservation_blocks_disjoint_init(self):
+        scratch = self.interrupt_initial_state(False)
+        scratch.write_bytes(b"human")
+        other = self.root / "other.md"
+        other.write_text("# Other")
+        for preview in (True, False):
+            with self.assertRaisesRegex(LbError, "work.json.owner.*resolve ownership"):
+                unified.initialize(self.root, other, "independent", [], preview)
+        self.assertFalse((scratch.parent / "independent.json").exists())
+        self.assertEqual(scratch.read_bytes(), b"human")
 
     def test_state_retry_uses_reserved_id_and_retires_only_its_files(self):
         scratch = self.interrupt_initial_state(False)

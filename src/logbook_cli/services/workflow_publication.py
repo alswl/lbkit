@@ -178,27 +178,100 @@ def _private_link(base, store, directory, name, data, manifest, *, require_new=F
     os.fsync(directory)
 
 
-def pending_state_id(base, target, log_key, paths):
-    """Recover the reserved ID only. The publisher verifies the full intent and inode."""
-    marker = target.with_name(target.name + ".owner")
-    if not os.path.lexists(marker):
-        return None
+def _reserved_identity(base, directory, name):
+    marker = directory / (name + ".owner")
     try:
         record = state.decode_json(state.read_regular(base, marker))
-        run_id = record["operation"]["run_id"]
-        if record["target"] != target.name or record["operation"] != {
-            "run_id": run_id,
-            "log_path": log_key,
-            "document_paths": paths,
-        }:
-            raise ValueError("state intent binds different documents or target")
-        if not isinstance(run_id, str) or uuid.UUID(hex=run_id).hex != run_id:
-            raise ValueError("invalid Run ID")
-        return run_id
-    except (ValueError, OSError, TypeError, AttributeError, KeyError) as exc:
+        temporary = record["temporary"]
+        prefix = ".lb-" + name + "-"
+        if (
+            not isinstance(temporary, str)
+            or not temporary.startswith(prefix)
+            or uuid.UUID(hex=temporary[len(prefix) :]).hex != temporary[len(prefix) :]
+        ):
+            raise ValueError("invalid temporary file attribution")
+        identity = record["operation"]
+        documents = identity["document_paths"]
+        run_id = identity["run_id"]
+        if (
+            record["target"] != name
+            or not isinstance(run_id, str)
+            or uuid.UUID(hex=run_id).hex != run_id
+            or set(identity) != {"run_id", "log_path", "document_paths"}
+            or not isinstance(documents, list)
+            or documents != sorted(set(documents))
+            or identity["log_path"] not in documents
+            or any(
+                not isinstance(key, str)
+                or not Path(key).parts
+                or Path(key).is_absolute()
+                or ".." in Path(key).parts
+                or Path(key).as_posix() != key
+                for key in documents
+            )
+        ):
+            raise ValueError("invalid document ownership")
+        # A marker alone cannot prove a disjoint reservation. Corroborate its
+        # claimed document set with the journaled inode and payload digest.
+        witness = directory / (name + ".inode")
+        anchor = witness if os.path.lexists(witness) else directory / name
+        with state.open_regular(base, anchor) as stream:
+            payload = stream.read()
+            if (
+                file_identity(os.fstat(stream.fileno())) != record["identity"]
+                or hashlib.sha256(payload).hexdigest() != record["sha256"]
+                or state.decode_json(payload)["identity"] != identity
+            ):
+                raise ValueError("identity or bytes changed")
+        for attributed in (directory / name, directory / temporary):
+            if (
+                os.path.lexists(attributed)
+                and file_identity(attributed.lstat()) != record["identity"]
+            ):
+                raise ValueError(f"identity or bytes changed at {attributed.name}")
+        if not os.path.lexists(directory / name) and not os.path.lexists(
+            directory / temporary
+        ):
+            raise ValueError("reserved temporary is missing")
+        return identity
+    except (ValueError, OSError, TypeError, KeyError) as exc:
         raise LbError(
-            "invalid state publication intent; reconcile before retry", EXIT_REFUSED
+            f"invalid state publication intent {marker.name}: {exc}; "
+            "preserve the files and resolve ownership before retry",
+            EXIT_REFUSED,
         ) from exc
+
+
+def pending_state_id(base, target, log_key, paths):
+    """Under the project lock, check all current owners before admitting any init."""
+    directory = target.parent
+    if not directory.exists():
+        return None
+    requested = set(paths)
+    pending = None
+    names = {
+        entry.name.rsplit(".", 1)[0]
+        for entry in directory.iterdir()
+        if entry.name.endswith((".json.owner", ".json.inode"))
+    }
+    for name in sorted(names):
+        identity = _reserved_identity(base, directory, name)
+        documents = identity["document_paths"]
+        overlap = sorted(requested.intersection(documents))
+        if (
+            name == target.name
+            and log_key == identity["log_path"]
+            and paths == documents
+        ):
+            pending = identity["run_id"]
+        elif name == target.name or overlap:
+            detail = ", ".join(overlap) if overlap else "target name"
+            raise LbError(
+                f"pending Run {name} reserves {detail}; preserve the reservation "
+                "and replay its exact authorized init-state command",
+                EXIT_REFUSED,
+            )
+    return pending
 
 
 def publish_initial_state(base, target, data, identity):
