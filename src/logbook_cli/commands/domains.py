@@ -100,10 +100,34 @@ log.add_command(run.run, "events")
     DRY_RUN,
     JSON,
 )
-def create_log(root, output, name, input_file, token, dry_run, json):
+@click.option("--pair", is_flag=True)
+@click.option("--expect-preview")
+@click.option("--recovery-dir")
+def create_log(
+    root,
+    output,
+    name,
+    input_file,
+    token,
+    dry_run,
+    json,
+    pair,
+    expect_preview,
+    recovery_dir,
+):
+    if not pair and (expect_preview or recovery_dir):
+        raise click.UsageError("preview and recovery options require --pair")
     finish(
         workflow_service.instantiate(
-            resolve_root(root), name, input_file, token, output, dry_run
+            resolve_root(root),
+            name,
+            input_file,
+            token,
+            output,
+            dry_run,
+            pair=pair,
+            preview=expect_preview,
+            recovery_dir=recovery_dir,
         ),
         json,
     )

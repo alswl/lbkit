@@ -320,3 +320,7 @@ readable and replayable. Same-binding follow-up after an observed start
 continues under the existing guards. A remote recipient needs a matching enabled
 Herdr profile, a known SSH host key and noninteractive SSH access to the bound
 launcher. Pin remote identity and control to the resolved profile ID.
+
+### Workflow pair adoption
+
+Use an owner-private recovery directory on the destination filesystem for pair creation. Keep the original successful main receipt and logical selection through Run initialization. The category and bundle adapters require a registered mind and an authorized output path. An absent role is only a layout candidate until host readback. Existing bodies and migration proposals remain review-only. A consumer using shared structural docs must align all write-capable launchers. Older binaries can still write through their old docs-only routes. Do not enable shared maintenance while their access is uncontrolled.

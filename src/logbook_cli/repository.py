@@ -265,6 +265,8 @@ def edit_document(doc, changed, dry_run=False, *, dependency_graph=None):
         validate_retained_graph(doc.task_dependency_graph, active_ids)
     if not dry_run and changed.encode() != doc.data:
         with unified.writer(doc.root, doc.path):
+            from logbook_cli.services.workflow_pairs import guard_structural_write
+            guard_structural_write(doc.root, doc.path)
             target, current = unified.locate(doc.root, doc.path)
             if doc.migration_plan is not None:
                 if (current or {}).get("legacy_migration", {}).get("plan_token") != doc.migration_plan:

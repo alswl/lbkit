@@ -126,6 +126,8 @@ def write_bytes(
     markdown = doc.path.suffix in MARKDOWN_SUFFIXES
     scope = project(doc.path, doc.root) if markdown else doc.root
     with legacy_document_lock(doc.root, scope):
+        from logbook_cli.services.workflow_pairs import guard_structural_write
+        guard_structural_write(doc.root, doc.path)
         if markdown:
             from logbook_cli import unified
 
@@ -215,6 +217,9 @@ def recover(root: Path, path: Path, expected: str | None, dry_run: bool) -> dict
     from logbook_cli.state import journal_for, path_for, project
 
     with legacy_document_lock(root, project(path, root)):
+        from logbook_cli.services.workflow_pairs import guard_structural_write
+        if not dry_run:
+            guard_structural_write(root, path)
         from logbook_cli import unified
 
         if unified.locate(root, path)[0] is not None:

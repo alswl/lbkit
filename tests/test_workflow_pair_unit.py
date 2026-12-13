@@ -1,0 +1,119 @@
+"""Component-level checks for pair identity and create-only attribution."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from logbook_cli.document import LbError
+from logbook_cli.services import workflow_pairs as pairs
+from logbook_cli.services import workflow_publication as publication
+
+TEMPLATE = (
+    Path(__file__).parents[1]
+    / "skills/lb-scaffold/evals/fixtures/managed-scaffold/example.md"
+).read_bytes()
+
+
+class PairTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        for name in ("base", "child", "alias"):
+            directory = self.root / "workflows" / name
+            (directory / "docs").mkdir(parents=True)
+            (directory / "prompts").mkdir()
+            (directory / "prompts/start.md").write_text(name)
+        self.docs = self.root / "workflows/base/docs/main.md"
+        self.docs.write_bytes(TEMPLATE)
+        self.child = self.root / "workflows/child/docs/child.md"
+        self.child.write_text("---\nparent: base\n---\n")
+        (self.root / "workflows/alias/docs/link.md").symlink_to(self.child)
+
+    def test_same_receipt_distinct_logical_selection(self):
+        child = pairs.inspect(self.root, "child")
+        alias = pairs.inspect(self.root, "alias")
+        self.assertTrue(alias["contract_valid"])
+        self.assertEqual(child["docs_token"], alias["docs_token"])
+        self.assertNotEqual(child["version_token"], alias["version_token"])
+        self.assertEqual(alias["prompt"], "alias")
+        self.assertEqual(
+            [row["name"] for row in alias["chain"]], ["alias", "child", "base"]
+        )
+        with self.assertRaises(LbError):
+            pairs.guard_structural_write(self.root, self.docs)
+
+    def test_skill_dependency_and_human_gate_share_task_parser(self):
+        task = (
+            "- [ ] Human review: confirm scope\n    <!-- lb-task a -->\n"
+            "    - Skills: missing-skill\n    - Depends: b\n"
+            "- [ ] Prepare\n    <!-- lb-task b -->\n    - Depends: a"
+        )
+        self.docs.write_bytes(TEMPLATE.replace(b"- [ ] Review example", task.encode()))
+        result = pairs.inspect(self.root, "base")
+        self.assertIsNone(result["version_token"])
+        self.assertIn("cycle", str(result["issues"]))
+        self.assertIn("missing-skill", str(result["issues"]))
+        (gate,) = [f for f in result["findings"] if f["kind"] == "human_gate"]
+        self.assertEqual(gate["status"], "pending")
+
+    def test_invalid_parent_and_duplicate_prompt(self):
+        for name in ("child", "missing", "../outside"):
+            self.child.write_text(f"---\nparent: {name}\n---\n")
+            self.assertIsNone(pairs.inspect(self.root, "child")["version_token"])
+        (self.root / "workflows/base/prompts/second.md").touch()
+        self.assertEqual(len(pairs.inspect(self.root, "base")["prompt_candidates"]), 2)
+
+
+class PublicationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.store = self.root / "recovery"
+        self.store.mkdir(mode=0o700)
+        self.target = self.root / "result.md"
+        self.receipt = {"operation": "sample"}
+
+    def publish(self):
+        return publication.publish(
+            self.root, self.target, b"candidate", self.store, "reviewed", self.receipt
+        )
+
+    def test_foreign_identical_bytes_do_not_establish_origin(self):
+        self.target.write_bytes(b"candidate")
+        with self.assertRaisesRegex(LbError, "competing creation"):
+            self.publish()
+        self.assertFalse(
+            publication.receipt_path(self.root, self.target, self.store).exists()
+        )
+
+    def test_recover_link_before_receipt_and_preserve_later_edit(self):
+        from unittest.mock import patch
+
+        original = publication.replace_bytes_at
+
+        def interrupt(fd, name, data, expected):
+            if name.endswith(".json"):
+                raise OSError("lost acknowledgement")
+            return original(fd, name, data, expected)
+
+        with (
+            patch.object(publication, "replace_bytes_at", interrupt),
+            self.assertRaises(OSError),
+        ):
+            self.publish()
+        inode = self.target.stat().st_ino
+        self.assertEqual(self.publish()["operation"], self.receipt["operation"])
+        self.assertEqual(self.target.stat().st_ino, inode)
+        self.assertFalse(list(self.store.glob("*.stage")))
+        self.target.write_bytes(b"human")
+        with self.assertRaises(LbError):
+            self.publish()
+        self.assertEqual(self.target.read_bytes(), b"human")
+
+    def test_public_recovery_directory_refused(self):
+        os.chmod(self.store, 0o755)
+        with self.assertRaisesRegex(LbError, "owner-private"):
+            publication.private_store(self.root, self.store)

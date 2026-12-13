@@ -12,6 +12,7 @@ from logbook_cli.commands.common import (
     options,
     resolve_root,
 )
+from logbook_cli.services import startup_prompt, workflow_pairs
 from logbook_cli.services import workflows as service
 from logbook_cli.services.common import Result
 
@@ -24,20 +25,25 @@ def workflow(root):
 
 @workflow.command("list")
 @options(ROOT, JSON)
-def list_workflows(root, json):
-    finish(service.catalog(resolve_root(root)), json)
+@click.option("--pair", is_flag=True)
+def list_workflows(root, json, pair):
+    finish(service.catalog(resolve_root(root), pair=pair), json)
 
 
 @workflow.command("show")
 @options(ROOT, click.argument("name"), JSON)
-def show(root, name, json):
-    finish(Result(service.inspect(resolve_root(root), name)), json)
+@click.option("--pair", is_flag=True)
+def show(root, name, json, pair):
+    reader = workflow_pairs if pair else service
+    finish(Result(reader.inspect(resolve_root(root), name)), json)
 
 
 @workflow.command("check")
 @options(ROOT, click.argument("name"), JSON)
-def check(root, name, json):
-    info = service.inspect(resolve_root(root), name)
+@click.option("--pair", is_flag=True)
+def check(root, name, json, pair):
+    reader = workflow_pairs if pair else service
+    info = reader.inspect(resolve_root(root), name)
     finish(Result(info, 0 if info["contract_valid"] else 1), json)
 
 
@@ -49,14 +55,18 @@ def check(root, name, json):
     TOKEN,
     JSON,
 )
-def render(root, name, inputs, token, json):
-    finish(service.render(resolve_root(root), name, inputs, token), json)
+@click.option("--pair", is_flag=True)
+def render(root, name, inputs, token, json, pair):
+    reader = workflow_pairs if pair else service
+    finish(reader.render(resolve_root(root), name, inputs, token), json)
 
 
 @workflow.command("diff")
 @options(ROOT, LOG, JSON)
-def difference(root, log, json):
-    finish(service.difference(resolve_root(root), log), json)
+@click.option("--pair", is_flag=True)
+def difference(root, log, json, pair):
+    reader = workflow_pairs if pair else service
+    finish(reader.difference(resolve_root(root), log), json)
 
 
 @workflow.command("update")
@@ -68,8 +78,28 @@ def difference(root, log, json):
     DRY_RUN,
     JSON,
 )
-def replace(root, name, content_file, token, dry_run, json):
+@click.option("--pair", is_flag=True)
+@click.option("--component", type=click.Choice(["docs", "prompt"]), default="docs")
+@click.option("--expect-preview")
+def replace(
+    root, name, content_file, token, dry_run, json, pair, component, expect_preview
+):
     """Replace one authorized template from a complete reviewed candidate."""
+    if pair:
+        return finish(
+            workflow_pairs.update(
+                resolve_root(root),
+                name,
+                component,
+                content_file,
+                token,
+                dry_run,
+                expect_preview,
+            ),
+            json,
+        )
+    if component != "docs" or expect_preview:
+        raise click.UsageError("component and preview selection require --pair")
     finish(
         service.replace_template(
             resolve_root(root), name, content_file, token, dry_run
@@ -90,4 +120,75 @@ def create(root, name, content_file, dry_run, json):
     """Create one template in an existing approved workflow docs directory."""
     finish(
         service.create_template(resolve_root(root), name, content_file, dry_run), json
+    )
+
+
+@workflow.command("init-prompt")
+@options(
+    ROOT,
+    click.argument("name"),
+    click.option("--log", required=True),
+    click.option("--receipt-file", required=True),
+    click.option("--project", required=True),
+    click.option("--mind", required=True),
+    click.option("--input-file", required=True),
+    TOKEN,
+    click.option("--expect-preview"),
+    DRY_RUN,
+    JSON,
+)
+def init_prompt(
+    root,
+    name,
+    log,
+    receipt_file,
+    project,
+    mind,
+    input_file,
+    token,
+    expect_preview,
+    dry_run,
+    json,
+):
+    """Publish a complete absent Prompt or report the existing body diff."""
+    finish(
+        startup_prompt.initialize(
+            resolve_root(root),
+            name,
+            input_file,
+            token,
+            log,
+            receipt_file,
+            project,
+            mind,
+            expect_preview,
+            dry_run,
+        ),
+        json,
+    )
+
+
+@workflow.command("migrate")
+@options(ROOT, click.argument("name"), DRY_RUN, JSON)
+def migration(root, name, dry_run, json):
+    """Inventory a legacy workflow and preview a parent declaration."""
+    if not dry_run:
+        raise click.UsageError("migration publication is deferred; use --dry-run")
+    info = workflow_pairs.inspect(resolve_root(root), name)
+    first = info["chain"][0] if info["chain"] else None
+    parent = info["chain"][1]["name"] if len(info["chain"]) > 1 else None
+    finish(
+        Result(
+            {
+                "name": name,
+                "action": "preserve",
+                "source": first,
+                "prompt_candidates": info["prompt_candidates"],
+                "issues": info["issues"],
+                "proposed_declaration": f"---\nparent: {parent}\n---\n"
+                if parent
+                else None,
+            }
+        ),
+        json,
     )
