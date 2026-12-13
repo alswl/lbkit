@@ -410,6 +410,7 @@ def initialization_writer(root, log, documents, dry_run):
 def initialize(root, log, name, documents, dry_run=False):
     from logbook_cli import execution
     from logbook_cli.document import safe_path
+    from logbook_cli.services import workflow_publication
 
     validate_name(name)
     base = state.project(log, root)
@@ -431,20 +432,24 @@ def initialize(root, log, name, documents, dry_run=False):
                 "old execution layout conflict; use log migrate-state --dry-run",
                 EXIT_REFUSED,
             )
-        if target.exists():
+        pending_id = workflow_publication.pending_state_id(root, target, log_key, paths)
+        existing = target.exists()
+        if existing:
             prior = read(target, root)
             if prior["identity"]["document_paths"] != paths or prior["identity"][
                 "log_path"
             ] != log_key:
                 raise LbError("run identity conflict", EXIT_REFUSED)
-            return {
+            replay = {
                 "changed": False,
                 "path": str(target.relative_to(root)),
                 "dry_run": dry_run,
             }
+            if pending_id is None or dry_run:
+                return replay
         for document in selected:
             found, _ = locate(root, document)
-            if found:
+            if found and found != target:
                 raise LbError(
                     "document already associated with another run", EXIT_REFUSED
                 )
@@ -458,7 +463,7 @@ def initialize(root, log, name, documents, dry_run=False):
         value = {
             "format": FORMAT,
             "identity": {
-                "run_id": uuid.uuid4().hex,
+                "run_id": pending_id or uuid.uuid4().hex,
                 "log_path": log_key,
                 "document_paths": paths,
             },
@@ -467,7 +472,9 @@ def initialize(root, log, name, documents, dry_run=False):
             "monitoring": None,
         }
         if not dry_run:
-            publish(target, value)
+            workflow_publication.publish_initial_state(root, target, encode(value), value["identity"])
+        if existing:
+            return replay
         return {
             "changed": True,
             "path": str(target.relative_to(root)),

@@ -49,7 +49,7 @@ def _write_record(directory, name, data):
     os.fsync(directory)
 
 
-def _private_link(base, store, directory, name, data, manifest):
+def _private_link(base, store, directory, name, data, manifest, *, require_new=False):
     """Journal an empty inode before filling it, then link and retire that inode."""
     marker = name + ".owner"
     prefix = ".lb-" + name + "-"
@@ -62,6 +62,8 @@ def _private_link(base, store, directory, name, data, manifest):
     fresh = not os.path.lexists(store / marker)
     if fresh:
         if os.path.lexists(store / name):
+            if require_new:
+                raise LbError("competing state publication preserved", EXIT_REFUSED)
             # Earlier releases have no scratch attribution. Never search for it.
             if state.read_regular(base, store / name) != data:
                 raise LbError("private publication content changed", EXIT_REFUSED)
@@ -174,6 +176,43 @@ def _private_link(base, store, directory, name, data, manifest):
         os.unlink(witness, dir_fd=directory)
     os.unlink(marker, dir_fd=directory)
     os.fsync(directory)
+
+
+def pending_state_id(base, target, log_key, paths):
+    """Recover the reserved ID only. The publisher verifies the full intent and inode."""
+    marker = target.with_name(target.name + ".owner")
+    if not os.path.lexists(marker):
+        return None
+    try:
+        record = state.decode_json(state.read_regular(base, marker))
+        run_id = record["operation"]["run_id"]
+        if record["target"] != target.name or record["operation"] != {
+            "run_id": run_id,
+            "log_path": log_key,
+            "document_paths": paths,
+        }:
+            raise ValueError("state intent binds different documents or target")
+        if not isinstance(run_id, str) or uuid.UUID(hex=run_id).hex != run_id:
+            raise ValueError("invalid Run ID")
+        return run_id
+    except (ValueError, OSError, TypeError, AttributeError, KeyError) as exc:
+        raise LbError(
+            "invalid state publication intent; reconcile before retry", EXIT_REFUSED
+        ) from exc
+
+
+def publish_initial_state(base, target, data, identity):
+    """Caller holds the project writer lock; state updates use their existing regime."""
+    with state.open_directory(base, target.parent) as directory:
+        _private_link(
+            base,
+            target.parent,
+            directory,
+            target.name,
+            data,
+            identity,
+            require_new=True,
+        )
 
 
 def publish(base, target, data, store, manifest, receipt, *, revalidate=None):
