@@ -58,6 +58,28 @@ class PairTests(unittest.TestCase):
         (gate,) = [f for f in result["findings"] if f["kind"] == "human_gate"]
         self.assertEqual(gate["status"], "pending")
 
+    def test_human_gate_bypass_requires_reason_without_changing_task_state(self):
+        tasks = (
+            "- [ ] Human review: ordinary gate\n"
+            "- [ ] Human review: independent work\n"
+            "    - 状态：🔀 可越过：later tasks read different files\n"
+            "- [-] Human review: withdrawn\n"
+            "    - Resolution: human-cancelled: owner decision — withdrawn\n"
+            "- [ ] Human review: missing reason\n"
+            "    - 状态：🔀 可越过：  "
+        )
+        self.docs.write_bytes(TEMPLATE.replace(b"- [ ] Review example", tasks.encode()))
+        result = pairs.inspect(self.root, "base")
+        gates = [f for f in result["findings"] if f["kind"] == "human_gate"]
+        self.assertEqual(
+            [f["status"] for f in gates], ["pending", "pending", "skipped", "invalid"]
+        )
+        self.assertEqual(gates[-1]["annotation_line"], gates[-1]["body_line"] + 1)
+        self.assertIn("reason", gates[-1]["detail"])
+        self.assertEqual(len(result["issues"]), 1)
+        self.assertFalse(result["contract_valid"])
+        self.assertIsNone(result["version_token"])
+
     def test_invalid_parent_and_duplicate_prompt(self):
         for name in ("child", "missing", "../outside"):
             self.child.write_text(f"---\nparent: {name}\n---\n")

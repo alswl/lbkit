@@ -10,7 +10,7 @@ from ruamel.yaml import YAML, YAMLError
 from logbook_cli import state, task_identity, unified
 from logbook_cli.document import EXIT_REFUSED, LbError, root_path, safe_path
 from logbook_cli.format import skill_chain
-from logbook_cli.models import Field
+from logbook_cli.models import Field, TaskState
 from logbook_cli.repository import markdown_document
 from logbook_cli.services import dependencies, skill_capabilities, workflows
 from logbook_cli.services.common import Result, load
@@ -134,15 +134,26 @@ def static_findings(doc):
             )
         for task in stage.tasks:
             if task.human:
-                findings.append(
-                    {
-                        "kind": "human_gate",
-                        "body_line": task.line,
-                        "stage": stage.title,
-                        "task": task.text,
-                        "status": "pending",
-                    }
-                )
+                gate = {
+                    "kind": "human_gate",
+                    "body_line": task.line,
+                    "stage": stage.title,
+                    "task": task.text,
+                    "status": "skipped"
+                    if task.status is TaskState.SKIPPED and task.settled
+                    else "pending",
+                }
+                for annotation in task.annotations:
+                    if annotation.kind is Field.STATUS and re.fullmatch(
+                        r"🔀\s*可越过\s*[:：]\s*", annotation.value
+                    ):
+                        gate.update(
+                            status="invalid",
+                            annotation_line=annotation.line,
+                            detail="human gate bypass annotation requires a reason",
+                        )
+                        break
+                findings.append(gate)
             for field in task.annotations:
                 if field.kind is Field.SKILLS:
                     skills = skill_chain(field.value)
