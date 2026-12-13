@@ -356,6 +356,9 @@ def _evidence_bounds(value):
 
 
 def _publish(doc, data, before, *, create=False):
+    from logbook_cli.services.workflow_pairs import guard_structural_write
+
+    guard_structural_write(doc.root, doc.path)
     if getattr(doc, "markdown_authority", False):
         from logbook_cli import unified
 

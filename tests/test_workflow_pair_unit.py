@@ -53,7 +53,23 @@ class PairTests(unittest.TestCase):
         self.docs.write_bytes(TEMPLATE.replace(b"- [ ] Review example", task.encode()))
         result = pairs.inspect(self.root, "base")
         self.assertIsNone(result["version_token"])
-        self.assertIn("cycle", str(result["issues"]))
+        cycle = [f for f in result["findings"] if "cycle" in f.get("detail", "")]
+        self.assertEqual(
+            [f["task"] for f in cycle], ["Human review: confirm scope", "Prepare"]
+        )
+        self.assertLess(cycle[0]["body_line"], cycle[1]["body_line"])
+        self.docs.write_bytes(
+            self.docs.read_bytes().replace(b"Depends: a", b"Depends: absent")
+        )
+        missing = [
+            f
+            for f in pairs.inspect(self.root, "base")["findings"]
+            if "unknown dependency" in f.get("detail", "")
+        ]
+        self.assertEqual(
+            [(f["task"], f["body_line"]) for f in missing],
+            [("Prepare", cycle[1]["body_line"])],
+        )
         self.assertIn("missing-skill", str(result["issues"]))
         (gate,) = [f for f in result["findings"] if f["kind"] == "human_gate"]
         self.assertEqual(gate["status"], "pending")
@@ -79,6 +95,16 @@ class PairTests(unittest.TestCase):
         self.assertEqual(len(result["issues"]), 1)
         self.assertFalse(result["contract_valid"])
         self.assertIsNone(result["version_token"])
+
+    def test_initialization_rejects_shared_main_and_companion(self):
+        from logbook_cli import unified
+
+        ordinary = self.root / "ordinary.md"
+        ordinary.write_bytes(TEMPLATE)
+        for main, companions in [(self.docs, []), (ordinary, [str(self.docs)])]:
+            with self.subTest(main=main), self.assertRaisesRegex(LbError, "shared"):
+                unified.initialize(self.root, main, "sample", companions)
+            self.assertFalse((self.root / "lb").exists())
 
     def test_invalid_parent_and_duplicate_prompt(self):
         for name in ("child", "missing", "../outside"):
@@ -114,15 +140,15 @@ class PublicationTests(unittest.TestCase):
     def test_recover_link_before_receipt_and_preserve_later_edit(self):
         from unittest.mock import patch
 
-        original = publication.replace_bytes_at
+        original = publication._private_link
 
-        def interrupt(fd, name, data, expected):
+        def interrupt(base, store, fd, name, data, manifest):
             if name.endswith(".json"):
                 raise OSError("lost acknowledgement")
-            return original(fd, name, data, expected)
+            return original(base, store, fd, name, data, manifest)
 
         with (
-            patch.object(publication, "replace_bytes_at", interrupt),
+            patch.object(publication, "_private_link", interrupt),
             self.assertRaises(OSError),
         ):
             self.publish()
@@ -134,6 +160,64 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(LbError):
             self.publish()
         self.assertEqual(self.target.read_bytes(), b"human")
+
+    def test_replay_reclaims_only_this_publications_private_links(self):
+        from unittest.mock import patch
+
+        link = os.link
+        for suffix in (".stage", ".json"):
+            for after in (False, True):
+                with self.subTest(suffix=suffix, after=after):
+                    self.target = self.root / f"sample-{suffix}-{after}.md"
+                    self.store = self.root / f"store-{suffix}-{after}"
+                    self.store.mkdir(mode=0o700)
+                    foreign = self.store / ".lb-unrelated"
+                    foreign.write_bytes(b"human")
+
+                    def interrupt(source, destination, **kwargs):
+                        if not destination.endswith(suffix):
+                            return link(source, destination, **kwargs)
+                        if after:
+                            link(source, destination, **kwargs)
+                        raise OSError("interrupted")
+
+                    with (
+                        patch.object(os, "link", interrupt),
+                        self.assertRaises(OSError),
+                    ):
+                        self.publish()
+                    receipt = self.publish()
+                    self.assertEqual(self.publish(), receipt)
+                    self.assertEqual(foreign.read_bytes(), b"human")
+                    self.assertCountEqual(
+                        [p.suffix for p in self.store.iterdir() if p != foreign],
+                        [".intent", ".json"],
+                    )
+                    self.assertEqual(self.target.stat().st_mode & 0o777, 0o600)
+
+    def test_recovery_preserves_edited_or_substituted_scratch(self):
+        from unittest.mock import patch
+
+        link = os.link
+
+        def interrupt(source, destination, **kwargs):
+            if destination.endswith(".stage"):
+                raise OSError("interrupted")
+            return link(source, destination, **kwargs)
+
+        with patch.object(os, "link", interrupt), self.assertRaises(OSError):
+            self.publish()
+        (scratch,) = self.store.glob(".lb-*")
+        scratch.write_bytes(b"human")
+        with self.assertRaises(LbError):
+            self.publish()
+        self.assertEqual(scratch.read_bytes(), b"human")
+        scratch.unlink()
+        scratch.write_bytes(b"candidate")
+        with self.assertRaises(LbError):
+            self.publish()
+        self.assertEqual(scratch.read_bytes(), b"candidate")
+        self.assertFalse(self.target.exists())
 
     def test_public_recovery_directory_refused(self):
         os.chmod(self.store, 0o755)

@@ -197,10 +197,12 @@ def _inspect_and_publish(
         ):
             pairs.refuse("startup inputs or host membership changed; review again")
 
-    if (
-        not dry_run
-        and not completed.exists()
-        and (result["action"] == "create" or (attempted and attributable))
+    was_complete = completed.exists()
+    pending_cleanup = was_complete and (
+        attributable or completed.with_suffix(".json.owner").exists()
+    )
+    if not dry_run and (
+        pending_cleanup or (not was_complete and (not present or (attempted and attributable)))
     ):
         evidence = {
             "main_receipt": receipt_file,
@@ -218,7 +220,7 @@ def _inspect_and_publish(
             evidence,
             revalidate=verify_source,
         )
-        result["published"] = True
+        result["published"] = not was_complete
     if not dry_run and path.is_file():
         readback = host(base, project_path, "mind", "show", mind)
         result["bindings"] = (

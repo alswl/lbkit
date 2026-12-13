@@ -4,11 +4,11 @@ import hashlib
 import json
 import os
 import stat
+import uuid
 from pathlib import Path
 
 from logbook_cli import state
 from logbook_cli.document import EXIT_REFUSED, LbError
-from logbook_cli.storage import replace_bytes_at
 
 
 def private_store(base, directory):
@@ -32,6 +32,148 @@ def key(base, target):
 
 def file_identity(info):
     return {"device": info.st_dev, "inode": info.st_ino}
+
+
+def _write_record(directory, name, data):
+    """Exclusive small metadata record. An interrupted partial record fails closed."""
+    fd = os.open(
+        name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        0o600,
+        dir_fd=directory,
+    )
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.fsync(directory)
+
+
+def _private_link(base, store, directory, name, data, manifest):
+    """Journal an empty inode before filling it, then link and retire that inode."""
+    marker = name + ".owner"
+    prefix = ".lb-" + name + "-"
+    expected = {
+        "operation": manifest,
+        "target": name,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    witness = name + ".inode"
+    fresh = not os.path.lexists(store / marker)
+    if fresh:
+        if os.path.lexists(store / name):
+            # Earlier releases have no scratch attribution. Never search for it.
+            if state.read_regular(base, store / name) != data:
+                raise LbError("private publication content changed", EXIT_REFUSED)
+            return
+        temporary = prefix + uuid.uuid4().hex
+        fd = os.open(
+            temporary,
+            os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        try:
+            record = {
+                **expected,
+                "temporary": temporary,
+                "identity": file_identity(os.fstat(fd)),
+            }
+            _write_record(
+                directory, marker, json.dumps(record, sort_keys=True).encode()
+            )
+            os.link(
+                temporary,
+                witness,
+                src_dir_fd=directory,
+                dst_dir_fd=directory,
+                follow_symlinks=False,
+            )
+            os.fsync(directory)
+        finally:
+            os.close(fd)
+    else:
+        try:
+            record = state.decode_json(state.read_regular(base, store / marker))
+            if not isinstance(record, dict) or "identity" not in record:
+                raise ValueError("missing publication identity")
+            temporary = record["temporary"]
+            if (
+                not isinstance(temporary, str)
+                or not temporary.startswith(prefix)
+                or uuid.UUID(hex=temporary[len(prefix) :]).hex
+                != temporary[len(prefix) :]
+                or any(record.get(k) != v for k, v in expected.items())
+            ):
+                raise ValueError("wrong publication owner")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise LbError(
+                "invalid private publication owner; reconcile before retry",
+                EXIT_REFUSED,
+            ) from exc
+
+    linked = os.path.lexists(store / name)
+    if linked and (
+        file_identity(os.stat(name, dir_fd=directory, follow_symlinks=False))
+        != record["identity"]
+        or state.read_regular(base, store / name) != data
+    ):
+        raise LbError("private publication identity or bytes changed", EXIT_REFUSED)
+    anchor = name if linked else witness
+    if (
+        not os.path.lexists(store / anchor)
+        or file_identity(os.stat(anchor, dir_fd=directory, follow_symlinks=False))
+        != record["identity"]
+    ):
+        raise LbError("private publication witness changed", EXIT_REFUSED)
+    if os.path.lexists(store / temporary):
+        fd = os.open(
+            temporary, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+        )
+        with os.fdopen(fd, "r+b") as stream:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or file_identity(info) != record["identity"]
+                or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_uid != os.getuid()
+            ):
+                raise LbError("temporary publication identity changed", EXIT_REFUSED)
+            current = stream.read()
+            if current != data:
+                if not fresh or linked or current or info.st_nlink != 2:
+                    raise LbError("temporary publication bytes changed", EXIT_REFUSED)
+                stream.write(data)
+                stream.flush()
+            os.fsync(fd)
+            if not linked:
+                os.link(
+                    temporary,
+                    name,
+                    src_dir_fd=directory,
+                    dst_dir_fd=directory,
+                    follow_symlinks=False,
+                )
+                os.fsync(directory)
+            if not os.path.samestat(
+                os.stat(temporary, dir_fd=directory, follow_symlinks=False), info
+            ):
+                raise LbError("temporary publication ownership changed", EXIT_REFUSED)
+            if state.read_regular(base, store / temporary) != data:
+                raise LbError("temporary publication bytes changed", EXIT_REFUSED)
+            os.unlink(temporary, dir_fd=directory)
+    elif not linked:
+        raise LbError("reserved private publication is missing", EXIT_REFUSED)
+    if os.path.lexists(store / witness):
+        if (
+            file_identity(os.stat(witness, dir_fd=directory, follow_symlinks=False))
+            != record["identity"]
+            or state.read_regular(base, store / witness) != data
+        ):
+            raise LbError("private publication witness changed", EXIT_REFUSED)
+        os.unlink(witness, dir_fd=directory)
+    os.unlink(marker, dir_fd=directory)
+    os.fsync(directory)
 
 
 def publish(base, target, data, store, manifest, receipt, *, revalidate=None):
@@ -60,7 +202,7 @@ def publish(base, target, data, store, manifest, receipt, *, revalidate=None):
                     "conflicting original intent for destination", EXIT_REFUSED
                 )
         else:
-            replace_bytes_at(recovery, pending, original, None)
+            _write_record(recovery, pending, original)
         if (store / done).exists():
             saved = state.decode_json((store / done).read_bytes())
             if state.read_regular(base, target) != data:
@@ -73,11 +215,28 @@ def publish(base, target, data, store, manifest, receipt, *, revalidate=None):
                 "publication_identity": file_identity(target.stat()),
             }:
                 raise LbError("completed publication receipt conflict", EXIT_REFUSED)
-            if (store / stage).exists():
+            _private_link(
+                base,
+                store,
+                recovery,
+                done,
+                json.dumps(saved, sort_keys=True).encode(),
+                manifest,
+            )
+            if os.path.lexists(store / stage):
+                if (
+                    file_identity(
+                        os.stat(stage, dir_fd=recovery, follow_symlinks=False)
+                    )
+                    != saved["publication_identity"]
+                ):
+                    raise LbError(
+                        "completed stage belongs to another file", EXIT_REFUSED
+                    )
                 os.unlink(stage, dir_fd=recovery)
+                os.fsync(recovery)
             return saved
-        if not (store / stage).exists():
-            replace_bytes_at(recovery, stage, data, None)
+        _private_link(base, store, recovery, stage, data, manifest)
         if (store / stage).read_bytes() != data:
             raise LbError(
                 "staged candidate changed; inspect partial publication", EXIT_REFUSED
@@ -112,8 +271,13 @@ def publish(base, target, data, store, manifest, receipt, *, revalidate=None):
                     "published content changed; preserve it and reconcile", EXIT_REFUSED
                 )
         receipt = {**receipt, "publication_identity": file_identity(published_identity)}
-        replace_bytes_at(
-            recovery, done, json.dumps(receipt, sort_keys=True).encode(), None
+        _private_link(
+            base,
+            store,
+            recovery,
+            done,
+            json.dumps(receipt, sort_keys=True).encode(),
+            manifest,
         )
         os.unlink(stage, dir_fd=recovery)
         os.fsync(recovery)

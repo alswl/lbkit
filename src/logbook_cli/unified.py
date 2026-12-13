@@ -324,8 +324,10 @@ def writer(root, log, dry_run=False):
         return
     import fcntl
 
+    from logbook_cli.services.workflow_pairs import guard_structural_write
     from logbook_cli.storage import WriterBusy
 
+    guard_structural_write(root, log)
     directory = state.directory(log, root)
     directory.mkdir(exist_ok=True)
     with state.open_directory(root, directory) as directory_fd:
@@ -340,6 +342,7 @@ def writer(root, log, dry_run=False):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise WriterBusy("writer_busy: another run writer is active") from exc
+            guard_structural_write(root, log)
             yield
         finally:
             os.close(fd)
@@ -390,6 +393,10 @@ def initialization_writer(root, log, documents, dry_run):
         root, directory.parent, shared=dry_run,
         busy="writer_busy: another legacy writer is active",
     ):
+        from logbook_cli.services.workflow_pairs import guard_structural_write
+
+        for document in documents:
+            guard_structural_write(root, document)
         sections = legacy_run.disjoint_sidecars(
             root, directory, documents, "old layout conflict; no migration", initializing=True
         )

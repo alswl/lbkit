@@ -102,11 +102,14 @@ def static_findings(doc):
     blocks = re.findall(r"(?ms)^```(?:md|markdown)\s*\n(.*?)^```\s*$", body)
     candidate = markdown_document("\n".join(blocks).encode(), doc.path, doc.root)
     findings = []
+    unbound = None
     try:
-        identified = {task.line for task, _, _ in task_identity.bindings(candidate).values()}
+        bindings = task_identity.bindings(candidate)
+        identified = {task.line for task, _, _ in bindings.values()}
         for stage in candidate.stages:
             for task in stage.tasks:
                 if task.line not in identified and task_identity.dependencies(task):
+                    unbound = task
                     refuse(f"dependency at body line {task.line} has no task ID")
         graph = dependencies.effective(candidate)
         dependencies.validate(graph)
@@ -117,10 +120,18 @@ def static_findings(doc):
                 "graph": graph,
             }
         )
+    except dependencies.GraphError as exc:
+        owners = [bindings[key][0] for key in exc.owners]
+        for owner in owners:
+            findings.append({
+                "kind": "dependencies", "status": "invalid", "detail": exc.message,
+                "task": owner.text, "stage": owner.stage, "body_line": owner.line,
+            })
     except LbError as exc:
-        findings.append(
-            {"kind": "dependencies", "status": "invalid", "detail": exc.message}
-        )
+        finding = {"kind": "dependencies", "status": "invalid", "detail": exc.message}
+        if unbound is not None:
+            finding.update(task=unbound.text, stage=unbound.stage, body_line=unbound.line)
+        findings.append(finding)
     for stage in candidate.stages:
         for line in stage.unknown_task_lines:
             findings.append(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections import deque
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 from logbook_cli import state, task_identity, unified
@@ -18,29 +18,26 @@ def sidecar(run_path: Path) -> Path:
     return run_path.with_suffix(".dependencies.json")
 
 
+class GraphError(LbError):
+    """Validation failure with the task IDs responsible for the diagnostic."""
+
+    def __init__(self, message: str, owners: list[str]):
+        super().__init__(message, EXIT_REFUSED)
+        self.owners = owners
+
+
 def validate(graph: Graph) -> None:
-    """Check all endpoints, duplicate edges and acyclicity without recursion."""
-    downstream: dict[str, list[str]] = {key: [] for key in graph}
-    remaining = {key: len(targets) for key, targets in graph.items()}
+    """Report the source of a bad edge or each member of one witnessed cycle."""
     for task_id, targets in graph.items():
         if len(set(targets)) != len(targets):
-            raise LbError(f"duplicate dependencies for Task {task_id}", EXIT_REFUSED)
+            raise GraphError(f"duplicate dependencies for Task {task_id}", [task_id])
         for target in targets:
-            if target not in downstream:
-                raise LbError(f"unknown dependency Task ID: {target}", EXIT_REFUSED)
-            downstream[target].append(task_id)
-
-    ready = deque(key for key, count in remaining.items() if not count)
-    visited = 0
-    while ready:
-        key = ready.popleft()
-        visited += 1
-        for dependent in downstream[key]:
-            remaining[dependent] -= 1
-            if not remaining[dependent]:
-                ready.append(dependent)
-    if visited != len(graph):
-        raise LbError("dependency graph contains a cycle", EXIT_REFUSED)
+            if target not in graph:
+                raise GraphError(f"unknown dependency Task ID: {target}", [task_id])
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as exc:
+        raise GraphError("dependency graph contains a cycle", sorted(set(exc.args[1]))) from exc
 
 
 def from_markdown(doc: Document) -> Graph:

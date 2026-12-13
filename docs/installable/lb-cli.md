@@ -620,6 +620,8 @@ history sources are read-only evidence. Their observations always have
 current observations and in-root existence checks for its current link rows
 and delivery readiness.
 
+Pair validation locates a missing dependency at the task declaring it. For a cycle it reports each task in one witnessed cycle in task ID order, with its stage and rendered body line.
+
 ## Lifecycle and maintenance command groups
 
 See [lifecycle operations](lifecycle-operations.md) for state-set, workflow, run, closeout, retro and runtime command ownership, input schemas and limitations. Existing-document writes support dry-run. Unified Run document edits omit the caller token and require explicit projection sync; legacy edits use the document/state token. Run/runtime writes retain their own context token requirements. CLI commands do not execute skills automatically.
