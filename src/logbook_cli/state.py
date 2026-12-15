@@ -28,6 +28,33 @@ def project(path: Path, root: Path) -> Path:
     return root
 
 
+def workspace_project(path: Path, root: Path) -> Path | None:
+    """Find a project in the standard workspace layout, including at --root."""
+    for parent in path.parents:
+        if not parent.is_relative_to(root):
+            break
+        host = parent.parent.parent
+        if parent.parent.name == "projects" and (
+            parent == root or host == root or (host / "mind.yaml").is_file()
+        ):
+            return parent
+    return None
+
+
+def require_initialization_project(path: Path, root: Path) -> Path:
+    base = project(path, root)
+    member = workspace_project(path, root)
+    if member is not None:
+        marker = (base if base.is_relative_to(member) else member) / "mind.yaml"
+        if not base.is_relative_to(member) or marker.is_symlink() or not marker.is_file():
+            raise LbError(
+                f"project ownership is unconfirmed: expected a regular {marker}. "
+                "Register the project there and retry log init-state.",
+                EXIT_REFUSED,
+            )
+    return base
+
+
 def directory(path: Path, root: Path) -> Path:
     target = project(path, root) / "lb"
     if target.is_symlink() or (target.exists() and not target.is_dir()):

@@ -302,6 +302,54 @@ def locate(root, log, *, required=False, recovering_dependencies=False):
     return None, None
 
 
+def misplaced_runs(root, log):
+    """Report verified main-document bindings in former fallback directories."""
+    base = state.project(log, root)
+    if base == root and not (base / "mind.yaml").is_file():
+        return []
+    member = state.workspace_project(log, root)
+    # A project-root invocation can inspect only its conventional host's lb
+    # directory outside --root. Document arguments still use the caller root.
+    host = member.parent.parent if member == root else None
+    messages = []
+    for ancestor in base.parents:
+        if not ancestor.is_relative_to(root) and ancestor != host:
+            continue
+        directory = ancestor / "lb"
+        anchor = root if ancestor.is_relative_to(root) else ancestor
+        try:
+            with state.open_directory(anchor, directory) as fd:
+                names = sorted(os.listdir(fd))
+        except OSError:
+            continue
+        for name in names:
+            if not name.endswith(".json") or name.endswith(
+                (".md.json", ".dependencies.json", ".dependencies-transaction.json")
+            ):
+                continue
+            old = directory / name
+            try:
+                identity = read(old, anchor)["identity"]
+            except LbError:
+                # Invalid or unreadable files do not establish ownership.
+                continue
+            if identity["log_path"] == log.relative_to(ancestor).as_posix():
+                messages.append(
+                    f"Misplaced Run at {old}. Expected project root: {base}. "
+                    "Ask the coordinating Agent to reconcile the Run before retrying "
+                    "log init-state; use log context or log check to inspect the Logbook."
+                )
+    return messages
+
+
+def guard_initialization(root, log):
+    base = state.require_initialization_project(log, root)
+    conflicts = misplaced_runs(root, log)
+    if conflicts:
+        raise LbError(" ".join(conflicts), EXIT_REFUSED)
+    return base
+
+
 def companion_key(root, log, path, identity, original):
     base = state.project(log, root)
     key = state.project_key(path, base, "--thinking", original, root=root, code=EXIT_REFUSED)
@@ -384,17 +432,19 @@ def publish_run(root, path, value, *, requires_dependencies=True):
 
 
 @contextmanager
-def initialization_writer(root, log, documents, dry_run):
+def initialization_writer(root, log, base, documents, dry_run):
     from logbook_cli import legacy_run
     from logbook_cli.storage import WriterBusy, legacy_document_lock
 
-    directory = state.directory(log, root)
     with legacy_document_lock(
-        root, directory.parent, shared=dry_run,
+        root, base, shared=dry_run,
         busy="writer_busy: another legacy writer is active",
     ):
         from logbook_cli.services.workflow_pairs import guard_structural_write
 
+        if guard_initialization(root, log) != base:
+            raise LbError("project ownership changed during initialization; retry", EXIT_REFUSED)
+        directory = state.directory(log, root)
         for document in documents:
             guard_structural_write(root, document)
         sections = legacy_run.disjoint_sidecars(
@@ -413,7 +463,7 @@ def initialize(root, log, name, documents, dry_run=False):
     from logbook_cli.services import workflow_publication
 
     validate_name(name)
-    base = state.project(log, root)
+    base = guard_initialization(root, log)
     log_key = log.relative_to(base).as_posix()
     by_key = {log_key: log}
     for original in documents:
@@ -422,7 +472,7 @@ def initialize(root, log, name, documents, dry_run=False):
         by_key[key] = path
     paths = sorted(by_key)
     selected = [by_key[key] for key in paths]
-    with initialization_writer(root, log, selected, dry_run) as directory:
+    with initialization_writer(root, log, base, selected, dry_run) as directory:
         target = directory / (name + ".json")
         found, _ = locate(root, log)
         if found is not None and found != target:
