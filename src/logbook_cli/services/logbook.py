@@ -29,6 +29,16 @@ def list_logs(root: str, projects_dir: str) -> Result:
     )
 
 
+def run_diagnostics(doc) -> list[dict]:
+    from logbook_cli.document import issue
+    from logbook_cli.unified import misplaced_runs
+
+    return [
+        issue(doc, 1, "MISPLACED_RUN", message)
+        for message in misplaced_runs(doc.root, doc.path)
+    ]
+
+
 def inspect(
     root: str, log: str, view: str = "context", *, no_link_content: bool = False
 ) -> Result:
@@ -43,6 +53,8 @@ def inspect(
     result["execution"] = execution_view(doc)
     if doc.markdown_authority:
         result["sync_status"] = doc.sync_status
+    if view == "context" and (diagnostics := run_diagnostics(doc)):
+        result["diagnostics"] = diagnostics
     return Result(result)
 
 
@@ -73,7 +85,7 @@ def validate(
     for doc in docs:
         path = str(doc.path.relative_to(base))
         inspection = inspect_links(doc, no_link_content=no_link_content)
-        diagnostics = check_diagnostics(doc, inspection)
+        diagnostics = check_diagnostics(doc, inspection) + run_diagnostics(doc)
         problems.extend(diagnostics)
         identity = document_id(doc)
         if identity and identity in identities:

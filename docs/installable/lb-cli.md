@@ -224,6 +224,17 @@ bin/lb --root projects/demo log context docs/log.md --json
 ```
 
 With `projects/demo/mind.yaml`, both calls select the same Logbook and run.
+For a Logbook in the standard `projects/<name>/` layout, register its project
+with a regular `mind.yaml` before running `log init-state`. Both preview and
+apply require this registration, including when invoked from the project root.
+A Logbook belonging to the workspace root can still use that root.
+
+For a registered project, `log check` and `log context` report
+`MISPLACED_RUN` when an older ancestor Run explicitly binds the same main
+Logbook. A project-root invocation can inspect the conventional workspace's
+Run directory for this check. Initialization refuses the duplicate before
+creating state. Ask the coordinating Agent to reconcile the reported Run.
+
 Markdown links remain relative to the document. A runtime binding's
 `working_directory` remains an absolute path on the bound machine.
 
