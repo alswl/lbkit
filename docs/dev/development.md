@@ -337,4 +337,12 @@ launcher. Pin remote identity and control to the resolved profile ID.
 
 ### Workflow pair adoption
 
-Use an owner-private recovery directory on the destination filesystem for pair creation. Keep the original successful main receipt and logical selection through Run initialization. The category and bundle adapters require a registered mind and an authorized output path. An absent role is only a layout candidate until host readback. Existing bodies and migration proposals remain review-only. A consumer using shared structural docs must align all write-capable launchers. Older binaries can still write through their old docs-only routes. Do not enable shared maintenance while their access is uncontrolled.
+Use an owner-private recovery directory on the destination filesystem for pair creation. Keep the original successful main receipt and logical selection through Run initialization. The category and bundle adapters require a registered mind and an authorized output path. Legacy startup requires an indexed single-file Article and an exact project-relative selector. An absent role is only a layout candidate until host readback. Existing bodies and migration proposals remain review-only. A consumer using shared structural docs must align all write-capable launchers. Older binaries can still write through their old docs-only routes. Do not enable shared maintenance while their access is uncontrolled.
+
+A consumer continuing a docs-only main needs the actual successful CLI receipt,
+the original canonical template and inputs, and an unchanged main. Store the
+receipt privately and retain the separate continuation selection in Thinking.
+Tasks using repository-owned skills require the owning repository and execution
+directory in their reviewed scope and current execution binding. See the
+[CLI contract](../installable/lb-cli.md#verify-repository-owned-skills-before-first-send)
+for the evidence needed by both first-send paths.

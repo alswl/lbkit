@@ -134,6 +134,7 @@ def create(root, name, content_file, dry_run, json):
     click.option("--input-file", required=True),
     TOKEN,
     click.option("--expect-preview"),
+    click.option("--docs-only-receipt", is_flag=True, help="Continue from an original docs-only create receipt."),
     DRY_RUN,
     JSON,
 )
@@ -149,6 +150,7 @@ def init_prompt(
     expect_preview,
     dry_run,
     json,
+    docs_only_receipt,
 ):
     """Publish a complete absent Prompt or report the existing body diff."""
     finish(
@@ -163,6 +165,7 @@ def init_prompt(
             mind,
             expect_preview,
             dry_run,
+            docs_only=docs_only_receipt,
         ),
         json,
     )

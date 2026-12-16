@@ -26,7 +26,9 @@ from logbook_cli.state import token as state_token
 from logbook_cli.storage import legacy_document_lock, write_bytes
 
 WORKFLOW_NAME = r"[a-zA-Z0-9][a-zA-Z0-9_-]*"
+CREATION_NEXT = "Preserve the creation receipt, verify both companions and save provenance through the host adapter before log init-state"
 RECEIPT_TEMPLATE_PATH = re.compile(rf"workflows/({WORKFLOW_NAME})/docs/[^/\\\x00-\x1f]+\.md")
+SLOT = re.compile(r"<(?!!--)([^<>\n]+)>")
 
 
 def template(root, name):
@@ -83,7 +85,7 @@ def inspect_document(doc, name):
         "status": lifecycle(doc),
         "path": str(doc.path.relative_to(doc.root)),
         "version_token": doc.token,
-        "placeholders": sorted(set(re.findall(r"<[^<>\n]+>", body))),
+        "placeholders": sorted({match[0] for match in SLOT.finditer(body)}),
         "issues": problems,
         "contract_valid": not problems,
         "coverage": "template markers only; render checks supported syntax; instantiate checks the output candidate; semantics belong to lb-workflow",
@@ -181,15 +183,14 @@ def render(root, name, inputs_file, token, *, input_bytes=None):
             EXIT_REFUSED,
         )
     replacements = {**inputs["rulings"], "DATE": inputs["date"]}
-    content = re.sub(
-        r"<([^<>\n]+)>",
+    content = SLOT.sub(
         lambda match: replacements.get(match[1], match[0]),
         content,
     )
-    remaining = re.findall(r"<[^<>\n]+>", content)
+    remaining = {match[0] for match in SLOT.finditer(content)}
     if remaining:
         raise LbError(
-            "unfilled placeholders: " + ", ".join(sorted(set(remaining))), EXIT_REFUSED
+            "unfilled placeholders: " + ", ".join(sorted(remaining)), EXIT_REFUSED
         )
     provenance = {
         "workflow": info["path"],
@@ -322,7 +323,7 @@ def instantiate(
             "initialization_required": True,
             "bindings": "pending",
             "managed_workflow_complete": False,
-            "next": "Preserve the creation receipt, verify both companions and save provenance through the host adapter before log init-state",
+            "next": CREATION_NEXT,
         }
     )
     if pair:

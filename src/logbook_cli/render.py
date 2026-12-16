@@ -6,10 +6,14 @@ from collections import Counter
 from logbook_cli.services.common import Result
 
 
+def json_output(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2) + "\n"
+
+
 def render(result: Result, as_json: bool, view: str = "default") -> None:
     value = result.value
     if as_json:
-        print(json.dumps(value, ensure_ascii=False, indent=2))
+        print(json_output(value), end="")
     elif result.text is not None:
         print(result.text, end="")
     elif view == "list":
@@ -54,7 +58,7 @@ def render(result: Result, as_json: bool, view: str = "default") -> None:
         ).most_common():
             print(f"{n:4} {skill}  {cwd}")
     else:
-        print(json.dumps(value, ensure_ascii=False, indent=2))
+        print(json_output(value), end="")
 
 
 def render_diagnostic(item: dict) -> None:
