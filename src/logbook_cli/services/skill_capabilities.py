@@ -2,40 +2,177 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import subprocess
+from pathlib import Path, PurePosixPath
 
-from logbook_cli import records, task_identity
-from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError, root_path, safe_path
+from logbook_cli import records, state, task_identity
+from logbook_cli.document import (
+    EXIT_REFUSED,
+    EXIT_USAGE,
+    LbError,
+    root_path,
+    safe_path,
+    workdirs,
+)
+from logbook_cli.format import skill_chain
+from logbook_cli.models import Field
 from logbook_cli.services import dispatches
 from logbook_cli.services.common import Result, save
 
 
-def definition(root, name):
+class MissingDefinition(LbError):
+    """Neither repository-local definition exists."""
+
+
+def definition(root, name, *, physical=False):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
         raise LbError("skill NAME must be a local skill directory name", EXIT_USAGE)
     base = root_path(root)
     for directory in (".agents/skills", "skills"):
         candidate = base / directory / name / "SKILL.md"
-        if candidate.exists():
-            path = safe_path(base, str(candidate))
-            text = path.read_text()
-            header = text.split("---", 2)[1] if text.startswith("---\n") else ""
+        try:
+            if physical:
+                path = candidate
+                try:
+                    data = state.read_regular(base, path)
+                except FileNotFoundError:
+                    continue
+            else:
+                resolved = candidate.resolve()
+                if not resolved.is_relative_to(base):
+                    raise LbError("skill definition escapes its repository", EXIT_REFUSED)
+                try:
+                    candidate.lstat()
+                except FileNotFoundError:
+                    if any(
+                        parent.is_symlink() and not parent.exists()
+                        for parent in candidate.parents if parent.is_relative_to(base)
+                    ):
+                        raise LbError("skill definition directory is a dangling link", EXIT_REFUSED)
+                    continue
+                path = safe_path(base, str(candidate))
+                data = state.read_regular(base, path)
+            # Match text-mode universal newlines without changing the digest bytes.
+            text = data.decode().replace("\r\n", "\n").replace("\r", "\n")
+            block = re.match(r"\A---\n(.*?)^---[ \t]*(?:\n|$)", text, re.S | re.M)
+            header = block[1] if block else ""
             version = re.search(r"(?m)^version:\s*(.+)$", header)
             status = re.search(
                 r"(?m)^status:\s*(available|deprecated|retired)\s*$", header
             )
+            if (text.startswith("---\n") and not block) or (
+                re.search(r"(?m)^status\s*:", header) and not status
+            ):
+                raise LbError("invalid skill definition front matter", EXIT_REFUSED)
             return {
                 "name": name,
                 "path": str(path.relative_to(base)),
-                "definition_digest": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "definition_digest": hashlib.sha256(data).hexdigest(),
                 "version": version[1] if version else None,
                 "status": status[1] if status else "available",
                 "content": text,
             }
-    raise LbError(
+        except (OSError, RuntimeError, UnicodeError) as exc:
+            raise LbError("skill definition is not a readable regular file", EXIT_REFUSED) from exc
+    raise MissingDefinition(
         "local skill definition not found; no global skill stores scanned", EXIT_REFUSED
     )
+
+
+def task_external_skills(root, task):
+    missing = set()
+    for annotation in task.annotations:
+        if annotation.kind != Field.SKILLS:
+            continue
+        chain = skill_chain(annotation.value)
+        if chain.diagnostics:
+            raise LbError("invalid Task skill reference: " + chain.diagnostics[0], EXIT_REFUSED)
+        for name in chain.names:
+            try:
+                item = definition(root, name)
+            except MissingDefinition:
+                missing.add(name)
+                continue
+            if item["status"] != "available":
+                raise LbError(f"Task skill {name} is {item['status']}", EXIT_REFUSED)
+    return sorted(missing)
+
+
+def approved_execution_directory(doc, task, binding):
+    context = binding.get("work_context", {})
+    cwd = context.get("working_directory")
+    repo_ref = context.get("repository_ref")
+    registered = {
+        row["path"]
+        for group in workdirs(doc)
+        if (group["machine_name"] or "local") == binding["machine"]
+        for row in group["paths"]
+    }
+    if (
+        not isinstance(cwd, str)
+        or not PurePosixPath(cwd).is_absolute()
+        or PurePosixPath(cwd).as_posix() != cwd
+        or ".." in PurePosixPath(cwd).parts
+        or cwd not in registered
+    ):
+        raise LbError("execution cwd is not a registered directory on this machine", EXIT_REFUSED)
+    if len(task.repositories) != 1 or not isinstance(repo_ref, str):
+        raise LbError("execution repository does not match the Task owner", EXIT_REFUSED)
+    owner = task.repositories[0]
+    worktree = PurePosixPath(cwd)
+    if repo_ref == owner:
+        candidates = [item for item in (worktree, *worktree.parents) if item.name == owner]
+        if len(candidates) == 1:
+            return cwd, candidates[0].as_posix()
+    repo = PurePosixPath(repo_ref)
+    if (
+        repo.is_absolute() and repo.name == owner
+        and repo.as_posix() == repo_ref and ".." not in repo.parts
+        and (repo_ref in registered or worktree.is_relative_to(repo))
+    ):
+        return cwd, repo_ref
+    raise LbError("execution repository does not match the Task owner and registered directories", EXIT_REFUSED)
+
+
+def execution_definitions(root, repository, names):
+    """Verify the exact physical Git worktree from the recipient launcher."""
+    base = Path(root)
+    try:
+        if not base.is_absolute() or base.resolve(strict=True) != base:
+            raise ValueError
+        git = subprocess.run(
+            ["git", "-C", str(base), "rev-parse", "--path-format=absolute",
+             "--show-toplevel", "--git-common-dir"],
+            env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+            check=True, capture_output=True, text=True, timeout=5,
+        )
+        top, common = map(Path, git.stdout.splitlines())
+        approved = Path(repository)
+        if (
+            top != base or common.name != ".git"
+            or common.resolve(strict=True) != common
+            or not approved.is_absolute() or common.parent != approved
+        ):
+            raise ValueError
+        identities = {key: os.stat(path) for key, path in (("worktree", base), ("repository", common))}
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        raise LbError("execution cwd does not prove the approved Git repository identity", EXIT_REFUSED) from exc
+    verified = []
+    for name in names:
+        item = definition(str(base), name, physical=True)
+        if item["status"] != "available":
+            raise LbError(f"execution skill {name} is {item['status']}", EXIT_REFUSED)
+        verified.append({key: item[key] for key in ("name", "path", "definition_digest", "status")})
+    return {
+        "repository": repository, "cwd": str(base), "verified": verified,
+        "identity": {
+            key: {"device": info.st_dev, "inode": info.st_ino}
+            for key, info in identities.items()
+        },
+    }
 
 
 def catalog(root):

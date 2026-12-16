@@ -1,5 +1,6 @@
 """Component-level checks for pair identity and create-only attribution."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -70,9 +71,38 @@ class PairTests(unittest.TestCase):
             [(f["task"], f["body_line"]) for f in missing],
             [("Prepare", cycle[1]["body_line"])],
         )
-        self.assertIn("missing-skill", str(result["issues"]))
+        (skill,) = [f for f in result["findings"] if f["kind"] == "skill"]
+        self.assertEqual(skill["name"], "missing-skill")
+        self.assertEqual(skill["status"], "pending_verification")
         (gate,) = [f for f in result["findings"] if f["kind"] == "human_gate"]
         self.assertEqual(gate["status"], "pending")
+
+    def test_only_unresolved_skill_references_are_deferred(self):
+        task = b"- [ ] Review example @example\n    - Skills: example-skill"
+        self.docs.write_bytes(TEMPLATE.replace(b"- [ ] Review example", task))
+        result = pairs.inspect(self.root, "base")
+        self.assertTrue(result["contract_valid"])
+        self.assertIsNotNone(result["version_token"])
+        definition = self.root / ".agents/skills/example-skill/SKILL.md"
+        definition.parent.mkdir(parents=True)
+        definition.write_text("---\nstatus: retired\n---\n")
+        self.assertFalse(pairs.inspect(self.root, "base")["contract_valid"])
+        definition.write_text("---\nstatus: available\n---\n")
+        self.assertTrue(pairs.inspect(self.root, "base")["contract_valid"])
+        self.docs.write_bytes(TEMPLATE.replace(b"- [ ] Review example", task + b" ->"))
+        self.assertFalse(pairs.inspect(self.root, "base")["contract_valid"])
+
+    def test_pair_render_keeps_task_identity_for_first_send(self):
+        task = b"- [ ] Review example @example\n    <!-- lb-task review -->\n    - Skills: external"
+        self.docs.write_bytes(TEMPLATE.replace(b"- [ ] Review example", task))
+        result = pairs.inspect(self.root, "base")
+        inputs = self.root / "inputs.json"
+        inputs.write_text(json.dumps({
+            "date": "2026-01-01", "working_directories": "- local\n  - `/example`",
+            "rulings": {"SUBJECT": "Review"},
+        }))
+        rendered = pairs.render(str(self.root), "base", str(inputs), result["version_token"])
+        self.assertIn(task.decode(), rendered.value["content"])
 
     def test_human_gate_bypass_requires_reason_without_changing_task_state(self):
         tasks = (

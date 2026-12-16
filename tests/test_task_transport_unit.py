@@ -325,6 +325,9 @@ class TaskTransportTests(unittest.TestCase):
     def test_concurrent_intent_occupies_execution_version(self):
         self.assert_first_send_stops_before_host("", change_before_intent="execution")
 
+    def test_changed_skill_evidence_prevents_native_send_intent(self):
+        self.assert_first_send_stops_before_host("", change_before_intent="skills")
+
     def test_legacy_send_checks_versions_before_control_or_intent(self):
         root = Path("/example")
         doc = parse_text(b"# Work\n", root / "log.md", root)
@@ -361,7 +364,10 @@ class TaskTransportTests(unittest.TestCase):
                 return_value={"takeover": None, "handoff": None},
             ),
             patch("logbook_cli.lifecycle.get", return_value={"value": "active"}),
-            patch("logbook_cli.repository.require_synced", return_value=(doc, None)),
+            patch(
+                "logbook_cli.repository.require_synced",
+                return_value=(doc, Mock(annotations=[])),
+            ),
             patch(
                 "logbook_cli.unified.locate",
                 return_value=(doc.path, {"execution": {"operations": {}}}),
@@ -387,6 +393,18 @@ class TaskTransportTests(unittest.TestCase):
                     "observation",
                     False,
                 )
+            with patch(
+                "logbook_cli.services.skill_capabilities.task_external_skills",
+                return_value=["external-skill"],
+            ):
+                for dry_run in (True, False):
+                    with self.subTest(dry_run=dry_run), self.assertRaisesRegex(
+                        LbError, "compatible Dispatch cannot verify external Task skills"
+                    ):
+                        send(
+                            doc, thinking, dispatch, binding, "Read fixture",
+                            "op", "token", "session", "observation", dry_run,
+                        )
         host.assert_not_called()
         write.assert_not_called()
 
@@ -605,6 +623,15 @@ class TaskTransportTests(unittest.TestCase):
                 ],
             ) as resolve,
             patch("logbook_cli.observation.action_lock", return_value=nullcontext()),
+            patch(
+                "logbook_cli.services.transport.verify_execution_skills",
+                side_effect=(
+                    [{"verified": [{"name": "external"}]}, {"verified": []}]
+                    if change_before_intent == "skills"
+                    else None
+                ),
+                return_value=None,
+            ),
             patch(
                 "logbook_cli.services.transport.herdr.control", return_value={}
             ) as host,

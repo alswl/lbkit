@@ -438,6 +438,13 @@ def register(app):
     route(skill, "show", skill_capabilities.definition, click.argument("name"))
     route(
         skill,
+        "verify-execution",
+        skill_capabilities.execution_definitions,
+        click.option("--repository", required=True),
+        click.argument("names", nargs=-1, required=True),
+    )
+    route(
+        skill,
         "check",
         skill_capabilities.readiness,
         click.argument("name"),
