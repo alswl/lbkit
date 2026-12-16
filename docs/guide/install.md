@@ -47,6 +47,13 @@ docs/<shared>.md     -> ../.lbkit/docs/installable/<shared>.md
 
 The installer links only entry points. The CLI implementation (`src/logbook_cli/`) stays inside the `.lbkit` submodule — `bin/lb` resolves it through its own path.
 
+## Optional Stacks metadata
+
+The installer links `lb-stack` under both Skill directories and links
+`docs/stacks.md`. To opt in, create `stacks/catalog.yaml` and add cards according
+to the [Stacks contract](../installable/stacks.md). Installing or upgrading lbkit
+does not create or modify Stacks data.
+
 ## Refresh contract links after upgrading
 
 Shared contract sources live in `docs/installable/`; consumer entry points are `docs/<name>.md`.

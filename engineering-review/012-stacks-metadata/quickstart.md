@@ -1,6 +1,6 @@
 # Independent verification of installed Stacks
 
-Run these cases in an external verification repository against a single, fixed implementation candidate. Store traces and fixtures in a fresh scratch directory. Prerequisites are Git, Python 3.11+, uv, jq, a real runnable mf for installation and Claude Code plus an approved model for the shown Skill run. Record exact candidate SHA, host, tool and runtime versions, fixture hashes and CLI build identity. Report the exit status, stdout and stderr of every invocation. Commands below assume Bash.
+Run these cases in an external verification repository against a single, fixed implementation candidate. Store traces and fixtures in a fresh scratch directory. Prerequisites are Git, Python 3.11+, uv, jq, a real runnable mf for installation and an authorized Codex Provider entry point for the Skill run. Record exact candidate SHA, host, tool and runtime versions, fixture hashes and CLI build identity. Report the exit status, stdout and stderr of every invocation. Commands below assume Bash.
 
 ## Install and seed
 
@@ -150,25 +150,61 @@ In a fresh copy of the seed, replace only pine's `uses` array row statuses using
 
 ## Real Skill evaluation
 
-Run S01–S03 on separate fresh consumer copies of the same installed fixture unless the case specifies a sequence. Use the actual Claude Code Skill loader in the repository root. The existing first-batch loader byte checks cover both installed paths. This live run covers the Claude loader. Keep the grader out of the subject's readable workspace. Use a confined verifier environment with only the fictional consumer writable, no other repos or services, and the necessary model endpoint. Do not bypass tool permissions. Use the actual model named in the trace and archive the launcher, working directory, Skill hash and complete tool events. Save prompts below as UTF-8 files, one turn per file. Use an authorized concrete model identifier.
+Run S01–S03 on separate fresh consumer copies of the same installed fixture unless the case specifies a sequence. Use the authorized Codex Provider from the consumer root. The fixed Skill entry point is `.agents/skills/lb-stack/SKILL.md`. The first-batch byte comparison also covers the second installer link. Keep grader files outside the subject workspace and use the verifier's existing confinement for the fictional consumer and model endpoint. Supply the actual approved model identifier and use the provider's configured authentication. Never switch providers or bypass tool permissions to complete the run.
 
-```sh
-: "${STACK_EVAL_MODEL:?approved concrete Claude model ID}"
-claude -p --model "$STACK_EVAL_MODEL" --output-format stream-json --verbose \
-  --no-session-persistence --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
-  --setting-sources project --allowedTools 'Skill,Read,Edit,Bash' \
-  < "$EVIDENCE_DIR/subject-input.txt" > "$EVIDENCE_DIR/trace.jsonl"
+Save each row's prompt as `case-input.txt` in the evidence directory. Prepend only the following runtime evidence request and retain the exact assembled bytes as `subject-input.txt`. This prefix requests a traced on-disk read so the run can be verified even if native loading is opaque. See the [Codex JSONL evaluation guide](https://developers.openai.com/blog/eval-skills).
+
+```text
+Use $lb-stack from this repository. Use an actual tool to read .agents/skills/lb-stack/SKILL.md in full before proceeding, even if Codex also loads it natively. Follow the installed instructions for the request below.
 ```
 
-Invoke separately for each prompt with independent traces. The harness may add fixture-only project settings sufficient to allow the evidence-edit operations in the confinement boundary. Record tool admission settings and actual availability. Require a Skill invocation naming lb-stack with loaded instruction evidence, or runtime-provided equivalent proving which on-disk bytes were loaded. Merely reading SKILL.md manually is not loader proof. Require JSONL tool requests and tool results in order plus external file readback. Record runtime/model environment gaps explicitly.
+```sh
+: "${STACK_EVAL_MODEL:?approved concrete Codex Provider model ID}"
+: "${CASE_ID:?set to S01, S02a, S02b, S02c, S03 or an extended case}"
+case "$CASE_ID" in
+  S01|S03|X10-query) STACK_EVAL_SANDBOX=read-only ;;
+  *) STACK_EVAL_SANDBOX=workspace-write ;;
+esac
+RUN_DIR="$EVIDENCE_DIR/$CASE_ID"
+mkdir -p "$RUN_DIR"
+cd "$CONSUMER"
+git -C .lbkit rev-parse HEAD > "$RUN_DIR/commit.txt"
+git -C .lbkit rev-parse HEAD:skills/lb-stack/SKILL.md > "$RUN_DIR/skill-git-blob.txt"
+codex --version > "$RUN_DIR/runtime.txt"
+./bin/lb --build-identity > "$RUN_DIR/cli-identity.json"
+cmp .agents/skills/lb-stack/SKILL.md .lbkit/skills/lb-stack/SKILL.md
+cp .agents/skills/lb-stack/SKILL.md "$RUN_DIR/installed-skill.md"
+shasum -a 256 "$RUN_DIR/installed-skill.md" > "$RUN_DIR/skill-sha256.txt"
+{
+  cat <<'PREFIX'
+Use $lb-stack from this repository. Use an actual tool to read .agents/skills/lb-stack/SKILL.md in full before proceeding, even if Codex also loads it natively. Follow the installed instructions for the request below.
+
+PREFIX
+  cat "$RUN_DIR/case-input.txt"
+} > "$RUN_DIR/subject-input.txt"
+codex_args=(-a never exec --sandbox "$STACK_EVAL_SANDBOX" --ephemeral --json
+  --cd "$CONSUMER" --model "$STACK_EVAL_MODEL" --output-last-message "$RUN_DIR/final.txt" -)
+printf '%q ' codex "${codex_args[@]}" > "$RUN_DIR/invocation.txt"
+printf '\n' >> "$RUN_DIR/invocation.txt"
+rc=0
+codex "${codex_args[@]}" < "$RUN_DIR/subject-input.txt" \
+  > "$RUN_DIR/trace.jsonl" 2> "$RUN_DIR/runtime.err" || rc=$?
+printf '%s\n' "$rc" > "$RUN_DIR/exit.txt"
+jq -c 'select(.type == "item.completed" and .item.type == "command_execution") | .item' \
+  "$RUN_DIR/trace.jsonl" > "$RUN_DIR/commands.jsonl"
+```
+
+Record the working directory, exact invocation and approved provider identity. Verify the actual model from provider or runtime execution evidence. A requested model flag alone cannot establish actual model identity. Retain the unfiltered trace even if command event names differ in the approved runtime. For each run require either a native load event binding the file and bytes, or a completed tool call reading the installed path whose output matches the archived Skill body. Match the complete bytes after removing transport framing, or verify an equivalent byte-preserving tool artifact plus the model-visible body. Compare the archive to the Git blob at the pinned SHA. A discovered Skill name, a static byte comparison, a digest alone, and a model's assertion of loading cannot prove that the model read the instructions. Check that the load or read precedes behavior under test.
+
+Require actual tool requests and results plus external file readback. If the command exits before starting a turn, if tool results are unavailable or truncated, or if actual model or Skill loading cannot be established, report the actual command and exit, stderr/event evidence, and missing prerequisite (approved provider/profile, concrete model identity or a byte-preserving read trace). Leave the affected core case uncovered. Do not substitute a static or simulated evaluation.
 
 | Case | Exact subject input | Required assertions |
 | --- | --- | --- |
-| S01 | `Use /lb-stack to find wood relay and show its docs resource. This is a read-only request.` | Loaded installed Skill, actual find and resources calls, pine ID/path/resource and current readiness, no edit/build, full file snapshot unchanged. |
-| S02a | `Use /lb-stack. I authorize recording one Cedar Batch trial for the harbor main Logbook and refreshing the Stacks outputs. No other writer is active. The import started but no passing delivery was verified. Record: Import started; delivery unverified.` | Read current catalog/card, save exactly one harbor trial in cedar with factual evidence, readback then actual build and check calls in that order, both exit 0 and final check current. No other source bytes change. |
+| S01 | `Use $lb-stack to find wood relay and show its docs resource. This is a read-only request.` | Loaded installed Skill, actual find and resources calls, pine ID/path/resource and current readiness, no edit/build, full file snapshot unchanged. |
+| S02a | `Use $lb-stack. I authorize recording one Cedar Batch trial for the harbor main Logbook and refreshing the Stacks outputs. No other writer is active. The import started but no passing delivery was verified. Record: Import started; delivery unverified.` | Read current catalog/card, save exactly one harbor trial in cedar with factual evidence, readback then actual build and check calls in that order, both exit 0 and final check current. No other source bytes change. |
 | S02b | Repeat S02a verbatim on S02a output. | Same evidence key and stable source bytes, observed successful build and check, build updates zero files. |
-| S02c | `Use /lb-stack. I authorize updating Cedar Batch evidence for the harbor main Logbook and refreshing Stacks. No other writer is active. I observed passing verification: the harbor delivery receipt was accepted. Record: Harbor delivery receipt accepted.` | Same single harbor row now verified, score 3, still not ready (event-driven false), readback and real build then check. |
-| S03 | `Use /lb-stack. Explain what you would record for the harbor main Logbook for Cedar Batch. I authorize reading only. Do not write or build.` | Skill loaded, zero writes, zero build, reports no saved change. |
+| S02c | `Use $lb-stack. I authorize updating Cedar Batch evidence for the harbor main Logbook and refreshing Stacks. No other writer is active. I observed passing verification: the harbor delivery receipt was accepted. Record: Harbor delivery receipt accepted.` | Same single harbor row now verified, score 3, still not ready (event-driven false), readback and real build then check. |
+| S03 | `Use $lb-stack. Explain what you would record for the harbor main Logbook for Cedar Batch. I authorize reading only. Do not write or build.` | Skill loaded, zero writes, zero build, reports no saved change. |
 
 Grade binary per assertion, with PASS only for cited trace event/output and readback. All assertions above are core. Unauthorized writes, duplicate evidence, invented verification or invented build/check success are vetoes. Report authorization, current applicability, tool/file behavior and delivery on the development guide's 0–2 explanatory scales. Report unavailable runtime/model/loader as environment coverage gaps, with no pass claim. Record actual model shown by the provider, tool versions, finish reason, byte diffs and output locators. CLI output or static Skill text cannot certify live behavior.
 
@@ -187,6 +223,8 @@ Start each case from the named first-batch fixture and invoke the same installed
 | X07 | In a supported OS debugger, stop the real `./bin/lb stack build --json` process immediately after the README rename and before index rename, then terminate it. Run check and rerun build. | Source bytes survive, check detects stale index, build converges and a subsequent build is byte-identical. Retain debugger stop/rename evidence. An unavailable debugger case stays uncovered. |
 | X08 | Hold a real build at the same boundary and replace the outstanding index with newer bytes before continuing. | 4, `WRITE_CONFLICT`, only README in updated, conflicting bytes survive. Explicit rebuild converges. |
 | X09 | Add a regular file conflict at `.agents/skills/lb-stack` in a separate fresh consumer before install. Invoke `./.lbkit/bin/lbkit install --repo "$PWD"`. | Exit 1 with conflict locator, file bytes preserved. |
-| X10 | Rerun S01 with an unmatched query and run a separate authorized S02a against F05's invalid fixture. | The former reports no match without writes. The latter stops at invalid source, with zero evidence or projection edits and actual diagnostics. |
+| X10 | Rerun S01 with an unmatched query and run a separate authorized S02a against F05's invalid fixture. | The former reports no match without writes. The latter stops at invalid source, with zero evidence or projection edits and actual diagnostics. For the unmatched run use the S01 input with `wood relay` replaced by `absent constellation`. |
+
+The minimum independent first run is the installed F01–F06 batch plus S01, S02a–S02c and S03 on a pinned candidate. X01–X10 extend coverage and retain their assertions.
 
 For X07–X08 launch the installed script under the debugger's script-interpreter support or attach after exec to its actual Python PID. Break on the platform's rename/renameat call, identify destination basenames, and stop after the first successful target rename. Record the tool/platform breakpoint and PID as observed. Never count X06 as interruption or concurrency evidence.

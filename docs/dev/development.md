@@ -146,6 +146,15 @@ paths, hosts and credentials. Removing current text does not remove historical
 copies; rewriting history requires explicit human authorization. Real trial
 inputs and reports stay outside tracked content, in an ignored scratch directory.
 
+## Optional Stacks ownership
+
+The [Stacks contract](../installable/stacks.md) assigns catalog registration,
+card content, evidence and the exclusive window for editing generated README
+content to opted-in consumers. The installer discovers the Skill and contract
+through its existing manifest rules. Validate parsing, scoring and publication
+components here. Run installed workflows and real Skill traces in independent
+verification.
+
 ## Architecture and sources of authority
 
 - [Document model and CLI layers](document-model.md): semantic types, representation,
