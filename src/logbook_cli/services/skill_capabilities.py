@@ -55,7 +55,8 @@ def definition(root, name, *, physical=False):
                     continue
                 path = safe_path(base, str(candidate))
                 data = state.read_regular(base, path)
-            text = data.decode()
+            # Match text-mode universal newlines without changing the digest bytes.
+            text = data.decode().replace("\r\n", "\n").replace("\r", "\n")
             block = re.match(r"\A---\n(.*?)^---[ \t]*(?:\n|$)", text, re.S | re.M)
             header = block[1] if block else ""
             version = re.search(r"(?m)^version:\s*(.+)$", header)

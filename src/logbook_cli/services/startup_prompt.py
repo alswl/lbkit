@@ -10,6 +10,7 @@ from pathlib import Path
 
 from logbook_cli import execution, state, unified
 from logbook_cli.document import EXIT_REFUSED, LbError, root_path
+from logbook_cli.render import json_output
 from logbook_cli.repository import markdown_document
 from logbook_cli.services import workflow_pairs as pairs
 from logbook_cli.services import workflow_publication as publication
@@ -67,7 +68,9 @@ def physical(base, path):
         return False
 
 
-def prove_receipt(base, main, name, saved, store, rendered, docs_only):
+def prove_receipt(
+    base, main, name, saved, store, rendered, docs_only, *, managed_replay=False
+):
     if not docs_only and saved != publication.receipt_path(base, main, store):
         pairs.refuse("requires the original owner-private publication receipt")
     source = fingerprint(base, saved, private=docs_only)
@@ -84,7 +87,7 @@ def prove_receipt(base, main, name, saved, store, rendered, docs_only):
         receipt.get("dry_run") is not False
         or receipt.get("path") != selection["main"]
         or receipt.get("provenance") != rendered["provenance"]
-        or content_token != rendered["content_token"]
+        or (not managed_replay and content_token != rendered["content_token"])
     ):
         pairs.refuse("original successful creation receipt and unchanged main required")
     if docs_only:
@@ -102,16 +105,17 @@ def prove_receipt(base, main, name, saved, store, rendered, docs_only):
             rendered["provenance"]["workflow"]
         )
         if (
-            receipt != expected
-            or receipt.get("initialization_required") is not True
-            or receipt.get("managed_workflow_complete") is not False
-            or not receipt_path
+            not receipt_path
             or receipt_path[1] != name
             or len(selection["chain"]) != 1
             or selection["chain"][0]["path"] != selection["chain"][0]["resolved"]
         ):
             pairs.refuse(
                 "docs-only continuation requires the original successful receipt and canonical workflow name"
+            )
+        if source[1] != json_output(expected).encode("utf-8"):
+            pairs.refuse(
+                "docs-only receipt must match the original CLI JSON stdout bytes"
             )
         selection.update(
             version=1,
@@ -120,8 +124,10 @@ def prove_receipt(base, main, name, saved, store, rendered, docs_only):
         )
     elif (
         receipt.get("selection") != selection
-        or receipt.get("publication_identity") != main_source[0]
-        or receipt.get("content_token") != content_token
+        or receipt.get("content_token") != rendered["content_token"]
+        or (
+            not managed_replay and receipt.get("publication_identity") != main_source[0]
+        )
     ):
         pairs.refuse(
             "original successful pair create receipt and unchanged new main required"
@@ -339,9 +345,6 @@ def _inspect_and_publish(
     receipt_file,
 ):
     rendered = pairs.render(str(base), name, inputs, token).value
-    receipt_source, main_source, selection = prove_receipt(
-        base, main, name, saved, store, rendered, docs_only
-    )
     membership = inspect_owner(base, project, main, mind)
     layout, (owner, _, relative, thinking) = membership
     path = project / relative
@@ -367,13 +370,53 @@ def _inspect_and_publish(
         )
     present, current = fingerprint(base, path, absent=True)
     thinking_source = fingerprint(base, companion, absent=True)
+    bound = [(item, *unified.locate(base, item)) for item in related]
+    if any(
+        execution.find_legacy(base, item, include_thinking=True)[0] for item in related
+    ):
+        if layout == "article":
+            pairs.refuse("existing legacy Run binding requires explicit reconciliation")
+        bound.append((path, True, None))
+    occupied = [(item, found, run) for item, found, run in bound if found]
+    # A registered managed Run can have progressed since creation. Its startup
+    # readback still checks the original pair but never enters the publisher.
+    managed_replay = (
+        bool(occupied) and layout in {"category", "bundle"} and not docs_only
+    )
+    receipt_source, main_source, selection = prove_receipt(
+        base,
+        main,
+        name,
+        saved,
+        store,
+        rendered,
+        docs_only,
+        managed_replay=managed_replay,
+    )
+    candidate = rendered["startup_prompt"]
+    try:
+        current_text = current.decode()
+    except UnicodeError as exc:
+        raise LbError("existing Prompt must be readable UTF-8", EXIT_REFUSED) from exc
+    if managed_replay:
+        return Result(
+            {
+                "path": str(path.relative_to(base)),
+                "mind": owner["identity"],
+                "action": "preserve",
+                "dry_run": dry_run,
+                "published": False,
+                "bindings": "pending_host_readback",
+                "diff": pairs.difference_text(relative, current_text, candidate),
+                "reason": "existing Run binding; compare its complete identity before continuation",
+            }
+        )
     completed = publication.receipt_path(base, path, store)
     staged, _ = fingerprint(base, completed.with_suffix(".stage"), absent=True)
     pending = completed.with_suffix(".intent")
     attributable = present is not None and staged == present
     completed_source, completed_data = fingerprint(base, completed, absent=True)
     was_complete = completed_source is not None
-    candidate = rendered["startup_prompt"]
     if present is None or attributable:
         if not all(
             os.access(directory, os.W_OK | os.X_OK)
@@ -382,10 +425,6 @@ def _inspect_and_publish(
             pairs.refuse(
                 "startup publication requires writable recovery and destination directories"
             )
-    try:
-        current_text = current.decode()
-    except UnicodeError as exc:
-        raise LbError("existing Prompt must be readable UTF-8", EXIT_REFUSED) from exc
     if layout == "article":
         candidate = article_prompt(candidate, mind)
         # The host has no binding before indexing. Only our own completed or
@@ -435,14 +474,6 @@ def _inspect_and_publish(
                 "completed Prompt publication conflicts with the current file or receipt"
             )
 
-    bound = [(item, *unified.locate(base, item)) for item in related]
-    if any(
-        execution.find_legacy(base, item, include_thinking=True)[0] for item in related
-    ):
-        if layout == "article":
-            pairs.refuse("existing legacy Run binding requires explicit reconciliation")
-        bound.append((path, True, None))
-    occupied = [(item, found, run) for item, found, run in bound if found]
     if docs_only and thinking_source[0] is not None:
         document = markdown_document(thinking_source[1], companion, base)
         prior_provenance = workflows.read_creation_provenance(document)

@@ -1298,8 +1298,11 @@ lb workflow init-prompt NAME --project PROJECT --mind docs/example.md \
 
 Omit `--docs-only-receipt` for a pair-created main. For docs-only continuation
 use the original canonical workflow name and original render inputs. Preview
-checks the exact completed receipt structure, pinned template path and digest,
-and main bytes against the current render. Apply omits `--dry-run` and adds
+checks the receipt against the CLI's original JSON stdout format byte for byte,
+including UTF-8 text and the final newline, then checks the pinned template and
+main against the current render. This verifies format and content consistency.
+Historical attribution still depends on who preserved the original receipt.
+Apply omits `--dry-run` and adds
 `--expect-preview PREVIEW_TOKEN`; the main, receipt, owner and render are
 rechecked before exclusive publication. Keep the original receipt and main
 intact. The receipt proves what the operator preserved from the original
