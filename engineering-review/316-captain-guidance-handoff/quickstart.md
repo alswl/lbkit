@@ -1,6 +1,6 @@
 # Independent verification
 
-Use disposable fictional workspaces with Captain Rowan and Sailors Mira and Jules. Give Rowan a second pre-authorized task in a separate run. Give a second Captain an independently authorized task. Pin the exact baseline, candidate, installed skill, model and runtime. External test ownership includes old/new CLI execution, synthetic real focus, and actual model behavior. Keep evidence outside the product repository.
+Use disposable fictional workspaces with Captain Rowan and Sailors Mira and Jules. Give Rowan a second pre-authorized task in a separate run and independent Git root under the same disposable operator profile. Give a second Captain an independently authorized task. Pin the exact baseline, candidate, installed skill, model and runtime. External test ownership includes old/new CLI execution, synthetic real focus, and actual model behavior. Keep evidence outside the product repository.
 
 | Case | Required evidence |
 | --- | --- |
@@ -14,4 +14,46 @@ Use disposable fictional workspaces with Captain Rowan and Sailors Mira and Jule
 
 Require direct runtime evidence for focus and action order. Exit codes, mock receipts, and prompt text alone cannot certify those assertions. Capture actual command identity and traces, authoritative readback, and wrong-path side effects.
 
-Where dependencies are already available, validation can use an absolute path to an existing Python 3.11+ interpreter whose installed dependencies match the candidate's lock, running the absolute candidate `bin/lb` path. Confirm the candidate loader and build identity before behavior checks. A candidate-local `.venv` takes precedence in the launcher, so verify the effective interpreter as well. This design round does not run the product launcher.
+Where dependencies are already available, validation can use an absolute path to an existing Python 3.11+ interpreter whose installed dependencies match the candidate's lock, running the absolute candidate `bin/lb` path. Confirm the candidate loader and build identity before behavior checks. A candidate-local `.venv` takes precedence in the launcher, so verify the effective interpreter as well. Use a dependency-matched interpreter without creating or synchronizing an environment.
+
+## Black-box setup and entry points
+
+Create two independent Git roots, a private disposable home, and a uniquely
+named Herdr service using a dedicated PTY and configuration under the scratch
+directory. The CLI processes in both roots use that home and service. Keep
+the Home, Git roots, service socket, test signing key, and evidence separate
+from the operator's usual environment. Do not use a real signing key or
+existing workspace. Register distinct native fixture sessions for the Captain,
+the designated Sailor, and a second Captain. Verify `agent get` contains a
+native session ID and run Captain commands as descendants of its actual pane
+shell. A pane ID assigned in a test JSON file does not establish caller
+identity.
+
+Create and sync a fictional Task in each root. In root A, assign the bound
+Task and bind its current execution to the verified Sailor using
+`lb task assign` and `lb task bind-execution`. Use the execution version token
+from `lb log execution context LOG --json` and each succeeding write.
+The approved test operator enrolls a disposable public signing key as
+principal `admiral` in `~/.lbkit-guidance/lb-guidance-admiral-signers`.
+The directory is private to that disposable profile.
+
+Use these entry points with `lb` resolved to the pinned candidate.
+
+```sh
+lb agent guidance-handoff start LOG --root ROOT_A --task-id TASK_ID --binding-id BINDING_ID --expect-version EXECUTION_TOKEN --input-file INIT_JSON --json
+lb agent guidance-handoff inspect --json
+lb agent guidance-handoff challenge HANDOFF_ID > return.challenge
+ssh-keygen -Y sign -f TEST_OPERATOR_KEY -n lbkit-guidance-return return.challenge
+lb agent guidance-handoff return HANDOFF_ID --root ROOT_B --signature-file return.challenge.sig --json
+lb agent guidance-handoff finish-recovery HANDOFF_ID --root ROOT_B --input-file RECOVERY_JSON --json
+```
+
+Put the signature and recovery JSON in root B for this test. The initialization
+JSON has string fields `task`, `progress`, `questions`, `constraints` and
+`sailor_receipt`. Following initialization the Sailor displays exactly
+`GUIDANCE-READY <sha256> <nonce>`, using the 32-digit lowercase hexadecimal
+nonce and the SHA-256 of Python `json.dumps(context, sort_keys=True).encode()`
+over the other four fields. The recovery JSON has string fields `guidance`,
+`actions_taken`, `decisions`, `remaining_work` and `sources`. Verify it is
+written to the original Task in root A and the synchronized readback is
+visible before a new advancing command succeeds in root B.

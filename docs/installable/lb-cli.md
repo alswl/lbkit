@@ -1356,13 +1356,17 @@ An uncertain focus remains pending and can be reconciled when actual
 selection of the bound Sailor is verifiable.
 
 Before use, the operator enrolls an OpenSSH allowed-signers file named
-`lb-guidance-admiral-signers` in the repository's Git common directory
+`lb-guidance-admiral-signers` in the local operator's private `~/.lbkit-guidance/` directory
 with principal `admiral`, using a key under the operator's exclusive
 control. Keep that key unavailable to automated actors. Use only pinned,
-aligned write-capable launchers for this repository, including linked worktrees.
+aligned write-capable launchers for the local operator profile, including
+independent repositories and linked worktrees.
 The original Captain's local Herdr server scope, native runtime and session
 key the hold. The CLI also verifies that the caller descends from the claimed
-pane's shell. An unidentifiable caller cannot advance while an active hold
+pane's shell. A per-Captain admission lock prevents new handoff admission while
+a previously admitted effect is running, and unidentifiable in-flight commands
+must also finish before a hold starts. Other verified Captains keep independent
+admission. Passive monitoring can keep receiving observations. An unidentifiable caller cannot advance while an active hold
 exists. This mechanism uses the trusted local account and operator key
 boundary. It cannot identify natural persons sharing an account or defend
 against an account with unrestricted access to its authorization files.
@@ -1382,7 +1386,8 @@ The original Captain calls
 `lb agent guidance-handoff finish-recovery HANDOFF_ID --input-file FILE --json`
 after actively recovering evidence. The input contains `guidance`,
 `actions_taken`, `decisions`, `remaining_work`, and `sources` as nonempty
-one-line strings. The CLI writes the bound Task report to Markdown, explicitly
+one-line strings. The CLI writes the report to the original bound Task, even when invoked
+from a different repository root. It writes Markdown, explicitly
 syncs its projection, checks the readback, and then releases the hold.
 A retry after interrupted publication reuses the exact report. Normal
 authorization checks still apply after release.

@@ -2,7 +2,7 @@
 
 ## Captain-wide state
 
-**Decision.** Key the hold by stable, repository-scoped Captain identity and expose it across runs. Share one serialization boundary with every supported advancement admission.
+**Decision.** Key the hold by the stable native Captain session and Herdr server within the local operator profile. All repositories in the profile use the same gate. Serialize admission per Captain and fence pending unattributed work before starting a hold.
 
 **Rationale.** Task-local or pane-local state misses unrelated work and permits a manual focus switch or process restart to bypass the hold. A skill instruction alone cannot fence CLI paths.
 

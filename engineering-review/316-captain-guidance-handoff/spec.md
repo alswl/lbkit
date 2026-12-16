@@ -12,7 +12,7 @@ A Captain runs a dedicated skill for a designated Sailor. The skill verifies the
 
 From preparation of the focus effect through authorized recovery, the Captain cannot advance any task, including unrelated tasks with existing authorization. Changing focus manually, receiving ordinary progress, completion reports or errors, restarting the CLI, and re-invoking the skill leave the hold in force. Read-only inspection and receipt capture remain available. Operator-visible completion of the handoff requires confirmed focus.
 
-**Independent acceptance.** With a held Captain, attempt advancement on the handoff task and a previously authorized unrelated task in a second run. Both must refuse before writing an advancement or sending an instruction. Repeat after each non-release event and from a fresh CLI process. A different Captain remains independently scoped.
+**Independent acceptance.** With a held Captain, attempt advancement on the handoff task and a previously authorized unrelated task in a second run rooted in an independent Git repository. Both must refuse before writing an advancement or sending an instruction. Repeat after each non-release event and from a fresh CLI process. A different Captain remains independently scoped.
 
 ## US3 · Recover after explicit Admiral return (P1)
 

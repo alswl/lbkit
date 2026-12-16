@@ -22,7 +22,7 @@ from logbook_cli.services.common import Result
 
 @click.group("guidance-handoff")
 @ROOT
-def guidance():
+def guidance(root):
     """Transfer operator focus and recover guidance before Captain advancement."""
 
 
@@ -46,9 +46,16 @@ def read_input(root, input_file):
 @click.option("--input-file", required=True)
 def start(root, log, token, json, task_id, binding_id, input_file):
     root = resolve_root(root)
-    with handoff.serialized(root) as base:
+    with handoff.starting() as (base, captain):
         result = handoff.start(
-            root, base, log, task_id, binding_id, token, read_input(root, input_file)
+            root,
+            base,
+            captain,
+            log,
+            task_id,
+            binding_id,
+            token,
+            read_input(root, input_file),
         )
     finish(Result(result), json)
 
@@ -56,7 +63,7 @@ def start(root, log, token, json, task_id, binding_id, input_file):
 @guidance.command("inspect")
 @options(ROOT, JSON)
 def inspect(root, json):
-    base = handoff.authority(resolve_root(root))
+    base = handoff.authority()
     finish(
         Result(
             {"handoffs": [handoff.public(item) for item in handoff.load(base).values()]}
@@ -69,7 +76,7 @@ def inspect(root, json):
 @ROOT
 @click.argument("handoff_id")
 def challenge(root, handoff_id):
-    base = handoff.authority(resolve_root(root))
+    base = handoff.authority()
     _, entry = handoff.current(base, handoff_id)
     click.echo(handoff.challenge(entry), nl=False)
 
@@ -80,7 +87,7 @@ def challenge(root, handoff_id):
 @click.option("--signature-file", required=True)
 def admit_return(root, json, handoff_id, signature_file):
     root = resolve_root(root)
-    with handoff.serialized(root) as base:
+    with handoff.serialized() as base:
         result = handoff.admit_return(root, base, handoff_id, signature_file)
     finish(Result(result), json)
 
@@ -91,10 +98,8 @@ def admit_return(root, json, handoff_id, signature_file):
 @click.option("--input-file", required=True)
 def finish_recovery(root, json, handoff_id, input_file):
     root = resolve_root(root)
-    with handoff.serialized(root) as base:
-        result = handoff.finish_recovery(
-            root, base, handoff_id, read_input(root, input_file)
-        )
+    with handoff.serialized() as base:
+        result = handoff.finish_recovery(base, handoff_id, read_input(root, input_file))
     finish(Result(result), json)
 
 
@@ -133,9 +138,7 @@ READ_ONLY = frozenset(
 def protect(callback):
     @wraps(callback)
     def run(*args, **kwargs):
-        root = resolve_root(kwargs.get("root"))
-        with handoff.serialized(root) as base:
-            handoff.guard(base)
+        with handoff.admission():
             return callback(*args, **kwargs)
 
     return run

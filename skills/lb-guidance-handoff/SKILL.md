@@ -5,7 +5,7 @@ description: "Give the operator's Herdr focus to a designated Sailor for Admiral
 ---
 
 Use when Admiral explicitly requests a guidance conversation with a designated
-Sailor. This skill pauses the Captain across runs in the shared repository.
+Sailor. This skill pauses the Captain across runs and repositories in the same local operator profile.
 For execution delegation after a takeover, use [lb-handback](../lb-handback/SKILL.md).
 
 1. Read the [CLI contract](../../docs/installable/lb-cli.md#captain-guidance-handoff).
@@ -15,7 +15,7 @@ For execution delegation after a takeover, use [lb-handback](../lb-handback/SKIL
    input out of the handoff.
 2. Initialize the designated Sailor using an authorized delivery channel. Give
    it the Task, known progress, questions needing guidance, and constraints.
-   Verify the Sailor understood each category. Use a fresh receipt nonce and
+   Verify the Sailor understood each category. Use a fresh 32-digit lowercase hexadecimal receipt nonce and
    have the Sailor display the exact separate line
    `GUIDANCE-READY <context-sha256> <nonce>`. Compute the digest from Python
    `json.dumps(context, sort_keys=True).encode()` with the four string keys

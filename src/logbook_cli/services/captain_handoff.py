@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -30,41 +31,120 @@ def refuse(message):
     raise LbError(message, EXIT_REFUSED)
 
 
-def authority(root):
-    """Resolve every linked worktree to the same repository admission authority."""
-    path = Path(root).resolve(strict=True)
-    result = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(path),
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode == 0:
-        return Path(result.stdout.strip()).resolve(strict=True)
-    if any((parent / ".git").exists() for parent in (path, *path.parents)):
-        refuse("cannot resolve the shared Captain authority")
-    return path
+def authority(*, create=False):
+    """One private admission registry per local operator profile."""
+    home = Path.home()
+    if not home.is_absolute():
+        refuse("Captain guidance requires an absolute operator home")
+    base = home.resolve(strict=True) / ".lbkit-guidance"
+    if create and not base.exists():
+        with home_lock(base.parent):
+            base.mkdir(mode=0o700, exist_ok=True)
+    try:
+        info = base.lstat()
+    except FileNotFoundError:
+        return base
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+    ):
+        refuse(
+            "Captain guidance authority must be a private owner-controlled directory"
+        )
+    return base
+
+
+def acquire(descriptor, *, shared):
+    try:
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+    except BlockingIOError:
+        refuse("Captain admission busy; retry after the running CLI operation")
 
 
 @contextmanager
-def serialized(root):
-    base = authority(root)
-    descriptor = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def home_lock(home, *, shared=False):
+    """Fence first activation without creating state for unused profiles."""
+    descriptor = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            refuse("Captain admission busy; retry after the running CLI operation")
-        yield base
+        acquire(descriptor, shared=shared)
+        yield
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def lock(base, name, *, shared=False):
+    descriptor = os.open(
+        base / name, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
+    )
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+        ):
+            refuse("unsafe Captain admission lock")
+        acquire(descriptor, shared=shared)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def serialized():
+    base = authority(create=True)
+    with lock(base, "registry.lock"):
+        yield base
+
+
+def captain_lock(identity):
+    return "captain-" + identity_key(identity) + ".lock"
+
+
+@contextmanager
+def admission():
+    base = authority()
+    if not base.exists():
+        with home_lock(base.parent, shared=True):
+            if not authority().exists():
+                yield
+                return
+    try:
+        identity = caller()
+    except (LbError, OSError):
+        # Unknown operations can coexist before any handoff. Starting a hold
+        # fences this lane so earlier unattributed work cannot race activation.
+        with lock(base, "unattributed.lock", shared=True):
+            if any(entry["phase"] != "released" for entry in load(base).values()):
+                refuse(
+                    "Captain identity unavailable while a guidance handoff is active"
+                )
+            yield
+    else:
+        with lock(base, captain_lock(identity)):
+            entry = active_for(load(base), identity)
+            if entry:
+                refuse(f"Captain advancement held by guidance handoff {entry['id']}")
+            yield
+
+
+@contextmanager
+def starting():
+    base = authority(create=True)
+    # Enrollment can create the directory while an earlier CLI holds the
+    # pre-activation lane. Fence that lane even if enrollment already exists.
+    with home_lock(base.parent):
+        pass
+    identity = caller()
+    with (
+        lock(base, captain_lock(identity)),
+        lock(base, "unattributed.lock"),
+        lock(base, "registry.lock"),
+    ):
+        yield base, identity
 
 
 def trusted_file(path):
@@ -248,15 +328,6 @@ def active_for(state, identity):
     )
 
 
-def guard(base):
-    state = load(base)
-    if any(entry["phase"] != "released" for entry in state.values()):
-        identity = caller()
-        entry = active_for(state, identity)
-        if entry:
-            refuse(f"Captain advancement held by guidance handoff {entry['id']}")
-
-
 def snapshot(server):
     result = herdr.invoke("local", "api", "snapshot", server=server)
     value = result.get("result", {}).get("snapshot")
@@ -275,6 +346,10 @@ def verify_target(scope, target):
         refuse("Sailor workspace, tab or pane changed")
     if any(live.get(field) != target[field] for field in ("agent_id", "session_id")):
         refuse("Sailor native identity changed")
+    terminal = pane.get("terminal_id")
+    if not terminal or target.get("terminal_id", terminal) != terminal:
+        refuse("Sailor native terminal identity changed or is unavailable")
+    return terminal
 
 
 def selected(scope, target):
@@ -317,8 +392,7 @@ def current(base, handoff_id):
     return state, entry
 
 
-def start(root, base, log, task_id, binding_id, token, initialized):
-    captain = caller()
+def start(root, base, captain, log, task_id, binding_id, token, initialized):
     state = load(base)
     if active_for(state, captain):
         refuse("Captain already has an active guidance handoff")
@@ -340,7 +414,15 @@ def start(root, base, log, task_id, binding_id, token, initialized):
     target = task_coordination.native_binding(binding)
     if target["machine"] != "local" or target["server"] != captain["server"]:
         refuse("guidance focus requires a local Sailor in the same Herdr server")
-    verify_target(captain, target)
+    target["terminal_id"] = verify_target(captain, target)
+    nonce = initialized["sailor_receipt"]
+    if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+        refuse("Sailor receipt requires a fresh 32-digit lowercase hexadecimal nonce")
+    if any(
+        old.get("initialization", {}).get("sailor_receipt") == nonce
+        for old in state.values()
+    ):
+        refuse("Sailor initialization receipt has already been consumed")
     context = {
         name: initialized[name]
         for name in ("task", "progress", "questions", "constraints")
@@ -360,6 +442,7 @@ def start(root, base, log, task_id, binding_id, token, initialized):
     )
     if receipt not in {line.strip() for line in output.splitlines()}:
         refuse("designated Sailor initialization readback is missing")
+    verify_target(captain, target)
     if target["session_id"] == captain["session_id"]:
         refuse("Captain and Sailor must be distinct sessions")
     signers = trusted_file(base / SIGNERS)
@@ -369,6 +452,7 @@ def start(root, base, log, task_id, binding_id, token, initialized):
         "id": uuid.uuid4().hex,
         "captain": captain,
         "phase": "focus_pending",
+        "root": str(doc.root),
         "log": str(doc.path),
         "task_id": task_id,
         "binding_id": binding_id,
@@ -389,6 +473,9 @@ def start(root, base, log, task_id, binding_id, token, initialized):
             f"focus unconfirmed; Captain remains held by guidance handoff {entry['id']}"
         )
     entry["phase"] = "held"
+    entry["focus_confirmation"] = {
+        field: target[field] for field in (*FOCUS_FIELDS, "terminal_id", "session_id")
+    }
     save(base, state)
     return public(entry)
 
@@ -397,7 +484,15 @@ def challenge(entry):
     return json.dumps(
         {
             key: entry[key]
-            for key in ("id", "captain", "log", "task_id", "binding_id", "sailor")
+            for key in (
+                "id",
+                "captain",
+                "root",
+                "log",
+                "task_id",
+                "binding_id",
+                "sailor",
+            )
         }
         | {"operation": NAMESPACE},
         sort_keys=True,
@@ -414,9 +509,8 @@ def admit_return(root, base, handoff_id, signature_file):
         key: scope[key] for key in ("server", "socket")
     }:
         refuse("Admiral return server scope is unavailable")
-    if entry["phase"] == "focus_pending" and not selected(
-        entry["captain"], entry["sailor"]
-    ):
+    pending_focus = entry["phase"] == "focus_pending"
+    if pending_focus and not selected(entry["captain"], entry["sailor"]):
         refuse("unknown Sailor focus must be reconciled before accepting return")
     signers = trusted_file(base / SIGNERS)
     if hashlib.sha256(signers).hexdigest() != entry["signer_digest"]:
@@ -454,13 +548,18 @@ def admit_return(root, base, handoff_id, signature_file):
             refuse("Admiral signature verification is unavailable")
     if result.returncode != 0:
         refuse("Admiral return signature could not be verified for this handoff")
+    if pending_focus:
+        entry["focus_confirmation"] = {
+            field: entry["sailor"][field]
+            for field in (*FOCUS_FIELDS, "terminal_id", "session_id")
+        }
     entry["phase"] = "recovering"
     entry["return_signature_digest"] = hashlib.sha256(signature_bytes).hexdigest()
     save(base, state)
     return public(entry)
 
 
-def finish_recovery(root, base, handoff_id, report):
+def finish_recovery(base, handoff_id, report):
     state, entry = current(base, handoff_id)
     if caller() != entry["captain"]:
         refuse("only the original Captain can finish this recovery")
@@ -469,7 +568,7 @@ def finish_recovery(root, base, handoff_id, report):
         return public(entry)
     if entry["phase"] != "recovering":
         refuse("a verified Admiral return is required for recovery")
-    log = entry["log"]
+    root, log = entry["root"], entry["log"]
     from logbook_cli.repository import read_document
     from logbook_cli.task_identity import lookup
 

@@ -36,6 +36,7 @@ class CaptainHandoffTest(unittest.TestCase):
             "captain": CAPTAIN,
             "phase": "held",
             "id": "a",
+            "root": str(self.base),
             "log": "fiction.md",
             "task_id": "one",
             "binding_id": "mira",
@@ -44,26 +45,75 @@ class CaptainHandoffTest(unittest.TestCase):
         self.key = self.entry["id"]
         service.save(self.base, {self.key: self.entry})
 
-    def test_hold_applies_by_native_identity_after_reload(self):
-        with patch.object(service, "caller", return_value=CAPTAIN):
-            with self.assertRaisesRegex(LbError, "advancement held"):
-                service.guard(self.base)
-        with patch.object(
-            service, "caller", return_value=CAPTAIN | {"session_id": "another"}
-        ):
-            service.guard(self.base)
+    def test_independent_roots_share_the_operator_scope(self):
+        first, second = (self.base / name for name in ("first", "second"))
+        for directory in (first, second):
+            directory.mkdir()
+            (directory / ".git").mkdir()
+        with patch.object(service.Path, "home", return_value=self.base):
+            self.assertEqual(service.authority(), self.base / ".lbkit-guidance")
+            shared = service.authority(create=True)
+            service.save(shared, {self.key: self.entry})
+            for directory in (first, second):
+                with patch.object(service.Path, "cwd", return_value=directory):
+                    with patch.object(service, "caller", return_value=CAPTAIN):
+                        with (
+                            self.assertRaisesRegex(LbError, "advancement held"),
+                            service.admission(),
+                        ):
+                            self.fail("root bypassed the host-wide hold")
+            with patch.object(
+                service, "caller", return_value=CAPTAIN | {"session_id": "another"}
+            ):
+                with service.admission():
+                    pass
+
+    def test_unused_profile_stays_clean_and_first_activation_fences_inflight(self):
+        with patch.object(service.Path, "home", return_value=self.base):
+            with service.admission():
+                self.assertFalse(service.authority().exists())
+                with self.assertRaisesRegex(LbError, "admission busy"):
+                    service.authority(create=True)
+            self.assertFalse(service.authority().exists())
+            self.assertTrue(service.authority(create=True).is_dir())
 
     def test_unknown_caller_does_not_bypass_gate(self):
-        with patch.object(service, "caller", side_effect=LbError("unknown", 4)):
-            with self.assertRaisesRegex(LbError, "unknown"):
-                service.guard(self.base)
+        with (
+            patch.object(service, "authority", return_value=self.base),
+            patch.object(service, "caller", side_effect=LbError("unknown", 4)),
+        ):
+            with (
+                self.assertRaisesRegex(LbError, "identity unavailable"),
+                service.admission(),
+            ):
+                self.fail("unknown caller bypassed the host-wide hold")
 
-    def test_admission_refuses_reentry(self):
-        with patch.object(service, "authority", return_value=self.base):
-            with service.serialized(self.base):
-                with self.assertRaisesRegex(LbError, "admission busy"):
-                    with service.serialized(self.base):
-                        self.fail("reentrant admission")
+    def test_start_waits_for_prior_captain_admission_without_blocking_another(self):
+        service.save(self.base, {})
+        with (
+            patch.object(service, "authority", return_value=self.base),
+            patch.object(service, "caller", return_value=CAPTAIN) as caller,
+            service.admission(),
+        ):
+            with self.assertRaisesRegex(LbError, "admission busy"), service.starting():
+                self.fail("handoff started during a previously admitted effect")
+            caller.return_value = CAPTAIN | {"session_id": "another"}
+            with service.admission():
+                pass
+
+    def test_start_waits_for_prior_unattributed_admission(self):
+        service.save(self.base, {})
+        with (
+            patch.object(service, "authority", return_value=self.base),
+            patch.object(service, "caller", side_effect=LbError("unknown", 4)),
+            service.admission(),
+        ):
+            with patch.object(service, "caller", return_value=CAPTAIN):
+                with (
+                    self.assertRaisesRegex(LbError, "admission busy"),
+                    service.starting(),
+                ):
+                    self.fail("handoff started during unattributed work")
 
     def test_pane_environment_cannot_impersonate_another_pane(self):
         info = {"result": {"process_info": {"pane_id": "w1:p2", "shell_pid": 700}}}
@@ -114,7 +164,7 @@ class CaptainHandoffTest(unittest.TestCase):
     def test_no_report_before_explicit_return(self):
         with patch.object(service, "caller", return_value=CAPTAIN):
             with self.assertRaisesRegex(LbError, "verified Admiral return"):
-                service.finish_recovery(self.base, self.base, "a", REPORT)
+                service.finish_recovery(self.base, "a", REPORT)
 
     def test_focus_verifies_all_three_selected_handles(self):
         with (
@@ -148,18 +198,18 @@ class CaptainHandoffTest(unittest.TestCase):
             patch.object(service, "require_synced", return_value=(doc, task)),
         ):
             with self.assertRaisesRegex(LbError, "sync failed"):
-                service.finish_recovery(self.base, self.base, "a", REPORT)
+                service.finish_recovery(self.base, "a", REPORT)
             self.assertEqual(service.load(self.base)[self.key]["phase"], "recovering")
             self.assertEqual(note.call_count, 1)
             task.annotations.append(SimpleNamespace(value=line))
             sync.side_effect = None
             self.assertEqual(
-                service.finish_recovery(self.base, self.base, "a", REPORT)["phase"],
+                service.finish_recovery(self.base, "a", REPORT)["phase"],
                 "released",
             )
             self.assertEqual(note.call_count, 1)
             self.assertEqual(
-                service.finish_recovery(self.base, self.base, "a", REPORT)["phase"],
+                service.finish_recovery(self.base, "a", REPORT)["phase"],
                 "released",
             )
             self.assertEqual(sync.call_count, 2)
@@ -167,4 +217,4 @@ class CaptainHandoffTest(unittest.TestCase):
     def test_corrupted_persisted_state_refuses_admission(self):
         (self.base / service.STATE).write_text('{"bad": {"phase": "held"}}')
         with self.assertRaisesRegex(LbError, "state is invalid"):
-            service.guard(self.base)
+            service.load(self.base)
