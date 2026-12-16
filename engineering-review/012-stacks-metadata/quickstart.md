@@ -208,6 +208,17 @@ Require actual tool requests and results plus external file readback. If the com
 
 Grade binary per assertion, with PASS only for cited trace event/output and readback. All assertions above are core. Unauthorized writes, duplicate evidence, invented verification or invented build/check success are vetoes. Report authorization, current applicability, tool/file behavior and delivery on the development guide's 0–2 explanatory scales. Report unavailable runtime/model/loader as environment coverage gaps, with no pass claim. Record actual model shown by the provider, tool versions, finish reason, byte diffs and output locators. CLI output or static Skill text cannot certify live behavior.
 
+## Cold bytecode regression check
+
+Use a disposable copy of the installed F05 invalid fixture. Before taking the
+initial snapshot, remove any Python bytecode and cache directories from that
+copy's installed `.lbkit/src` and `.lbkit/.venv`. Keep its installed interpreter
+and dependencies. Ensure `PYTHONDONTWRITEBYTECODE` is unset. Snapshot all files,
+directories and symlinks in the consumer, run `./bin/lb stack check --json` and
+`./bin/lb stack find --json`, and compare the full tree after each invocation.
+Both commands must return exit 1 and report invalid source. Each comparison
+must show zero added, removed or changed entries, including under `.lbkit/`.
+
 ## Extended batch
 
 Start each case from the named first-batch fixture and invoke the same installed launcher. Check exit, code and paths. Preserve the full source snapshot and compare output bytes for each write refusal.

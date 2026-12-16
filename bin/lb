@@ -4,6 +4,9 @@
 import sys
 from pathlib import Path
 
+# Avoid import-time writes in the checkout or installed consumer.
+sys.dont_write_bytecode = True
+
 source_root = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(source_root))
 

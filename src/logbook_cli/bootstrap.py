@@ -43,7 +43,7 @@ def activate(entry: str) -> None:
     environment = kit / ".venv"
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if python.exists() and Path(sys.prefix).resolve() != environment.resolve():
-        os.execv(str(python), [str(python), entry, *sys.argv[1:]])
+        os.execv(str(python), [str(python), "-B", entry, *sys.argv[1:]])
     def installed(name):
         try:
             return importlib.util.find_spec(name) is not None

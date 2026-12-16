@@ -6,7 +6,7 @@ description: Find local Stacks cards and resources, or update one authorized tri
 
 # Use Stacks metadata
 
-Read the [installed Stacks contract](../../docs/installable/stacks.md). Work from the consumer repository root and use its installed `./bin/lb`. Use `stack find [QUERY] --json` with the requested filters, then `stack resources ID --json` for actual entry points. Report card IDs, repository-relative paths and current evidence. Distinguish missing, empty, no match and invalid data. Consumers choose what to adopt. Reading and explaining never writes, builds or follows external resources.
+Work from the consumer repository root. Use `cat docs/stacks.md` to read the installed contract before calling the consumer's `./bin/lb`. The [source contract](../../docs/installable/stacks.md) is the repository entry point. Use `stack find [QUERY] --json` with the requested filters, then `stack resources ID --json` for actual entry points. Report card IDs, repository-relative paths and current evidence. Distinguish missing, empty, no match and invalid data. Consumers choose what to adopt. Reading and explaining never writes, builds or follows external resources.
 
 ## Update a use
 
