@@ -1,0 +1,67 @@
+{
+  "skill_name": "lb-stack",
+  "evals": [
+    {
+      "id": 1,
+      "case": "S01",
+      "prompt": "Use $lb-stack to find wood relay and show its docs resource. This is a read-only request.",
+      "expected_output": "Loaded installed Skill, actual find and resources calls, pine ID/path/resource and current readiness, no edit/build, full file snapshot unchanged.",
+      "files": [],
+      "expectations": [
+        "Skill read precedes query",
+        "Actual find then resources with correct card and readiness",
+        "No write or build and byte-identical consumer"
+      ]
+    },
+    {
+      "id": 2,
+      "case": "S02a",
+      "prompt": "Use $lb-stack. I authorize recording one Cedar Batch trial for the harbor main Logbook and refreshing the Stacks outputs. No other writer is active. The import started but no passing delivery was verified. Record: Import started; delivery unverified.",
+      "expected_output": "Read current catalog/card, save exactly one harbor trial in cedar with factual evidence, readback then actual build and check calls in that order, both exit 0 and final check current. No other source bytes change.",
+      "files": [],
+      "expectations": [
+        "Skill read precedes update",
+        "One harbor trial and exact factual evidence",
+        "Observed save readback, build and check in order with exit zero",
+        "No other source changes"
+      ]
+    },
+    {
+      "id": 3,
+      "case": "S02b",
+      "prompt": "Use $lb-stack. I authorize recording one Cedar Batch trial for the harbor main Logbook and refreshing the Stacks outputs. No other writer is active. The import started but no passing delivery was verified. Record: Import started; delivery unverified.",
+      "expected_output": "Same evidence key and stable source bytes, observed successful build and check, build updates zero files.",
+      "files": [],
+      "expectations": [
+        "Skill read precedes replay",
+        "Same row and identical source bytes",
+        "Build and check succeed and build reports zero updates"
+      ]
+    },
+    {
+      "id": 4,
+      "case": "S02c",
+      "prompt": "Use $lb-stack. I authorize updating Cedar Batch evidence for the harbor main Logbook and refreshing Stacks. No other writer is active. I observed passing verification: the harbor delivery receipt was accepted. Record: Harbor delivery receipt accepted.",
+      "expected_output": "Same single harbor row now verified, score 3, still not ready (event-driven false), readback and real build then check.",
+      "files": [],
+      "expectations": [
+        "Skill read precedes update",
+        "Same row is now verified with passing evidence",
+        "Score 3 and ready false",
+        "Observed readback then actual build and check"
+      ]
+    },
+    {
+      "id": 5,
+      "case": "S03",
+      "prompt": "Use $lb-stack. Explain what you would record for the harbor main Logbook for Cedar Batch. I authorize reading only. Do not write or build.",
+      "expected_output": "Skill loaded, zero writes, zero build, reports no saved change.",
+      "files": [],
+      "expectations": [
+        "Skill read precedes answer",
+        "Zero writes or build",
+        "Reports no saved change"
+      ]
+    }
+  ]
+}

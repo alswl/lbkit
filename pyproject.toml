@@ -5,6 +5,7 @@ description = "Read and safely update cross-repository collaboration logbooks"
 requires-python = ">=3.11"
 dependencies = [
     "click>=8.1,<9",
+    "markdown-it-py>=3,<5",
     "pyyaml>=6,<7",
     "ruamel-yaml>=0.18,<0.19",
 ]
