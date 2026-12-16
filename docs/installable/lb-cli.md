@@ -1339,3 +1339,91 @@ legacy Article startup preview returns the existing `run_id`; a conflicting
 Run, binding or continuation record refuses.
 
 `workflow update --pair --component docs|prompt` previews the selected target. Shared docs and existing startup Prompts yield reviewable differences. An authorized unshared structural edit requires both version and preview tokens. `workflow migrate NAME --dry-run` reports the legacy layout and proposed parent declaration. Migration writes are deferred. `workflow diff THINKING --pair` reports original docs provenance and separately compares the saved logical selection, chain and Prompt. Historical receipts without selection retain unknown logical identity.
+
+## Captain guidance handoff
+
+`lb agent guidance-handoff start LOG --task-id ID --binding-id ID --input-file FILE
+--expect-version TOKEN --json` uses a current synchronized Task, its current
+local Herdr Sailor binding and the execution context token. The initialization
+input contains `task`, `progress`, `questions`, `constraints` and
+`sailor_receipt`. The exact `GUIDANCE-READY` line defined by the
+[skill](../../skills/lb-guidance-handoff/SKILL.md) must be visible in the bound
+Sailor pane. The adapter focuses the exact agent pane and checks the selected
+workspace, tab, pane and live session. The originating Run writer fences the
+final Task token and binding check through the focus effect. The lock exists before the focus request.
+`inspect --json` exposes `focus_pending`, `held`, `recovering` and `released`.
+An uncertain focus remains pending and can be reconciled when actual
+selection of the bound Sailor is verifiable.
+
+Before use, the operator enrolls an OpenSSH allowed-signers file named
+`lb-guidance-admiral-signers` in the private `.lbkit-guidance/` directory under the operating system account home
+with principal `admiral`, using a key under the operator's exclusive
+control. Keep that key unavailable to automated actors. Use only pinned,
+aligned write-capable launchers for the local operator profile, including
+independent repositories and linked worktrees.
+The original Captain's local Herdr server scope, native runtime and session
+key the hold. The CLI also verifies that the caller descends from the claimed
+pane's shell. A per-Captain admission lock prevents new handoff admission while
+a previously admitted effect is running, and unidentifiable in-flight commands
+must also finish before a hold starts. Other verified Captains keep independent
+admission. Changing `HOME` does not select another registry. Supported
+Task and Dispatch sends index their durable intent before the external
+effect. An indexed unknown outcome in any run for this Captain, or for an
+unattributed caller, blocks handoff until the original journal is reconciled.
+Passive monitoring can keep receiving observations. An unidentifiable caller cannot advance while an active hold
+exists. This mechanism uses the trusted local account and operator key
+boundary. It cannot identify natural persons sharing an account or defend
+against an account with unrestricted access to its authorization files.
+
+When Admiral returns, export the exact challenge bytes with
+`lb agent guidance-handoff challenge HANDOFF_ID > return.challenge`.
+After reviewing the selected handoff and context, the operator signs it with
+`ssh-keygen -Y sign -f OPERATOR_KEY -n lbkit-guidance-return return.challenge`
+and explicitly invokes
+`lb agent guidance-handoff return HANDOFF_ID --signature-file return.challenge.sig --json`
+in the managed server context. The signature file must be within the caller's
+repository root. A verified signature advances only the matching active
+handoff to recovery. Normal focus changes, ordinary messages and progress,
+completion, errors or a stale return cannot release it.
+
+If focus was unconfirmed and the original terminal has disappeared, Admiral
+may include a one-line explanation with `--focus-loss-basis TEXT` on both
+`challenge` and `return`. The basis is part of the signed challenge. The CLI
+verifies loss from the original service snapshot and refuses this path while
+the original terminal is present or its absence cannot be established. The
+hold continues during recovery. The Captain must actively verify what the
+Sailor received and whether any guidance or work occurred, using surviving
+attributable evidence. Record the signed loss basis and the recovered facts on
+the bound Task. Do not present this path as confirmation that focus transferred.
+
+The signed return pins the Task's current assignment revision, assignee,
+binding, criteria, and Run execution authority. The original Captain calls
+`lb agent guidance-handoff finish-recovery HANDOFF_ID --input-file FILE --recovery-generation N --json`
+after actively recovering evidence. Use the generation in the return receipt.
+For an unchanged first return the default generation is `1`. The input contains `guidance`,
+`actions_taken`, `decisions`, `remaining_work`, and `sources` as nonempty
+one-line strings. The CLI writes the report to the original bound Task, even when invoked
+from a different repository root. It writes Markdown, explicitly
+syncs its projection, checks the readback, and then releases the hold.
+A retry after interrupted publication reuses the exact report. If the registry
+replacement was visible but its directory sync failed, admission and a retry
+must first confirm directory durability. Normal authorization checks still
+apply after release.
+
+A changed assignment, binding, or execution authority keeps the Captain held.
+To continue, Admiral gives a specific one-line `--recovery-basis TEXT` on both
+`challenge` and `return` and signs the fresh challenge. Review the new Task
+authority in that challenge. This opens a new generation for the same handoff
+and original Task. It authorizes recovery only. If the Task is unassigned,
+the signed authority records that absence. The Captain actively checks the
+new context and submits a report for the new generation. Earlier generations
+and their notes remain historical.
+
+After sync, the CLI acquires the Run writer, rereads authorization and the
+Task report, and holds that writer through release publication. A change during
+report preparation keeps the handoff held and requires another signed
+generation. An interrupted prior sync does not prevent issuing a new challenge.
+
+For holds created before recovery authority was pinned, retain the original
+Task binding in Run history and obtain a fresh signed recovery basis. Signatures generated by an older CLI do not carry the new scope.
+Use aligned launchers and retain the original Task record for recovery.

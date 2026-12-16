@@ -344,3 +344,13 @@ Captain reports exact Stage/logbook scope, total elapsed (and wait/interruption/
 ## Current lifecycle and close-out operations
 
 The [operations contract](lifecycle-operations.md) defines the compact CLI-generated status, lifecycle transitions in existing skills, accessible-delivery responsibility, run event/closeout CLI, workflow provenance and main-branch lb-retro. It supersedes older statements that page status is never created or that lifecycle has no persisted state. Existing human text and gates remain protected; legacy migration is explicit. A lifecycle is not runtime state or execution authorization.
+
+### Captain guidance handoff
+
+An explicit [guidance handoff](../../skills/lb-guidance-handoff/SKILL.md) gives
+Admiral the designated Sailor's verified Herdr focus. It pauses advancement
+by the original Captain across the local operator profile's runs and repositories, including unrelated
+authorized tasks. A signed return for the active handoff opens recovery.
+Captain actively reconciles guidance, actions, decisions and outstanding work
+and verifies the synchronized Task report before continuing. Existing
+execution handback retains its distinct release and delegation contract.

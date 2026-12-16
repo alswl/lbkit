@@ -346,3 +346,20 @@ Tasks using repository-owned skills require the owning repository and execution
 directory in their reviewed scope and current execution binding. See the
 [CLI contract](../installable/lb-cli.md#verify-repository-owned-skills-before-first-send)
 for the evidence needed by both first-send paths.
+
+### Guidance handoff adoption
+
+Use the guidance handoff with aligned write-capable launchers under one
+local operator profile, including across independent Git repositories. The operator enrolls an exclusive signing key for
+the Admiral return as described by the [CLI contract](../installable/lb-cli.md#captain-guidance-handoff).
+Older launchers and separate operator profiles do not share the gate. Keep the new skill disabled where those callers can advance the same
+Captain or actual Herdr selection cannot be verified.
+
+
+Use the operating system account's canonical home for the shared guidance
+registry. Before upgrading an active profile from a candidate that used
+the process `HOME`, finish its existing handoffs with that candidate and
+reconcile outstanding sends. Do the same for unknown outcomes created before
+the cross-run index existed. The index tracks new supported Task and Dispatch
+CLI sends. Native tools called directly outside these routes do not publish
+an lbkit delivery record.

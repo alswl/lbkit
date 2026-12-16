@@ -8,7 +8,7 @@ import sys
 import click
 
 from logbook_cli.bootstrap import cli_identity, cli_version
-from logbook_cli.commands import domains, tasks, workflows
+from logbook_cli.commands import domains, guidance, tasks, workflows
 from logbook_cli.commands.common import ROOT
 from logbook_cli.commands.herdr_proxy import herdr
 from logbook_cli.commands.stack import stack
@@ -40,6 +40,8 @@ app.add_command(workflows.workflow)
 app.add_command(herdr)
 app.add_command(stack)
 domains.register(app)
+domains.agent.add_command(guidance.guidance)
+guidance.register_admission(app)
 
 
 def main(argv: list[str] | None = None) -> int:
