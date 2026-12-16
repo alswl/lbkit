@@ -21,6 +21,7 @@ from logbook_cli.adapters import herdr
 from logbook_cli.document import EXIT_REFUSED, LbError, safe_path
 from logbook_cli.repository import read_document, require_synced, sync_document
 from logbook_cli.services import task_coordination, tasks
+from logbook_cli.task_identity import criteria, lookup
 
 STATE = "lb-guidance-handoffs.json"
 DELIVERY_PREFIX = "guidance-delivery-"
@@ -512,6 +513,89 @@ def current(base, handoff_id):
     return state, entry
 
 
+def task_authority(doc, task_id):
+    """Capture the Task and execution authority without pinning passive observations."""
+    task, _, _ = lookup(doc, task_id)
+    _, run = unified.locate(doc.root, doc.path, required=True)
+    state = run["execution"]
+    runtime = state["tasks"].get(task_id, task_coordination.initial_runtime())
+    binding_id = runtime["current_binding_id"]
+    binding = runtime["execution_bindings"].get(binding_id)
+    if binding_id is not None and binding is None:
+        refuse("current Task binding is unavailable")
+    return {
+        "run_id": run["identity"]["run_id"],
+        "task_criteria": criteria(task),
+        "human_owned": task.human,
+        "assignment_revision": runtime["assignment_revision"],
+        "assignee": runtime["assignee"],
+        "binding_id": binding_id,
+        "binding_digest": identity_key(binding) if binding is not None else None,
+        "execution_authority": identity_key(
+            {
+                "captain": state.get("captain"),
+                "advancement": state.get("advancement"),
+                "facts": [
+                    fact
+                    for fact in state["facts"]
+                    if fact["kind"] not in {"transport-resolution", "business-action"}
+                ],
+            }
+        ),
+    }
+
+
+def recovery_proposal(entry, basis):
+    if basis is not None:
+        records.single_line(basis, "recovery_basis")
+    if entry["phase"] not in {"held", "focus_pending", "recovering"}:
+        refuse("handoff does not accept a new Admiral return")
+    if entry["phase"] == "recovering" and basis is None:
+        refuse("continuing recovery requires a freshly signed recovery basis")
+    # A failed prior sync cannot prevent renewed authorization. The final
+    # release still requires a fresh, synchronized Task record.
+    doc = read_document(entry["root"], entry["log"])
+    authority = task_authority(doc, entry["task_id"])
+    if basis is None and authority != entry.get("start_authority"):
+        refuse(
+            "Task authority changed or was not pinned; obtain a signed recovery basis"
+        )
+    previous = entry.get("recovery_authorization", {})
+    expected_run = (entry.get("start_authority") or previous.get("authority", {})).get(
+        "run_id"
+    )
+    if expected_run is None:
+        # Pre-generation holds lack a Run ID. Require the retained original
+        # binding before accepting a fresh signature against this Task.
+        _, run = unified.locate(doc.root, doc.path, required=True)
+        runtime = run["execution"]["tasks"].get(entry["task_id"], {})
+        original = runtime.get("execution_bindings", {}).get(entry["binding_id"])
+        recorded = {
+            key: value for key, value in entry["sailor"].items() if key != "terminal_id"
+        }
+        if original is None or task_coordination.native_binding(original) != recorded:
+            refuse("original handoff binding cannot be verified in this Run")
+    if expected_run is not None and authority["run_id"] != expected_run:
+        refuse("original handoff Run identity changed")
+    return {
+        "generation": previous.get("generation", 1 if basis is not None else 0) + 1,
+        "prior_signature_digest": entry.get("return_signature_digest"),
+        "authority": authority,
+        "basis": basis,
+    }
+
+
+def require_recovery_authority(doc, entry, generation):
+    authorization = entry.get("recovery_authorization")
+    if authorization is None:
+        refuse("recovery authority was not pinned; obtain a signed recovery basis")
+    if authorization["generation"] != generation:
+        refuse("recovery generation changed; use the latest signed generation")
+    if task_authority(doc, entry["task_id"]) != authorization["authority"]:
+        refuse("Task authority changed during recovery; obtain a signed recovery basis")
+    return authorization
+
+
 def start(root, base, captain, log, task_id, binding_id, token, initialized):
     state = load(base)
     if active_for(state, captain):
@@ -590,6 +674,7 @@ def start(root, base, captain, log, task_id, binding_id, token, initialized):
             or current_runtime["execution_bindings"].get(binding_id) != binding
         ):
             refuse("Task or Sailor binding changed before focus")
+        entry["start_authority"] = task_authority(fresh, task_id)
         state[entry["id"]] = entry
         save(base, state)
         try:
@@ -611,9 +696,11 @@ def start(root, base, captain, log, task_id, binding_id, token, initialized):
         return public(entry)
 
 
-def challenge(entry, focus_loss_basis=None):
+def challenge(entry, focus_loss_basis=None, recovery_basis=None, *, proposal=None):
     if focus_loss_basis is not None:
         records.single_line(focus_loss_basis, "focus_loss_basis")
+    if proposal is None:
+        proposal = recovery_proposal(entry, recovery_basis)
     return json.dumps(
         {
             key: entry[key]
@@ -627,7 +714,7 @@ def challenge(entry, focus_loss_basis=None):
                 "sailor",
             )
         }
-        | {"operation": NAMESPACE}
+        | {"operation": NAMESPACE, "recovery_authorization": proposal}
         | (
             {"focus_loss_basis": focus_loss_basis}
             if focus_loss_basis is not None
@@ -651,10 +738,10 @@ def verify_terminal_lost(scope, target):
         refuse("original Sailor terminal is still present; reconcile its focus")
 
 
-def admit_return(root, base, handoff_id, signature_file, focus_loss_basis=None):
+def admit_return(
+    root, base, handoff_id, signature_file, focus_loss_basis=None, recovery_basis=None
+):
     state, entry = current(base, handoff_id)
-    if entry["phase"] not in {"held", "focus_pending"}:
-        refuse("handoff does not accept a new Admiral return")
     scope = entry["captain"]
     if server_identity(scope["server"]) != {
         key: scope[key] for key in ("server", "socket")
@@ -667,88 +754,104 @@ def admit_return(root, base, handoff_id, signature_file, focus_loss_basis=None):
         verify_terminal_lost(scope, entry["sailor"])
     elif pending_focus and not selected(scope, entry["sailor"]):
         refuse("unknown Sailor focus must be reconciled before accepting return")
-    signers = trusted_file(base / SIGNERS)
-    if hashlib.sha256(signers).hexdigest() != entry["signer_digest"]:
-        refuse("Admiral signer enrollment changed during handoff")
-    signature = safe_path(
-        Path(root).resolve(), signature_file, field="--signature-file"
-    )
-    signature_bytes = signature.read_bytes()
-    with tempfile.TemporaryDirectory(dir=base) as temp:
-        signers_copy = Path(temp) / "allowed_signers"
-        signature_copy = Path(temp) / "return.sig"
-        signers_copy.write_bytes(signers)
-        signature_copy.write_bytes(signature_bytes)
-        try:
-            result = subprocess.run(
-                [
-                    "ssh-keygen",
-                    "-Y",
-                    "verify",
-                    "-f",
-                    str(signers_copy),
-                    "-I",
-                    "admiral",
-                    "-n",
-                    NAMESPACE,
-                    "-s",
-                    str(signature_copy),
-                ],
-                input=challenge(entry, focus_loss_basis).encode(),
-                capture_output=True,
-                timeout=10,
-                check=False,
+    with unified.writer(Path(entry["root"]), Path(entry["log"])):
+        proposal = recovery_proposal(entry, recovery_basis)
+        signers = trusted_file(base / SIGNERS)
+        if hashlib.sha256(signers).hexdigest() != entry["signer_digest"]:
+            refuse("Admiral signer enrollment changed during handoff")
+        signature = safe_path(
+            Path(root).resolve(), signature_file, field="--signature-file"
+        )
+        signature_bytes = signature.read_bytes()
+        with tempfile.TemporaryDirectory(dir=base) as temp:
+            signers_copy = Path(temp) / "allowed_signers"
+            signature_copy = Path(temp) / "return.sig"
+            signers_copy.write_bytes(signers)
+            signature_copy.write_bytes(signature_bytes)
+            try:
+                result = subprocess.run(
+                    [
+                        "ssh-keygen",
+                        "-Y",
+                        "verify",
+                        "-f",
+                        str(signers_copy),
+                        "-I",
+                        "admiral",
+                        "-n",
+                        NAMESPACE,
+                        "-s",
+                        str(signature_copy),
+                    ],
+                    input=challenge(
+                        entry, focus_loss_basis, proposal=proposal
+                    ).encode(),
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                refuse("Admiral signature verification is unavailable")
+        if result.returncode != 0:
+            refuse("Admiral return signature could not be verified for this handoff")
+        if focus_loss_basis is not None:
+            entry["focus_loss_basis"] = focus_loss_basis
+        elif pending_focus:
+            entry["focus_confirmation"] = {
+                field: entry["sailor"][field]
+                for field in (*FOCUS_FIELDS, "terminal_id", "session_id")
+            }
+        previous = entry.get("recovery_authorization")
+        if previous is not None:
+            entry.setdefault("superseded_recovery", []).append(
+                {**previous, "signature_digest": entry["return_signature_digest"]}
             )
-        except (OSError, subprocess.TimeoutExpired):
-            refuse("Admiral signature verification is unavailable")
-    if result.returncode != 0:
-        refuse("Admiral return signature could not be verified for this handoff")
-    if focus_loss_basis is not None:
-        entry["focus_loss_basis"] = focus_loss_basis
-    elif pending_focus:
-        entry["focus_confirmation"] = {
-            field: entry["sailor"][field]
-            for field in (*FOCUS_FIELDS, "terminal_id", "session_id")
-        }
-    entry["phase"] = "recovering"
-    entry["return_signature_digest"] = hashlib.sha256(signature_bytes).hexdigest()
-    save(base, state)
-    return public(entry)
+        entry["phase"] = "recovering"
+        entry["recovery_authorization"] = proposal
+        entry["return_signature_digest"] = hashlib.sha256(signature_bytes).hexdigest()
+        save(base, state)
+        return public(entry)
 
 
-def finish_recovery(base, handoff_id, report):
+def finish_recovery(base, handoff_id, report, generation=1):
     state, entry = current(base, handoff_id)
     if caller() != entry["captain"]:
         refuse("only the original Captain can finish this recovery")
     confirmed_fields(report, REPORT_FIELDS)
     if entry["phase"] == "released" and entry.get("recovery_report") == report:
+        if entry.get("recovery_authorization", {}).get("generation", 1) != generation:
+            refuse("recovery generation changed; use the latest signed generation")
         sync_registry(base)
         return public(entry)
     if entry["phase"] != "recovering":
         refuse("a verified Admiral return is required for recovery")
     root, log = entry["root"], entry["log"]
-    from logbook_cli.task_identity import lookup
-
     doc = read_document(root, log)
+    authorization = require_recovery_authority(doc, entry, generation)
     task, _, _ = lookup(doc, entry["task_id"])
-    record = dict(report)
+    record = dict(report) | {"recovery_authority_digest": identity_key(authorization)}
+    if authorization["basis"] is not None:
+        record["signed_recovery_basis"] = authorization["basis"]
     if "focus_loss_basis" in entry:
         record["signed_focus_loss_basis"] = entry["focus_loss_basis"]
-    line = f"Guidance handoff {handoff_id} " + json.dumps(record, sort_keys=True)
+    prefix = f"Guidance handoff {handoff_id} generation {generation} "
+    line = prefix + json.dumps(record, sort_keys=True)
     matches = [
         annotation
         for annotation in task.annotations
-        if annotation.value.startswith(f"Guidance handoff {handoff_id} ")
+        if annotation.value.startswith(prefix)
     ]
     if matches and (len(matches) != 1 or matches[0].value != line):
         refuse("conflicting recovery report already exists")
     if not matches:
         tasks.note(root, log, task.stage, task.text, line, "Status", doc.token, False)
     sync_document(root, log, False)
-    _, readback = require_synced(root, log, entry["task_id"])
-    if sum(item.value == line for item in readback.annotations) != 1:
-        refuse("synchronized recovery report could not be read back")
-    entry["phase"] = "released"
-    entry["recovery_report"] = report
-    save(base, state)
-    return public(entry)
+    with unified.writer(doc.root, doc.path):
+        fresh, readback = require_synced(root, log, entry["task_id"])
+        require_recovery_authority(fresh, entry, generation)
+        if sum(item.value == line for item in readback.annotations) != 1:
+            refuse("synchronized recovery report could not be read back")
+        entry["phase"] = "released"
+        entry["recovery_report"] = report
+        save(base, state)
+        return public(entry)

@@ -81,10 +81,11 @@ def inspect(root, json):
 @ROOT
 @click.argument("handoff_id")
 @click.option("--focus-loss-basis")
-def challenge(root, handoff_id, focus_loss_basis):
+@click.option("--recovery-basis")
+def challenge(root, handoff_id, focus_loss_basis, recovery_basis):
     base = handoff.authority()
     _, entry = handoff.current(base, handoff_id)
-    click.echo(handoff.challenge(entry, focus_loss_basis), nl=False)
+    click.echo(handoff.challenge(entry, focus_loss_basis, recovery_basis), nl=False)
 
 
 @guidance.command("return")
@@ -92,11 +93,14 @@ def challenge(root, handoff_id, focus_loss_basis):
 @click.argument("handoff_id")
 @click.option("--signature-file", required=True)
 @click.option("--focus-loss-basis")
-def admit_return(root, json, handoff_id, signature_file, focus_loss_basis):
+@click.option("--recovery-basis")
+def admit_return(
+    root, json, handoff_id, signature_file, focus_loss_basis, recovery_basis
+):
     root = resolve_root(root)
     with handoff.serialized() as base:
         result = handoff.admit_return(
-            root, base, handoff_id, signature_file, focus_loss_basis
+            root, base, handoff_id, signature_file, focus_loss_basis, recovery_basis
         )
     finish(Result(result), json)
 
@@ -105,10 +109,13 @@ def admit_return(root, json, handoff_id, signature_file, focus_loss_basis):
 @options(ROOT, JSON)
 @click.argument("handoff_id")
 @click.option("--input-file", required=True)
-def finish_recovery(root, json, handoff_id, input_file):
+@click.option("--recovery-generation", type=click.IntRange(min=1), default=1)
+def finish_recovery(root, json, handoff_id, input_file, recovery_generation):
     root = resolve_root(root)
     with handoff.serialized() as base:
-        result = handoff.finish_recovery(base, handoff_id, read_input(root, input_file))
+        result = handoff.finish_recovery(
+            base, handoff_id, read_input(root, input_file), recovery_generation
+        )
     finish(Result(result), json)
 
 

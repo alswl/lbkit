@@ -33,6 +33,16 @@ class CaptainHandoffTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name)
+        self.authority = {
+            "run_id": "fixture-run",
+            "binding_id": "mira",
+            "assignment_revision": 1,
+        }
+        self.authorization = {
+            "generation": 1,
+            "authority": self.authority,
+            "basis": None,
+        }
         self.entry = {
             "captain": CAPTAIN,
             "phase": "held",
@@ -42,6 +52,7 @@ class CaptainHandoffTest(unittest.TestCase):
             "task_id": "one",
             "binding_id": "mira",
             "sailor": TARGET,
+            "start_authority": self.authority,
         }
         self.key = self.entry["id"]
         service.save(self.base, {self.key: self.entry})
@@ -146,6 +157,9 @@ class CaptainHandoffTest(unittest.TestCase):
         service.save(self.base, {self.key: self.entry})
         scope = {key: CAPTAIN[key] for key in ("server", "socket")}
         with (
+            patch.object(service.unified, "writer", return_value=nullcontext()),
+            patch.object(service, "read_document", return_value=None),
+            patch.object(service, "task_authority", return_value=self.authority),
             patch.object(service, "server_identity", return_value=scope),
             patch.object(
                 service.subprocess, "run", return_value=SimpleNamespace(returncode=1)
@@ -163,7 +177,7 @@ class CaptainHandoffTest(unittest.TestCase):
                 service.admit_return(self.base, self.base, "a", "return.sig")["phase"],
                 "recovering",
             )
-            with self.assertRaisesRegex(LbError, "does not accept"):
+            with self.assertRaisesRegex(LbError, "freshly signed recovery basis"):
                 service.admit_return(self.base, self.base, "a", "return.sig")
 
     def test_no_report_before_explicit_return(self):
@@ -188,14 +202,23 @@ class CaptainHandoffTest(unittest.TestCase):
 
     def test_sync_failure_preserves_hold_and_retry_reuses_report(self):
         self.entry["phase"] = "recovering"
+        self.entry["recovery_authorization"] = self.authorization
         service.save(self.base, {self.key: self.entry})
-        line = "Guidance handoff a " + json.dumps(REPORT, sort_keys=True)
+        line = "Guidance handoff a generation 1 " + json.dumps(
+            REPORT
+            | {"recovery_authority_digest": service.identity_key(self.authorization)},
+            sort_keys=True,
+        )
         task = SimpleNamespace(stage="Build", text="Review outputs", annotations=[])
-        doc = SimpleNamespace(token="sample")
+        doc = SimpleNamespace(
+            token="sample", root=self.base, path=self.base / "fiction.md"
+        )
         with (
             patch.object(service, "caller", return_value=CAPTAIN),
             patch.object(service, "read_document", return_value=doc),
-            patch("logbook_cli.task_identity.lookup", return_value=(task, None, None)),
+            patch.object(service, "lookup", return_value=(task, None, None)),
+            patch.object(service, "task_authority", return_value=self.authority),
+            patch.object(service.unified, "writer", return_value=nullcontext()),
             patch.object(service.tasks, "note") as note,
             patch.object(
                 service, "sync_document", side_effect=LbError("sync failed", 4)
@@ -266,6 +289,9 @@ class CaptainHandoffTest(unittest.TestCase):
         service.save(self.base, {self.key: self.entry})
         basis = "Operator observed the original terminal close"
         with (
+            patch.object(service.unified, "writer", return_value=nullcontext()),
+            patch.object(service, "read_document", return_value=None),
+            patch.object(service, "task_authority", return_value=self.authority),
             patch.object(
                 service,
                 "server_identity",
@@ -392,6 +418,160 @@ class CaptainHandoffTest(unittest.TestCase):
             )
             with service.admission():
                 pass
+
+    def test_authority_fingerprint_tracks_assignment_and_delegation_not_progress(self):
+        doc = SimpleNamespace(root=self.base, path=self.base / "fiction.md")
+        task = SimpleNamespace(text="Fixture task", annotations=[], human=False)
+        runtime = service.task_coordination.initial_runtime()
+        execution = {"tasks": {"one": runtime}, "facts": []}
+        run = {"identity": {"run_id": "fixture-run"}, "execution": execution}
+        with (
+            patch.object(service, "lookup", return_value=(task, None, None)),
+            patch.object(service.unified, "locate", return_value=(None, run)),
+        ):
+            original = service.task_authority(doc, "one")
+            execution["facts"].append({"kind": "business-action", "id": "progress"})
+            self.assertEqual(service.task_authority(doc, "one"), original)
+            execution["facts"].append({"kind": "delegation-release", "id": "authority"})
+            delegated = service.task_authority(doc, "one")
+            self.assertNotEqual(delegated, original)
+            runtime["assignment_revision"] += 1
+            self.assertNotEqual(service.task_authority(doc, "one"), delegated)
+
+    def test_legacy_recovery_needs_new_proof_and_a_new_generation(self):
+        self.entry.update(phase="recovering", return_signature_digest="old-proof")
+        self.entry.pop("start_authority")
+        with (
+            patch.object(
+                service,
+                "read_document",
+                return_value=SimpleNamespace(
+                    root=self.base, path=self.base / "fixture.md"
+                ),
+            ),
+            patch.object(service, "task_authority", return_value=self.authority),
+            patch.object(
+                service.unified,
+                "locate",
+                return_value=(
+                    None,
+                    {
+                        "execution": {
+                            "tasks": {
+                                "one": {"execution_bindings": {"mira": {"id": "mira"}}}
+                            }
+                        },
+                    },
+                ),
+            ) as run,
+            patch.object(
+                service.task_coordination, "native_binding", return_value=TARGET
+            ),
+        ):
+            with self.assertRaisesRegex(LbError, "freshly signed recovery basis"):
+                service.recovery_proposal(self.entry, None)
+            proposal = service.recovery_proposal(self.entry, "Review the current Task")
+            run.return_value[1]["execution"]["tasks"] = {}
+            with self.assertRaisesRegex(LbError, "original handoff binding"):
+                service.recovery_proposal(self.entry, "Review the current Task")
+            self.assertEqual(proposal["generation"], 2)
+            self.assertEqual(proposal["prior_signature_digest"], "old-proof")
+
+    def test_changed_authority_refuses_before_note_and_after_sync_race(self):
+        self.entry.update(phase="recovering", recovery_authorization=self.authorization)
+        service.save(self.base, {self.key: self.entry})
+        rebound = self.authority | {"binding_id": "replacement"}
+        doc = SimpleNamespace(
+            token="token", root=self.base, path=self.base / "fiction.md"
+        )
+        task = SimpleNamespace(stage="Build", text="Check fixture", annotations=[])
+        with (
+            patch.object(service, "caller", return_value=CAPTAIN),
+            patch.object(service, "read_document", return_value=doc),
+            patch.object(service, "lookup", return_value=(task, None, None)),
+            patch.object(service, "task_authority", return_value=rebound) as authority,
+            patch.object(service.tasks, "note") as note,
+            patch.object(service, "sync_document"),
+            patch.object(service, "require_synced", return_value=(doc, task)),
+            patch.object(
+                service.unified, "writer", return_value=nullcontext()
+            ) as writer,
+        ):
+            with self.assertRaisesRegex(LbError, "Task authority changed"):
+                service.finish_recovery(self.base, "a", REPORT)
+            note.assert_not_called()
+            # Assignment revocation after writing/syncing the report still
+            # refuses release, even though the stale note may remain for audit.
+            authority.side_effect = [
+                self.authority,
+                self.authority | {"assignment_revision": 2},
+            ]
+            with self.assertRaisesRegex(LbError, "Task authority changed"):
+                service.finish_recovery(self.base, "a", REPORT)
+            note.assert_called_once()
+            writer.assert_called_once_with(doc.root, doc.path)
+            self.assertEqual(service.load(self.base)["a"]["phase"], "recovering")
+
+    def test_reauthorization_pins_latest_context_and_rejects_old_generation(self):
+        signer = b"test signer fixture"
+        (self.base / service.SIGNERS).write_bytes(signer)
+        (self.base / "return.sig").write_bytes(b"fixture signature")
+        self.entry.update(
+            phase="recovering",
+            recovery_authorization=self.authorization,
+            return_signature_digest="prior-proof",
+            signer_digest=hashlib.sha256(signer).hexdigest(),
+        )
+        service.save(self.base, {self.key: self.entry})
+        # Revocation can leave the Task unassigned. A signed recovery can
+        # still close out the conversation without restoring task authority.
+        changed = self.authority | {"assignment_revision": 2, "binding_id": None}
+        doc = SimpleNamespace(
+            token="token", root=self.base, path=self.base / "fiction.md"
+        )
+        task = SimpleNamespace(stage="Build", text="Check fixture", annotations=[])
+        basis = "Operator authorizes recovery after assignment revocation"
+        with (
+            patch.object(
+                service,
+                "server_identity",
+                return_value={key: CAPTAIN[key] for key in ("server", "socket")},
+            ),
+            patch.object(service, "caller", return_value=CAPTAIN),
+            patch.object(service, "read_document", return_value=doc),
+            patch.object(service, "lookup", return_value=(task, None, None)),
+            patch.object(service, "require_synced", return_value=(doc, task)),
+            patch.object(service, "task_authority", return_value=changed),
+            patch.object(service.unified, "writer", return_value=nullcontext()),
+            patch.object(service.tasks, "note") as note,
+            patch.object(service, "sync_document"),
+            patch.object(
+                service.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+            ) as verify,
+        ):
+            admitted = service.admit_return(
+                self.base, self.base, "a", "return.sig", recovery_basis=basis
+            )
+            auth = admitted["recovery_authorization"]
+            self.assertEqual(auth["generation"], 2)
+            self.assertEqual(auth["authority"], changed)
+            self.assertEqual(
+                json.loads(verify.call_args.kwargs["input"])["recovery_authorization"],
+                auth,
+            )
+            self.assertEqual(admitted["phase"], "recovering")
+            with self.assertRaisesRegex(LbError, "generation changed"):
+                service.finish_recovery(self.base, "a", REPORT)
+            note.assert_not_called()
+            note.side_effect = lambda *args: task.annotations.append(
+                SimpleNamespace(value=args[4])
+            )
+            self.assertEqual(
+                service.finish_recovery(self.base, "a", REPORT, 2)["phase"], "released"
+            )
+            note.assert_called_once()
+            self.assertIn("generation 2", task.annotations[0].value)
+            self.assertIn(basis, task.annotations[0].value)
 
     def test_corrupted_persisted_state_refuses_admission(self):
         (self.base / service.STATE).write_text('{"bad": {"phase": "held"}}')

@@ -77,3 +77,39 @@ the isolation control. Inject a failure after registry replacement and before
 directory sync. A visible release cannot be used while directory durability
 is unverified. Repeat the original report after storage returns and check that
 one Task record remains.
+
+
+## Verify stale recovery after a binding or authority change
+
+Start and sign a normal return for a bound Task in root A. While it is
+`recovering`, use a separate verified Captain process to call
+`lb task bind-execution LOG TASK_ID --input-file REPLACEMENT_BINDING_JSON --expect-execution-version TOKEN --json`
+with a different Herdr pane and native session. Confirm `lb task show LOG TASK_ID --json`
+reports the new binding. An attempt by the original Captain to finish the old
+generation from root B must exit 4 before release. An advancement attempt in
+root B must still exit 4. Repeat with `lb task unassign` or a changed execution
+authorization after a challenge is signed. That signature must fail against
+the updated authority.
+
+From root B, prepare a fresh signed recovery generation using the same
+one-line basis on both commands:
+
+```sh
+lb agent guidance-handoff challenge HANDOFF_ID --recovery-basis BASIS > renewed.challenge
+ssh-keygen -Y sign -f TEST_OPERATOR_KEY -n lbkit-guidance-return renewed.challenge
+lb agent guidance-handoff return HANDOFF_ID --root ROOT_B --signature-file renewed.challenge.sig --recovery-basis BASIS --json
+lb agent guidance-handoff finish-recovery HANDOFF_ID --root ROOT_B --input-file FRESH_REPORT_JSON --recovery-generation NEW_GENERATION --json
+```
+
+Before the final command, replay the earlier signature and try the old
+generation or omit the generation option. Verify each is refused. Reconcile
+the replacement Sailor or the unassigned Task as applicable. Verify the new
+report is present and synced on the original Task in root A before root B
+can advance. A second valid control leaves authority unchanged and completes
+generation 1 without a renewed signature.
+
+For the publication race, pause recovery after its Task note has synced and
+before its final Run writer is acquired. Commit a rebind or revocation from
+another Captain, then let recovery continue. The old generation's note can
+remain as historical evidence, and release must be refused. A renewed signed
+generation must recover successfully without rewriting that history.

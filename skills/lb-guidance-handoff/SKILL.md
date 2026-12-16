@@ -41,7 +41,11 @@ For execution delegation after a takeover, use [lb-handback](../lb-handback/SKIL
    JSON object containing `guidance`, `actions_taken`, `decisions`,
    `remaining_work`, and `sources` as one-line strings. Distinguish an
    explicitly confirmed absence from an unresolved item. Call
-   `finish-recovery` from the original Captain. Continue only after the
+   `finish-recovery` from the original Captain, using the signed return's
+   `--recovery-generation`. If Task authority changes, retain the hold and ask
+   Admiral for a fresh signed `--recovery-basis`. Actively check and record the
+   new scope before using that generation. Keep previous notes as historical
+   evidence. Continue only after the
    synchronized Task report is read back and the release receipt is returned.
 6. Preserve original authorization limits when continuing. Carry reusable
    guidance-handoff improvements into the final skill and workflow retro and
