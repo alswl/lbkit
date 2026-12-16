@@ -1,6 +1,6 @@
 # lbkit
 
-Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for human–agent collaborative delivery. Current version: see [VERSION](VERSION) (`bin/lb --version`).
+Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for human–agent collaborative delivery. See [VERSION](VERSION) for the source version and [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Overview
 
@@ -13,6 +13,12 @@ Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for h
 Captain checks completion against the agreed result and applicable executor evidence. Authorization boundaries and human checkpoints remain explicit: plans do not authorize execution, and agents cannot complete human-owned items. They can record when human review starts.
 
 Tasks support direct completion, visible pause/resume and blockers without a compulsory Run or result form. Replacing a Task archives its history and updates explicitly mapped dependencies atomically. Herdr provides verified session open/close and bounded multi-target waiting; runtime idle, exit or message delivery never completes a Task.
+
+The current `0.6.1-dev` source includes Admiral guidance handoff (#44) and
+optional Stacks metadata (#43). The `v0.4.0` release and the earlier
+`v0.6.1-dev` tag predate both merges. Consumers who need these features should
+pin a revision containing both merges and follow the upgrade steps below.
+Use `bin/lb --build-identity` to compare launchers that report the same version.
 
 ## Install
 
@@ -29,12 +35,14 @@ Follow the [installation and upgrade guide](docs/guide/install.md). mind-forge i
 | [lb-plan](skills/lb-plan/SKILL.md) | Create or change the route: goals, Tasks, order, dependencies, planned responsibility, skills and acceptance criteria |
 | [lb-preflight](skills/lb-preflight/SKILL.md) | Preview the concrete next step and record actual preparation, risks and gaps |
 | [lb-push](skills/lb-push/SKILL.md) | Execute, delegate, wait, check results and continue within granted authorization |
+| [lb-guidance-handoff](skills/lb-guidance-handoff/SKILL.md) | Give Admiral verified Herdr focus on the designated Sailor and recover guidance after a signed return |
 | [lb-takeover](skills/lb-takeover/SKILL.md) | Captain personally resolves a scoped difficult problem |
 | [lb-handback](skills/lb-handback/SKILL.md) | Return execution to Sailor with verified receipt |
 | [lb-update](skills/lb-update/SKILL.md) | Record current facts, results and Task state while preserving the route; reread human edits without writing by default |
 | [lb-status](skills/lb-status/SKILL.md) | Report current status without writes or cleanup |
 | [lb-overview](skills/lb-overview/SKILL.md) | Map the full delivery route, cross-repository handoffs and human decisions |
 | [lb-retro](skills/lb-retro/SKILL.md) | Consolidate cross-logbook lessons, feedback and skill adoption |
+| [lb-stack](skills/lb-stack/SKILL.md) | Find catalog cards and resources, or record an authorized trial or verification |
 
 Only `lb-plan` changes the route. Pause/resume and actual blockers are state updates handled by `lb-update`; they do not authorize bypassing dependencies or reassigning work. A mixed request applies its authorized planning changes first, reads back the saved route, then updates progress against the current conditions. Existing explicit decisions need no repeated confirmation.
 
@@ -134,6 +142,42 @@ sequenceDiagram
 
 The process waits between observations; the model handles the returned events. An observation may indicate a blocker or an identity gap, rather than a completed business result. See the [wait service](src/logbook_cli/services/agent_wait.py) and [observation reducer](src/logbook_cli/wait_state.py).
 
+### Admiral guidance handoff
+
+When Admiral explicitly asks to guide a Sailor directly, Captain can transfer
+operator focus to that Sailor's verified local Herdr pane. The hold pauses that
+Captain's advancement across runs and repositories under the same local operator
+profile. Admiral signs the return, then the original Captain reconciles the
+conversation and records the recovered guidance on the bound Task before resuming.
+
+Before starting, use a synchronized Task with a current local Herdr Sailor
+binding and a verified Sailor readiness receipt. Align all write-capable
+launchers under the same local operator profile and enroll an OpenSSH signing
+key under Admiral's exclusive control. Run `bin/lb agent guidance-handoff --help`
+to discover the commands. Follow the [handoff skill](skills/lb-guidance-handoff/SKILL.md)
+and [CLI handoff reference](docs/installable/lb-cli.md#captain-guidance-handoff)
+for enrollment, starting the hold, signed return and recovery.
+
+### Stacks metadata
+
+Opt in from the consuming repository root by creating `stacks/catalog.yaml`
+and adding Markdown cards under `stacks/cards/`. The catalog registers main
+Logbooks for card evidence, and cards describe tools, resources and observed
+trials or verifications. Run these commands from the consuming repository root
+after adding cards. Replace `CARD_ID` with an ID returned by `find`.
+
+```sh
+bin/lb stack find
+bin/lb stack resources CARD_ID
+bin/lb stack check
+```
+
+`find` lists matching cards, `resources` lists their entry points, and `check`
+validates the source and reports stale generated outputs. Run `bin/lb stack build`
+to refresh `stacks/index.json` and the managed section of `stacks/README.md`.
+The rest of that README stays consumer-owned. See the [Stacks contract](docs/installable/stacks.md)
+for catalog and card examples, query filters and evidence rules.
+
 ### Upgrading consumers
 
 Consumers choose an exact submodule revision, then rerun the installer. From the consuming repository root:
@@ -159,6 +203,7 @@ Start at the [documentation index](docs/README.md) for user guides, contributor 
 - [Coordination contracts](docs/installable/coordination.md)
 - [Logbook format](docs/installable/logbook-format.md)
 - [Configuration & runtime adapters](docs/installable/configuration.md)
+- [Stacks metadata contract](docs/installable/stacks.md)
 - [`lb` CLI reference](docs/installable/lb-cli.md)
 
 ## lbkit development
