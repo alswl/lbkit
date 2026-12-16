@@ -4,6 +4,14 @@ version: 0.6.1-dev
 description: "Advance or resume a confirmed Logbook through its authorized endpoint. Preserve explicit Captain takeover across subsequent tasks; otherwise coordinate Sailor execution and recovery. Stop at human gates or concrete blockers. push means project advancement, not Git push; use lb-status for queries."
 ---
 
+## Guidance handoff hold
+
+Check `lb agent guidance-handoff inspect --json` before advancing a Captain
+that may be in a [guidance handoff](../lb-guidance-handoff/SKILL.md). During
+the hold, read and reconcile within the permitted recovery flow. Do not
+progress any task for this Captain, including work authorized earlier.
+
+
 ## New-run CLI sequence
 
 Before Task runtime actions explicitly run `lb log sync-state LOG --json`; do not

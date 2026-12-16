@@ -346,3 +346,12 @@ Tasks using repository-owned skills require the owning repository and execution
 directory in their reviewed scope and current execution binding. See the
 [CLI contract](../installable/lb-cli.md#verify-repository-owned-skills-before-first-send)
 for the evidence needed by both first-send paths.
+
+### Guidance handoff adoption
+
+Use the guidance handoff with aligned write-capable launchers in a shared Git
+repository authority. The operator enrolls an exclusive signing key for
+the Admiral return as described by the [CLI contract](../installable/lb-cli.md#captain-guidance-handoff).
+Mixed legacy launchers and independent repository authorities do not share
+the gate. Keep the new skill disabled where those callers can advance the same
+Captain or actual Herdr selection cannot be verified.

@@ -1339,3 +1339,50 @@ legacy Article startup preview returns the existing `run_id`; a conflicting
 Run, binding or continuation record refuses.
 
 `workflow update --pair --component docs|prompt` previews the selected target. Shared docs and existing startup Prompts yield reviewable differences. An authorized unshared structural edit requires both version and preview tokens. `workflow migrate NAME --dry-run` reports the legacy layout and proposed parent declaration. Migration writes are deferred. `workflow diff THINKING --pair` reports original docs provenance and separately compares the saved logical selection, chain and Prompt. Historical receipts without selection retain unknown logical identity.
+
+## Captain guidance handoff
+
+`lb agent guidance-handoff start LOG --task-id ID --binding-id ID --input-file FILE
+--expect-version TOKEN --json` uses a current synchronized Task, its current
+local Herdr Sailor binding and the execution context token. The initialization
+input contains `task`, `progress`, `questions`, `constraints` and
+`sailor_receipt`. The exact `GUIDANCE-READY` line defined by the
+[skill](../../skills/lb-guidance-handoff/SKILL.md) must be visible in the bound
+Sailor pane. The adapter focuses the exact agent pane and checks the selected
+workspace, tab,
+pane and live session. The lock exists before the focus request.
+`inspect --json` exposes `focus_pending`, `held`, `recovering` and `released`.
+An uncertain focus remains pending and can be reconciled when actual
+selection of the bound Sailor is verifiable.
+
+Before use, the operator enrolls an OpenSSH allowed-signers file named
+`lb-guidance-admiral-signers` in the repository's Git common directory
+with principal `admiral`, using a key under the operator's exclusive
+control. Keep that key unavailable to automated actors. Use only pinned,
+aligned write-capable launchers for this repository, including linked worktrees.
+The original Captain's local Herdr server scope, native runtime and session
+key the hold. The CLI also verifies that the caller descends from the claimed
+pane's shell. An unidentifiable caller cannot advance while an active hold
+exists. This mechanism uses the trusted local account and operator key
+boundary. It cannot identify natural persons sharing an account or defend
+against an account with unrestricted access to its authorization files.
+
+When Admiral returns, export the exact challenge bytes with
+`lb agent guidance-handoff challenge HANDOFF_ID > return.challenge`.
+After reviewing the selected handoff and context, the operator signs it with
+`ssh-keygen -Y sign -f OPERATOR_KEY -n lbkit-guidance-return return.challenge`
+and explicitly invokes
+`lb agent guidance-handoff return HANDOFF_ID --signature-file return.challenge.sig --json`
+in the managed server context. The signature file must be within the caller's
+repository root. A verified signature advances only the matching active
+handoff to recovery. Normal focus changes, ordinary messages and progress,
+completion, errors or a stale return cannot release it.
+
+The original Captain calls
+`lb agent guidance-handoff finish-recovery HANDOFF_ID --input-file FILE --json`
+after actively recovering evidence. The input contains `guidance`,
+`actions_taken`, `decisions`, `remaining_work`, and `sources` as nonempty
+one-line strings. The CLI writes the bound Task report to Markdown, explicitly
+syncs its projection, checks the readback, and then releases the hold.
+A retry after interrupted publication reuses the exact report. Normal
+authorization checks still apply after release.

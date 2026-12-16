@@ -21,3 +21,8 @@ Use this entry when the human requests a cross-project retrospective, skill feed
 6. Route accepted changes to lb-workflow, existing host policy maintenance or the shared skill/CLI maintainer under the actual authorization. This entry can apply authorized maintenance, but never commits/pushes/publishes or starts business execution. Record source IDs only after the finding is durably saved; incremental scan then suppresses those occurrences. Do not advance a time-only checkpoint over unsaved findings.
 
 Report the inspected revision and period, recorded changes, remaining owners, local adoption, implementation and behavioral verification separately. A weekly invocation is optional; this skill installs no scheduler.
+
+For a completed [guidance handoff](../lb-guidance-handoff/SKILL.md), carry
+reusable preparation, return and recovery lessons into the final skill and
+workflow retro and the blocker-resolution review. Use the reconciled Task
+report as evidence.
