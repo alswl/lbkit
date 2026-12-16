@@ -66,7 +66,12 @@ def inspect(root, json):
     base = handoff.authority()
     finish(
         Result(
-            {"handoffs": [handoff.public(item) for item in handoff.load(base).values()]}
+            {
+                "handoffs": [
+                    handoff.public(item)
+                    for item in handoff.durable_state(base).values()
+                ]
+            }
         ),
         json,
     )
@@ -75,20 +80,24 @@ def inspect(root, json):
 @guidance.command("challenge")
 @ROOT
 @click.argument("handoff_id")
-def challenge(root, handoff_id):
+@click.option("--focus-loss-basis")
+def challenge(root, handoff_id, focus_loss_basis):
     base = handoff.authority()
     _, entry = handoff.current(base, handoff_id)
-    click.echo(handoff.challenge(entry), nl=False)
+    click.echo(handoff.challenge(entry, focus_loss_basis), nl=False)
 
 
 @guidance.command("return")
 @options(ROOT, JSON)
 @click.argument("handoff_id")
 @click.option("--signature-file", required=True)
-def admit_return(root, json, handoff_id, signature_file):
+@click.option("--focus-loss-basis")
+def admit_return(root, json, handoff_id, signature_file, focus_loss_basis):
     root = resolve_root(root)
     with handoff.serialized() as base:
-        result = handoff.admit_return(root, base, handoff_id, signature_file)
+        result = handoff.admit_return(
+            root, base, handoff_id, signature_file, focus_loss_basis
+        )
     finish(Result(result), json)
 
 
@@ -103,7 +112,7 @@ def finish_recovery(root, json, handoff_id, input_file):
     finish(Result(result), json)
 
 
-# These callbacks only inspect data. All other leaf commands share the gate,
+# These callbacks observe state without advancing work. Other leaf commands share the gate,
 # including legacy routes and native passthrough commands with write effects.
 READ_ONLY = frozenset(
     {
@@ -121,8 +130,6 @@ READ_ONLY = frozenset(
         "log report",
         "log route",
         "log state",
-        "log status",
-        "log tasks",
         "task list",
         "task show",
         "task agent inspect",
@@ -135,10 +142,12 @@ READ_ONLY = frozenset(
 )
 
 
-def protect(callback):
+def protect(callback, *, track_delivery=False):
     @wraps(callback)
     def run(*args, **kwargs):
-        with handoff.admission():
+        with handoff.admission(
+            track_delivery=track_delivery and not kwargs.get("dry_run", False)
+        ):
             return callback(*args, **kwargs)
 
     return run
@@ -152,4 +161,7 @@ def register_admission(group, prefix=""):
         if isinstance(command, click.Group):
             register_admission(command, path)
         elif command.callback is not None and path not in READ_ONLY:
-            command.callback = protect(command.callback)
+            command.callback = protect(
+                command.callback,
+                track_delivery=path in {"agent send", "task agent send"},
+            )

@@ -18,9 +18,13 @@ Where dependencies are already available, validation can use an absolute path to
 
 ## Black-box setup and entry points
 
-Create two independent Git roots, a private disposable home, and a uniquely
+Create two independent Git roots, a disposable account with its own private home, and a uniquely
 named Herdr service using a dedicated PTY and configuration under the scratch
-directory. The CLI processes in both roots use that home and service. Keep
+directory. Both roots use the same operating system account and service.
+Changing a subprocess's `HOME` must leave the account-home registry in effect.
+For an isolated local harness that cannot create another OS account, inject
+the account-home lookup in a test-only launcher. Keep that launcher out of
+production and preserve the actual Herdr protocol and process checks. Keep
 the Home, Git roots, service socket, test signing key, and evidence separate
 from the operator's usual environment. Do not use a real signing key or
 existing workspace. Register distinct native fixture sessions for the Captain,
@@ -57,3 +61,19 @@ over the other four fields. The recovery JSON has string fields `guidance`,
 `actions_taken`, `decisions`, `remaining_work` and `sources`. Verify it is
 written to the original Task in root A and the synchronized readback is
 visible before a new advancing command succeeds in root B.
+
+
+For a terminal lost after uncertain focus, obtain and sign a challenge with
+`challenge HANDOFF_ID --focus-loss-basis "Observed original terminal close"`.
+Pass the exact same basis on `return`. Verify the original terminal is absent,
+the hold remains during recovery, and the signed basis appears in the Task
+report. Exercise a wrong signed basis, an original terminal that is still
+present, and an unavailable service as refusal cases.
+
+Start an indexed send in the second root, leave its original journal outcome
+unknown, and verify that a handoff from the first root refuses. Verify that
+the previous effect is reconciled before retry, and use a second Captain as
+the isolation control. Inject a failure after registry replacement and before
+directory sync. A visible release cannot be used while directory durability
+is unverified. Repeat the original report after storage returns and check that
+one Task record remains.

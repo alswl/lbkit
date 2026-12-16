@@ -354,3 +354,12 @@ local operator profile, including across independent Git repositories. The opera
 the Admiral return as described by the [CLI contract](../installable/lb-cli.md#captain-guidance-handoff).
 Older launchers and separate operator profiles do not share the gate. Keep the new skill disabled where those callers can advance the same
 Captain or actual Herdr selection cannot be verified.
+
+
+Use the operating system account's canonical home for the shared guidance
+registry. Before upgrading an active profile from a candidate that used
+the process `HOME`, finish its existing handoffs with that candidate and
+reconcile outstanding sends. Do the same for unknown outcomes created before
+the cross-run index existed. The index tracks new supported Task and Dispatch
+CLI sends. Native tools called directly outside these routes do not publish
+an lbkit delivery record.

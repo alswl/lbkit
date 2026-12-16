@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -50,12 +51,14 @@ class CaptainHandoffTest(unittest.TestCase):
         for directory in (first, second):
             directory.mkdir()
             (directory / ".git").mkdir()
-        with patch.object(service.Path, "home", return_value=self.base):
+        with patch.object(
+            service.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(self.base))
+        ):
             self.assertEqual(service.authority(), self.base / ".lbkit-guidance")
             shared = service.authority(create=True)
             service.save(shared, {self.key: self.entry})
             for directory in (first, second):
-                with patch.object(service.Path, "cwd", return_value=directory):
+                with patch.dict(service.os.environ, {"HOME": str(directory)}):
                     with patch.object(service, "caller", return_value=CAPTAIN):
                         with (
                             self.assertRaisesRegex(LbError, "advancement held"),
@@ -69,7 +72,9 @@ class CaptainHandoffTest(unittest.TestCase):
                     pass
 
     def test_unused_profile_stays_clean_and_first_activation_fences_inflight(self):
-        with patch.object(service.Path, "home", return_value=self.base):
+        with patch.object(
+            service.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(self.base))
+        ):
             with service.admission():
                 self.assertFalse(service.authority().exists())
                 with self.assertRaisesRegex(LbError, "admission busy"):
@@ -189,7 +194,7 @@ class CaptainHandoffTest(unittest.TestCase):
         doc = SimpleNamespace(token="sample")
         with (
             patch.object(service, "caller", return_value=CAPTAIN),
-            patch("logbook_cli.repository.read_document", return_value=doc),
+            patch.object(service, "read_document", return_value=doc),
             patch("logbook_cli.task_identity.lookup", return_value=(task, None, None)),
             patch.object(service.tasks, "note") as note,
             patch.object(
@@ -213,6 +218,180 @@ class CaptainHandoffTest(unittest.TestCase):
                 "released",
             )
             self.assertEqual(sync.call_count, 2)
+
+    def test_other_run_unknown_delivery_fences_only_its_captain(self):
+        doc = SimpleNamespace(
+            root=self.base / "other-root", path=self.base / "other.md"
+        )
+        with service.delivery_scope(self.base, CAPTAIN, True):
+            service.record_delivery(doc, "operation")
+        (marker,) = self.base.glob(service.DELIVERY_PREFIX + "*.json")
+        with (
+            patch.object(service, "read_document", return_value=doc) as read,
+            patch.object(
+                service.execution,
+                "read",
+                return_value=(
+                    self.base / "journal.json",
+                    b"",
+                    {
+                        "operations": [{"id": "operation", "outcome": "unknown"}],
+                    },
+                ),
+            ) as journal,
+        ):
+            service.require_settled_deliveries(
+                self.base, CAPTAIN | {"session_id": "other"}
+            )
+            read.assert_not_called()
+            with self.assertRaisesRegex(LbError, "unresolved Captain delivery"):
+                service.require_settled_deliveries(self.base, CAPTAIN)
+            read.assert_called_once_with(
+                str(doc.root), str(doc.path), load_dependencies=False
+            )
+            self.assertTrue(marker.exists())
+            journal.return_value[2]["operations"][0]["outcome"] = "submitted"
+            service.require_settled_deliveries(self.base, CAPTAIN)
+            self.assertFalse(marker.exists())
+
+    def test_lost_terminal_requires_signed_loss_and_keeps_recovery_held(self):
+        signers = b"fixture signer"
+        (self.base / service.SIGNERS).write_bytes(signers)
+        (self.base / "return.sig").write_bytes(b"fixture signature")
+        self.entry.update(
+            phase="focus_pending",
+            sailor=TARGET | {"terminal_id": "lost-terminal"},
+            signer_digest=hashlib.sha256(signers).hexdigest(),
+        )
+        service.save(self.base, {self.key: self.entry})
+        basis = "Operator observed the original terminal close"
+        with (
+            patch.object(
+                service,
+                "server_identity",
+                return_value={key: CAPTAIN[key] for key in ("server", "socket")},
+            ),
+            patch.object(
+                service,
+                "snapshot",
+                return_value={
+                    "panes": [{"terminal_id": "lost-terminal"}],
+                },
+            ) as snapshot,
+            patch.object(
+                service.subprocess, "run", return_value=SimpleNamespace(returncode=1)
+            ) as verify,
+        ):
+            with self.assertRaisesRegex(LbError, "still present"):
+                service.admit_return(self.base, self.base, "a", "return.sig", basis)
+            verify.assert_not_called()
+            snapshot.return_value = {"panes": [{"terminal_id": "other-terminal"}]}
+            with self.assertRaisesRegex(LbError, "could not be verified"):
+                service.admit_return(self.base, self.base, "a", "return.sig", basis)
+            self.assertEqual(service.load(self.base)["a"]["phase"], "focus_pending")
+            self.assertEqual(
+                json.loads(verify.call_args.kwargs["input"])["focus_loss_basis"], basis
+            )
+            verify.return_value.returncode = 0
+            result = service.admit_return(
+                self.base, self.base, "a", "return.sig", basis
+            )
+            self.assertEqual(result["phase"], "recovering")
+            self.assertEqual(result["focus_loss_basis"], basis)
+            self.assertNotIn("focus_confirmation", result)
+        with (
+            patch.object(service, "authority", return_value=self.base),
+            patch.object(service, "caller", return_value=CAPTAIN),
+            self.assertRaisesRegex(LbError, "advancement held"),
+            service.admission(),
+        ):
+            self.fail("signed focus loss released the Captain before recovery")
+
+    def test_binding_rechecked_under_writer_before_effect(self):
+        service.save(self.base, {})
+        (self.base / service.SIGNERS).write_text("fixture")
+        doc = SimpleNamespace(
+            root=self.base, path=self.base / "test.md", data=b"fixture"
+        )
+        old = {"id": "mira"}
+        runtime = {"current_binding_id": "mira", "execution_bindings": {"mira": old}}
+        changed = {"current_binding_id": "other", "execution_bindings": {"mira": old}}
+        native = TARGET | {
+            "machine": "local",
+            "server": "fixture",
+            "session_id": "sailor",
+        }
+        context = dict(
+            task="fixture", progress="none", questions="format", constraints="fictional"
+        )
+        nonce = "a" * 32
+        receipt = f"GUIDANCE-READY {service.identity_key(context)} {nonce}"
+        current = context | {"sailor_receipt": nonce}
+        with (
+            patch.object(service, "require_synced", return_value=(doc, None)),
+            patch.object(
+                service.execution, "read", return_value=(None, b"", {"operations": []})
+            ),
+            patch.object(service.execution, "require_token"),
+            patch.object(
+                service.task_coordination,
+                "show",
+                side_effect=[{"runtime": runtime}, {"runtime": changed}],
+            ),
+            patch.object(
+                service.task_coordination, "native_binding", return_value=native
+            ),
+            patch.object(service, "verify_target", return_value="terminal"),
+            patch.object(service.herdr, "invoke", return_value=receipt),
+            patch.object(
+                service.unified, "writer", return_value=nullcontext()
+            ) as writer,
+            patch.object(service, "focus") as focus,
+        ):
+            with self.assertRaisesRegex(LbError, "binding changed before focus"):
+                service.start(
+                    self.base,
+                    self.base,
+                    CAPTAIN,
+                    "test.md",
+                    "one",
+                    "mira",
+                    "token",
+                    current,
+                )
+            writer.assert_called_once_with(doc.root, doc.path)
+            focus.assert_not_called()
+            self.assertEqual(service.load(self.base), {})
+
+    def test_visible_release_is_fenced_until_directory_sync_succeeds(self):
+        released = self.entry | {"phase": "released", "recovery_report": REPORT}
+        with patch.object(
+            service.os, "fsync", side_effect=[None, OSError("disk unavailable")]
+        ):
+            with self.assertRaisesRegex(LbError, "durability unknown"):
+                service.save(self.base, {"a": released})
+        self.assertEqual(service.load(self.base)["a"]["phase"], "released")
+        with (
+            patch.object(service, "authority", return_value=self.base),
+            patch.object(service, "caller", return_value=CAPTAIN),
+        ):
+            with patch.object(
+                service.os, "fsync", side_effect=OSError("disk unavailable")
+            ):
+                with self.assertRaisesRegex(LbError, "durability unknown"):
+                    service.finish_recovery(self.base, "a", REPORT)
+                with (
+                    self.assertRaisesRegex(LbError, "durability unknown"),
+                    service.admission(),
+                ):
+                    self.fail(
+                        "visible release admitted advancement without durable publication"
+                    )
+            self.assertEqual(
+                service.finish_recovery(self.base, "a", REPORT)["phase"], "released"
+            )
+            with service.admission():
+                pass
 
     def test_corrupted_persisted_state_refuses_admission(self):
         (self.base / service.STATE).write_text('{"bad": {"phase": "held"}}')

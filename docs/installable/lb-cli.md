@@ -1349,14 +1349,14 @@ input contains `task`, `progress`, `questions`, `constraints` and
 `sailor_receipt`. The exact `GUIDANCE-READY` line defined by the
 [skill](../../skills/lb-guidance-handoff/SKILL.md) must be visible in the bound
 Sailor pane. The adapter focuses the exact agent pane and checks the selected
-workspace, tab,
-pane and live session. The lock exists before the focus request.
+workspace, tab, pane and live session. The originating Run writer fences the
+final Task token and binding check through the focus effect. The lock exists before the focus request.
 `inspect --json` exposes `focus_pending`, `held`, `recovering` and `released`.
 An uncertain focus remains pending and can be reconciled when actual
 selection of the bound Sailor is verifiable.
 
 Before use, the operator enrolls an OpenSSH allowed-signers file named
-`lb-guidance-admiral-signers` in the local operator's private `~/.lbkit-guidance/` directory
+`lb-guidance-admiral-signers` in the private `.lbkit-guidance/` directory under the operating system account home
 with principal `admiral`, using a key under the operator's exclusive
 control. Keep that key unavailable to automated actors. Use only pinned,
 aligned write-capable launchers for the local operator profile, including
@@ -1366,7 +1366,11 @@ key the hold. The CLI also verifies that the caller descends from the claimed
 pane's shell. A per-Captain admission lock prevents new handoff admission while
 a previously admitted effect is running, and unidentifiable in-flight commands
 must also finish before a hold starts. Other verified Captains keep independent
-admission. Passive monitoring can keep receiving observations. An unidentifiable caller cannot advance while an active hold
+admission. Changing `HOME` does not select another registry. Supported
+Task and Dispatch sends index their durable intent before the external
+effect. An indexed unknown outcome in any run for this Captain, or for an
+unattributed caller, blocks handoff until the original journal is reconciled.
+Passive monitoring can keep receiving observations. An unidentifiable caller cannot advance while an active hold
 exists. This mechanism uses the trusted local account and operator key
 boundary. It cannot identify natural persons sharing an account or defend
 against an account with unrestricted access to its authorization files.
@@ -1382,6 +1386,16 @@ repository root. A verified signature advances only the matching active
 handoff to recovery. Normal focus changes, ordinary messages and progress,
 completion, errors or a stale return cannot release it.
 
+If focus was unconfirmed and the original terminal has disappeared, Admiral
+may include a one-line explanation with `--focus-loss-basis TEXT` on both
+`challenge` and `return`. The basis is part of the signed challenge. The CLI
+verifies loss from the original service snapshot and refuses this path while
+the original terminal is present or its absence cannot be established. The
+hold continues during recovery. The Captain must actively verify what the
+Sailor received and whether any guidance or work occurred, using surviving
+attributable evidence. Record the signed loss basis and the recovered facts on
+the bound Task. Do not present this path as confirmation that focus transferred.
+
 The original Captain calls
 `lb agent guidance-handoff finish-recovery HANDOFF_ID --input-file FILE --json`
 after actively recovering evidence. The input contains `guidance`,
@@ -1389,5 +1403,7 @@ after actively recovering evidence. The input contains `guidance`,
 one-line strings. The CLI writes the report to the original bound Task, even when invoked
 from a different repository root. It writes Markdown, explicitly
 syncs its projection, checks the readback, and then releases the hold.
-A retry after interrupted publication reuses the exact report. Normal
-authorization checks still apply after release.
+A retry after interrupted publication reuses the exact report. If the registry
+replacement was visible but its directory sync failed, admission and a retry
+must first confirm directory durability. Normal authorization checks still
+apply after release.

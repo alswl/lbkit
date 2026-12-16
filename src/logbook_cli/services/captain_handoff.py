@@ -6,21 +6,25 @@ import fcntl
 import hashlib
 import json
 import os
+import pwd
 import re
 import stat
 import subprocess
 import tempfile
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from pathlib import Path
 
-from logbook_cli import records
+from logbook_cli import execution, records, unified
 from logbook_cli.adapters import herdr
 from logbook_cli.document import EXIT_REFUSED, LbError, safe_path
-from logbook_cli.repository import require_synced, sync_document
+from logbook_cli.repository import read_document, require_synced, sync_document
 from logbook_cli.services import task_coordination, tasks
 
 STATE = "lb-guidance-handoffs.json"
+DELIVERY_PREFIX = "guidance-delivery-"
+DELIVERY = ContextVar("guidance_delivery", default=None)
 SIGNERS = "lb-guidance-admiral-signers"
 NAMESPACE = "lbkit-guidance-return"
 FOCUS_FIELDS = ("workspace_id", "tab_id", "pane_id")
@@ -33,9 +37,12 @@ def refuse(message):
 
 def authority(*, create=False):
     """One private admission registry per local operator profile."""
-    home = Path.home()
+    try:
+        home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        refuse("Captain guidance requires a registered local operator account")
     if not home.is_absolute():
-        refuse("Captain guidance requires an absolute operator home")
+        refuse("Captain guidance requires an absolute account home")
     base = home.resolve(strict=True) / ".lbkit-guidance"
     if create and not base.exists():
         with home_lock(base.parent):
@@ -105,8 +112,20 @@ def captain_lock(identity):
 
 
 @contextmanager
-def admission():
-    base = authority()
+def delivery_scope(base, identity, enabled):
+    if not enabled:
+        yield
+        return
+    token = DELIVERY.set((base, identity))
+    try:
+        yield
+    finally:
+        DELIVERY.reset(token)
+
+
+@contextmanager
+def admission(*, track_delivery=False):
+    base = authority(create=track_delivery)
     if not base.exists():
         with home_lock(base.parent, shared=True):
             if not authority().exists():
@@ -115,20 +134,23 @@ def admission():
     try:
         identity = caller()
     except (LbError, OSError):
-        # Unknown operations can coexist before any handoff. Starting a hold
-        # fences this lane so earlier unattributed work cannot race activation.
+        # Fence previously admitted unattributed work before activating a hold.
         with lock(base, "unattributed.lock", shared=True):
-            if any(entry["phase"] != "released" for entry in load(base).values()):
+            if any(
+                entry["phase"] != "released" for entry in durable_state(base).values()
+            ):
                 refuse(
                     "Captain identity unavailable while a guidance handoff is active"
                 )
-            yield
+            with delivery_scope(base, None, track_delivery):
+                yield
     else:
         with lock(base, captain_lock(identity)):
-            entry = active_for(load(base), identity)
+            entry = active_for(durable_state(base, identity), identity)
             if entry:
                 refuse(f"Captain advancement held by guidance handoff {entry['id']}")
-            yield
+            with delivery_scope(base, identity, track_delivery):
+                yield
 
 
 @contextmanager
@@ -199,8 +221,39 @@ def load(base):
         refuse("Captain guidance state is invalid; advancement held")
 
 
-def save(base, state):
-    path = base / f".{STATE}.{uuid.uuid4().hex}"
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_registry(base):
+    try:
+        sync_directory(base)
+    except OSError as exc:
+        raise LbError(
+            "guidance registry durability unknown; retry after storage is available",
+            EXIT_REFUSED,
+        ) from exc
+
+
+def durable_state(base, identity=None):
+    state = load(base)
+    if any(
+        entry["phase"] == "released"
+        and (identity is None or entry["captain"] == identity)
+        for entry in state.values()
+    ):
+        # A failed publishing process may have made the replacement visible.
+        # A successful directory sync is required before that release can be used.
+        sync_registry(base)
+    return state
+
+
+def save(base, state, name=STATE):
+    path = base / f".{name}.{uuid.uuid4().hex}"
     try:
         with os.fdopen(
             os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
@@ -208,14 +261,77 @@ def save(base, state):
             json.dump(state, out, sort_keys=True)
             out.flush()
             os.fsync(out.fileno())
-        os.replace(path, base / STATE)
-        fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        os.replace(path, base / name)
+        sync_registry(base)
     finally:
         path.unlink(missing_ok=True)
+
+
+def record_delivery(doc, operation_id):
+    """Index durable send intent before the adapter can have an external effect."""
+    scope = DELIVERY.get()
+    if scope is None:
+        return
+    base, captain = scope
+    entry = {
+        "captain": captain,
+        "root": str(doc.root),
+        "log": str(doc.path),
+        "operation": operation_id,
+    }
+    name = DELIVERY_PREFIX + identity_key(entry) + ".json"
+    save(base, entry, name)
+    return base / name
+
+
+def clear_recorded_delivery(path):
+    if path is not None:
+        with suppress(OSError):
+            path.unlink(missing_ok=True)
+
+
+def require_settled_deliveries(base, captain):
+    resolved = []
+    for path in sorted(base.glob(DELIVERY_PREFIX + "*.json")):
+        try:
+            item = json.loads(trusted_file(path))
+            owner = item["captain"]
+            if (
+                set(item) != {"captain", "root", "log", "operation"}
+                or (owner is not None and not valid_identity(owner))
+                or path.name != DELIVERY_PREFIX + identity_key(item) + ".json"
+                or any(
+                    not isinstance(item[key], str) or not item[key]
+                    for key in ("root", "log", "operation")
+                )
+            ):
+                raise ValueError
+        except (OSError, KeyError, ValueError, TypeError):
+            refuse("Captain delivery index is unavailable or invalid")
+        if owner is not None and owner != captain:
+            continue
+        doc = read_document(item["root"], item["log"], load_dependencies=False)
+        journal, _, state = execution.read(doc)
+        operations = [] if state is None else state["operations"]
+        matches = [op for op in operations if op["id"] == item["operation"]]
+        if len(matches) != 1 or matches[0]["outcome"] not in {
+            "submitted",
+            "not_submitted",
+        }:
+            refuse(
+                "reconcile an unresolved Captain delivery in an indexed run before handoff"
+            )
+        if journal is None:
+            refuse("indexed delivery journal is unavailable")
+        try:
+            sync_directory(journal.parent)
+        except OSError as exc:
+            raise LbError(
+                "indexed delivery journal durability is unknown", EXIT_REFUSED
+            ) from exc
+        resolved.append(path)
+    for path in resolved:
+        path.unlink()
 
 
 def identity_key(identity):
@@ -347,7 +463,11 @@ def verify_target(scope, target):
     if any(live.get(field) != target[field] for field in ("agent_id", "session_id")):
         refuse("Sailor native identity changed")
     terminal = pane.get("terminal_id")
-    if not terminal or target.get("terminal_id", terminal) != terminal:
+    if (
+        not isinstance(terminal, str)
+        or not terminal
+        or target.get("terminal_id", terminal) != terminal
+    ):
         refuse("Sailor native terminal identity changed or is unavailable")
     return terminal
 
@@ -396,12 +516,11 @@ def start(root, base, captain, log, task_id, binding_id, token, initialized):
     state = load(base)
     if active_for(state, captain):
         refuse("Captain already has an active guidance handoff")
+    require_settled_deliveries(base, captain)
     confirmed_fields(
         initialized, ("task", "progress", "questions", "constraints", "sailor_receipt")
     )
     doc, _ = require_synced(root, log, task_id)
-    from logbook_cli import execution
-
     path, raw, value = execution.read(doc)
     execution.require_token(doc, path, raw, token)
     if any(op["outcome"] == "unknown" for op in value["operations"]):
@@ -460,27 +579,41 @@ def start(root, base, captain, log, task_id, binding_id, token, initialized):
         "initialization": initialized,
         "signer_digest": hashlib.sha256(signers).hexdigest(),
     }
-    state[entry["id"]] = entry
-    save(base, state)
-    try:
-        confirmed = focus(captain, target)
-    except (LbError, OSError):
-        refuse(
-            f"focus unconfirmed; Captain remains held by guidance handoff {entry['id']}"
-        )
-    if not confirmed:
-        refuse(
-            f"focus unconfirmed; Captain remains held by guidance handoff {entry['id']}"
-        )
-    entry["phase"] = "held"
-    entry["focus_confirmation"] = {
-        field: target[field] for field in (*FOCUS_FIELDS, "terminal_id", "session_id")
-    }
-    save(base, state)
-    return public(entry)
+    with unified.writer(doc.root, doc.path):
+        fresh, _ = require_synced(root, log, task_id)
+        fresh_path, fresh_raw, _ = execution.read(fresh)
+        execution.require_token(fresh, fresh_path, fresh_raw, token)
+        current_runtime = task_coordination.show(root, log, task_id)["runtime"]
+        if (
+            fresh.data != doc.data
+            or current_runtime["current_binding_id"] != binding_id
+            or current_runtime["execution_bindings"].get(binding_id) != binding
+        ):
+            refuse("Task or Sailor binding changed before focus")
+        state[entry["id"]] = entry
+        save(base, state)
+        try:
+            confirmed = focus(captain, target)
+        except (LbError, OSError):
+            refuse(
+                f"focus unconfirmed; Captain remains held by guidance handoff {entry['id']}"
+            )
+        if not confirmed:
+            refuse(
+                f"focus unconfirmed; Captain remains held by guidance handoff {entry['id']}"
+            )
+        entry["phase"] = "held"
+        entry["focus_confirmation"] = {
+            field: target[field]
+            for field in (*FOCUS_FIELDS, "terminal_id", "session_id")
+        }
+        save(base, state)
+        return public(entry)
 
 
-def challenge(entry):
+def challenge(entry, focus_loss_basis=None):
+    if focus_loss_basis is not None:
+        records.single_line(focus_loss_basis, "focus_loss_basis")
     return json.dumps(
         {
             key: entry[key]
@@ -494,13 +627,31 @@ def challenge(entry):
                 "sailor",
             )
         }
-        | {"operation": NAMESPACE},
+        | {"operation": NAMESPACE}
+        | (
+            {"focus_loss_basis": focus_loss_basis}
+            if focus_loss_basis is not None
+            else {}
+        ),
         sort_keys=True,
         separators=(",", ":"),
     )
 
 
-def admit_return(root, base, handoff_id, signature_file):
+def verify_terminal_lost(scope, target):
+    panes = snapshot(scope["server"]).get("panes")
+    if not isinstance(panes, list) or any(
+        not isinstance(pane, dict)
+        or not isinstance(pane.get("terminal_id"), str)
+        or not pane["terminal_id"]
+        for pane in panes
+    ):
+        refuse("cannot verify loss of the original Sailor terminal")
+    if any(pane["terminal_id"] == target["terminal_id"] for pane in panes):
+        refuse("original Sailor terminal is still present; reconcile its focus")
+
+
+def admit_return(root, base, handoff_id, signature_file, focus_loss_basis=None):
     state, entry = current(base, handoff_id)
     if entry["phase"] not in {"held", "focus_pending"}:
         refuse("handoff does not accept a new Admiral return")
@@ -510,7 +661,11 @@ def admit_return(root, base, handoff_id, signature_file):
     }:
         refuse("Admiral return server scope is unavailable")
     pending_focus = entry["phase"] == "focus_pending"
-    if pending_focus and not selected(entry["captain"], entry["sailor"]):
+    if focus_loss_basis is not None:
+        if not pending_focus:
+            refuse("signed terminal-loss return applies only to unconfirmed focus")
+        verify_terminal_lost(scope, entry["sailor"])
+    elif pending_focus and not selected(scope, entry["sailor"]):
         refuse("unknown Sailor focus must be reconciled before accepting return")
     signers = trusted_file(base / SIGNERS)
     if hashlib.sha256(signers).hexdigest() != entry["signer_digest"]:
@@ -539,7 +694,7 @@ def admit_return(root, base, handoff_id, signature_file):
                     "-s",
                     str(signature_copy),
                 ],
-                input=challenge(entry).encode(),
+                input=challenge(entry, focus_loss_basis).encode(),
                 capture_output=True,
                 timeout=10,
                 check=False,
@@ -548,7 +703,9 @@ def admit_return(root, base, handoff_id, signature_file):
             refuse("Admiral signature verification is unavailable")
     if result.returncode != 0:
         refuse("Admiral return signature could not be verified for this handoff")
-    if pending_focus:
+    if focus_loss_basis is not None:
+        entry["focus_loss_basis"] = focus_loss_basis
+    elif pending_focus:
         entry["focus_confirmation"] = {
             field: entry["sailor"][field]
             for field in (*FOCUS_FIELDS, "terminal_id", "session_id")
@@ -565,16 +722,19 @@ def finish_recovery(base, handoff_id, report):
         refuse("only the original Captain can finish this recovery")
     confirmed_fields(report, REPORT_FIELDS)
     if entry["phase"] == "released" and entry.get("recovery_report") == report:
+        sync_registry(base)
         return public(entry)
     if entry["phase"] != "recovering":
         refuse("a verified Admiral return is required for recovery")
     root, log = entry["root"], entry["log"]
-    from logbook_cli.repository import read_document
     from logbook_cli.task_identity import lookup
 
     doc = read_document(root, log)
     task, _, _ = lookup(doc, entry["task_id"])
-    line = f"Guidance handoff {handoff_id} " + json.dumps(report, sort_keys=True)
+    record = dict(report)
+    if "focus_loss_basis" in entry:
+        record["signed_focus_loss_basis"] = entry["focus_loss_basis"]
+    line = f"Guidance handoff {handoff_id} " + json.dumps(record, sort_keys=True)
     matches = [
         annotation
         for annotation in task.annotations

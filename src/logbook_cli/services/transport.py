@@ -10,6 +10,10 @@ from logbook_cli import execution, records
 from logbook_cli.adapters import herdr
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.services import herdr_capacity, skill_capabilities
+from logbook_cli.services.captain_handoff import (
+    clear_recorded_delivery,
+    record_delivery,
+)
 from logbook_cli.services.common import Result
 
 DISPATCH_PACKAGE_FIELDS = (
@@ -216,14 +220,16 @@ def send(
     }
     changed["operations"].append(intent)
     intent_token = None
+    index_path = None
 
     def persist_intent():
-        nonlocal intent_token
+        nonlocal intent_token, index_path
         check_readiness()
         herdr_capacity.check_reuse(doc.root, native)
         intent_token = execution.write(doc, state["name"], changed, token, False)[
             "version_token"
         ]
+        index_path = record_delivery(doc, operation_id)
 
     native, ssh_target = herdr.resolve_binding_scope(binding)
     if dry_run:
@@ -266,6 +272,7 @@ def send(
             },
             EXIT_REFUSED,
         )
+    clear_recorded_delivery(index_path)
     return Result(
         {
             **result,
@@ -438,6 +445,7 @@ def send_task(
         if first_start:
             require_ready(doc, envelope, task_id, binding["subject"]["subject_id"])
     intent_saved = False
+    index_path = None
     intent = {
         "id": operation_id,
         "request": request,
@@ -447,7 +455,7 @@ def send_task(
     }
 
     def persist():
-        nonlocal intent_saved
+        nonlocal intent_saved, index_path
         herdr_capacity.check_reuse(doc.root, pinned)
         with unified.writer(doc.root, doc.path):
             current, current_task = require_synced(root, log, task_id)
@@ -477,6 +485,7 @@ def send_task(
                     raise LbError("execution skill evidence changed before send", EXIT_REFUSED)
             value["execution"]["operations"][operation_id] = intent
             unified.publish_run(doc.root, target, value)
+            index_path = record_delivery(current, operation_id)
             intent_saved = True
 
     # The session action lock spans transport; the run writer only spans local writes.
@@ -541,6 +550,7 @@ def send_task(
                 },
                 EXIT_REFUSED,
             )
+    clear_recorded_delivery(index_path)
     return Result(
         result | {"record_saved": True, "operation": op, "version_token": token,
                   "verified_skills": verified_skills}

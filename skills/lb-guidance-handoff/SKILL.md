@@ -31,7 +31,11 @@ For execution delegation after a takeover, use [lb-handback](../lb-handback/SKIL
 4. Wait for Admiral to invoke the explicit signed return documented in the CLI
    contract. A manual focus change, status, completion, error, or Sailor report
    does not move the gate. Do not ask the Sailor to sign or perform the Admiral
-   operation.
+   operation. If the original terminal is gone after uncertain focus, direct
+   Admiral to the signed terminal-loss return. Keep the hold during recovery.
+   Recover what the Sailor actually received, what occurred, and the
+   supporting sources. Carry the signed loss basis into the Task record without
+   claiming that focus succeeded.
 5. In `recovering`, actively inquire into the conversation and read available,
    attributable evidence. Clarify missing or disputed facts. Supply a recovery
    JSON object containing `guidance`, `actions_taken`, `decisions`,
