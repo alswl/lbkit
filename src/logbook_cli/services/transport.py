@@ -3,11 +3,13 @@
 import copy
 import hashlib
 import json
+import re
+import subprocess
 
 from logbook_cli import execution, records
 from logbook_cli.adapters import herdr
 from logbook_cli.document import EXIT_REFUSED, LbError
-from logbook_cli.services import herdr_capacity
+from logbook_cli.services import herdr_capacity, skill_capabilities
 from logbook_cli.services.common import Result
 
 DISPATCH_PACKAGE_FIELDS = (
@@ -59,6 +61,46 @@ def require_matching_versions(
             f"recipient CLI {describe(recipient)}. Verify the bound launcher and CLI build.",
             EXIT_REFUSED,
         )
+
+
+def execution_skill_scope(doc, task, binding):
+    names = skill_capabilities.task_external_skills(str(doc.root), task)
+    if not names:
+        return None
+    cwd, repository = skill_capabilities.approved_execution_directory(doc, task, binding)
+    return cwd, repository, names
+
+
+def verify_execution_skills(scope, binding, pinned, observation, ssh_target):
+    if scope is None:
+        return None
+    from logbook_cli.services.task_coordination import recipient_reader
+
+    cwd, repository, names = scope
+    read = recipient_reader(
+        pinned, observation, cwd, binding["work_context"].get("cli_launcher"), ssh_target
+    )
+    try:
+        result = read("skill", "verify-execution", "--root", cwd, "--repository",
+                      repository, "--json", "--", *names)
+        if result.returncode:
+            raise LbError("execution skill verification failed: " + result.stderr.strip(), EXIT_REFUSED)
+        evidence = json.loads(result.stdout)
+        verified = evidence["verified"]
+        if (
+            evidence["cwd"] != cwd or evidence["repository"] != repository
+            or [item["name"] for item in verified] != names
+            or any(
+                item["status"] != "available"
+                or not re.fullmatch(r"[0-9a-f]{64}", item["definition_digest"])
+                for item in verified
+            )
+            or set(evidence["identity"]) != {"worktree", "repository"}
+        ):
+            raise ValueError
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as exc:
+        raise LbError("execution skill evidence unavailable or invalid", EXIT_REFUSED) from exc
+    return evidence
 
 
 def send(
@@ -151,12 +193,17 @@ def send(
     request["task_id"] = task_id
 
     def check_readiness():
-        current, _ = require_synced(doc.root, doc.path, task_id)
+        current, task = require_synced(doc.root, doc.path, task_id)
         if current.data != doc.data or thinking.path.read_bytes() != thinking.data:
             raise LbError("dispatch documents changed before send", EXIT_REFUSED)
         _, envelope = unified.locate(doc.root, doc.path, required=True)
         task_send_guard(envelope["execution"], task_id, operation_id, request)
         require_ready(current, envelope, task_id, dispatch["owner"])
+        if skill_capabilities.task_external_skills(str(current.root), task):
+            raise LbError(
+                "compatible Dispatch cannot verify external Task skills; use a current Task binding",
+                EXIT_REFUSED,
+            )
 
     check_readiness()
     changed = copy.deepcopy(state)
@@ -403,7 +450,7 @@ def send_task(
         nonlocal intent_saved
         herdr_capacity.check_reuse(doc.root, pinned)
         with unified.writer(doc.root, doc.path):
-            current, _ = require_synced(root, log, task_id)
+            current, current_task = require_synced(root, log, task_id)
             if current.data != doc.data:
                 raise LbError(
                     "document changed before send; inspect current instruction",
@@ -423,6 +470,11 @@ def send_task(
                 value["execution"], task_id, request, released=released
             ):
                 require_ready(current, value, task_id, binding["subject"]["subject_id"])
+                if verify_execution_skills(
+                    execution_skill_scope(current, current_task, binding),
+                    binding, pinned, expected_observation, ssh_target,
+                ) != skill_evidence:
+                    raise LbError("execution skill evidence changed before send", EXIT_REFUSED)
             value["execution"]["operations"][operation_id] = intent
             unified.publish_run(doc.root, target, value)
             intent_saved = True
@@ -434,8 +486,10 @@ def send_task(
         pinned, ssh_target = herdr.resolve_binding_scope(native)
         if dry_run:
             herdr_capacity.check_reuse(doc.root, pinned)
+        skill_evidence = None
         if first_start:
             work_context = binding.get("work_context", {})
+            skill_scope = execution_skill_scope(doc, task, binding)
             require_matching_versions(
                 pinned,
                 expected_observation,
@@ -443,6 +497,10 @@ def send_task(
                 cli_launcher=work_context.get("cli_launcher"),
                 ssh_target=ssh_target,
             )
+            skill_evidence = verify_execution_skills(
+                skill_scope, binding, pinned, expected_observation, ssh_target
+            )
+        verified_skills = skill_evidence["verified"] if skill_evidence else []
         result = herdr.control(
             pinned,
             "send",
@@ -453,7 +511,7 @@ def send_task(
             before_mutation=persist,
         )
         if dry_run:
-            return Result(result | {"record_saved": False})
+            return Result(result | {"record_saved": False, "verified_skills": verified_skills})
         if not intent_saved:
             raise LbError(
                 "adapter omitted durable intent; reconcile without resend", EXIT_REFUSED
@@ -484,5 +542,6 @@ def send_task(
                 EXIT_REFUSED,
             )
     return Result(
-        result | {"record_saved": True, "operation": op, "version_token": token}
+        result | {"record_saved": True, "operation": op, "version_token": token,
+                  "verified_skills": verified_skills}
     )

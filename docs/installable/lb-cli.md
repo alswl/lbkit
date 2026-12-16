@@ -1214,6 +1214,51 @@ affected scope. Preserve previous decisions and revocations.
 A whole-route decision uses the output's top-level `route_ref`. A Task scope
 includes its position, preceding work and transitive dependencies.
 
+### Verify repository-owned skills before first send
+
+`lb workflow check NAME --pair --json` returns `pending_verification` for a
+skill reference with a valid name and no definition in the coordinating
+repository. The pair can still return `contract_valid: true` and a usable
+`version_token`. Local available definitions return `pass`. Invalid
+references and known unavailable or unreadable local definitions fail the check.
+
+For a Task relying on a pending skill, mark its single owning repository as
+`@NAME` and include the absolute execution worktree root in the Task's reviewed
+Working directories under the binding's machine. Record that exact path as
+`work_context.working_directory` and the verified launcher as
+`work_context.cli_launcher`. Use `work_context.repository_ref: NAME` for a
+checkout named `NAME`, including linked worktrees nested below it. For a linked
+worktree elsewhere, record the absolute owning checkout path, with basename
+`NAME`, and include both absolute directories in the reviewed scope. The
+recipient must be in the exact bound directory. Its Git common directory must
+identify the approved checkout. Two repositories can share a commit while
+having different ownership. The probe reads definitions only under the
+execution worktree's `.agents/skills/` and `skills/`, without following links.
+
+```sh
+lb task agent inspect LOG TASK_ID --binding-id BINDING --json
+lb task agent send LOG TASK_ID --binding-id BINDING --operation-id OP \
+  --expect-execution-version EXEC_TOKEN --expected-session SESSION \
+  --expected-observation OBS_TOKEN --message-file MESSAGE --dry-run --json
+```
+
+Preview returns `verified_skills` with name, path and definition digest for
+each repository-owned skill that was verified. Apply omits `--dry-run`, uses
+current execution and live observation tokens, and rechecks before writing
+send intent. A mismatch returns exit 4 and leaves the intent and recipient
+input untouched. Compatible `lb agent send` refuses a first send requiring a
+pending skill because its binding lacks equivalent directory and repository
+evidence. Use a current Task binding for that send. Existing submitted replay
+and unknown-delivery rules still apply.
+
+To isolate fixture errors, the read-only command
+`lb skill verify-execution --root WORKTREE --repository OWNING_CHECKOUT --json -- SKILL`
+accepts absolute physical paths and checks Git ownership and the local skill
+files. A successful probe alone establishes neither Task authorization nor a
+live session. For an ownership-negative fixture use a second checkout at the
+same commit with an otherwise valid skill, and keep the approved checkout
+reference fixed.
+
 ### Workflow pairs and create-once startup
 
 Use `workflow list --pair` for pair-aware discovery. Use `workflow show|check NAME --pair` to resolve a logical workflow, its structural docs (including declared parents and legacy aliases), local Prompt, pair token and static findings. A parent declaration uses one simple catalog name in outer Markdown YAML front matter. Use `workflow render NAME --pair --expect-version TOKEN --input-file FILE` to render main and Prompt together. Legacy docs tokens remain valid for docs-only reads and existing unshared maintenance.
@@ -1221,5 +1266,66 @@ Use `workflow list --pair` for pair-aware discovery. Use `workflow show|check NA
 For `log create --pair`, supply `--from-workflow NAME --input-file FILE --expect-version TOKEN --recovery-dir DIR`. Review `--dry-run` first and apply with `--expect-preview`. Store recovery data in an approved owner-private directory on the same filesystem. A complete staged file is linked exclusively. A competing creator survives. A matching original operation can reconcile its private stage after interruption. Retain the original receipt, intent digest and separate selection record. A completed operation cannot recreate a missing or diverged file.
 
 Use `workflow init-prompt NAME --project PROJECT --mind MIND --log LOG --receipt-file RECEIPT --input-file FILE --expect-version TOKEN` with the same preview/apply procedure. It supports registered category and bundle minds. The main must be an existing host-resolved output of the stated owner. Existing Prompts yield a diff, including empty placeholders. Absent Prompts use the documented layout path, exclusive publication and subsequent host role readback. Authoritative verification of both companions after indexing precedes Run initialization. Resume preserves the original Run. Keep human decisions in the reviewed rulings and preserve all existing bodies.
+
+### Start or continue a registered legacy Article
+
+Use a registered mf legacy project and a physical single-file Article indexed
+at its exact project-relative path, for example `docs/example.md`. Use that
+path for `--mind` and the repository-relative path for `--log`. Prepare the
+approved `prompts/` parent. The default new Prompt is
+`prompts/example.md`; lb binds it to the canonical Article in front matter.
+Keep and review the diff for a host-verified existing Prompt. Wrong or
+ambiguous owners, unverified files at the destination, and an unreadable
+index refuse startup. The corresponding Thinking lives under `thinking/`.
+Both role paths must be verified by mf before Run initialization.
+
+For fresh pair creation, preview and apply `log create --pair` as above, keep
+its private receipt, and run `mf article index` in the selected project.
+For continuation, the fixture already has a main created by
+`lb log create LOG --from-workflow NAME --input-file FILE --expect-version DOCS_TOKEN --json`
+and the exact successful stdout saved as a singly linked, owner-only regular
+file (mode 0600) within a physical owner-private directory (mode 0700). Keep
+the original input file, register the Article with `mf article index`, and
+prepare the approved `prompts/` parent. A clean continuation fixture has no
+Prompt, Thinking or Run, and `mf article show` can already read the main.
+
+```sh
+lb workflow check NAME --pair --json
+lb workflow init-prompt NAME --project PROJECT --mind docs/example.md \
+  --log LOG --receipt-file RECEIPT --input-file FILE \
+  --expect-version PAIR_TOKEN --docs-only-receipt --dry-run --json
+```
+
+Omit `--docs-only-receipt` for a pair-created main. For docs-only continuation
+use the original canonical workflow name and original render inputs. Preview
+checks the exact completed receipt structure, pinned template path and digest,
+and main bytes against the current render. Apply omits `--dry-run` and adds
+`--expect-preview PREVIEW_TOKEN`; the main, receipt, owner and render are
+rechecked before exclusive publication. Keep the original receipt and main
+intact. The receipt proves what the operator preserved from the original
+creation, without recording the historical inode or a historical pair choice.
+
+Save the original receipt's `provenance` object under
+`## Workflow creation receipt` and the returned `selection` object under
+`## Workflow selection` in the authorized Thinking companion, each in one
+fenced JSON block. A docs-only selection has `version: 1`,
+`source: "docs-only-continuation"` and `original_receipt_sha256` for the saved
+receipt bytes. It identifies the separately reviewed pair at continuation
+time. When the CLI publishes a Prompt it also records that selection in its
+private publication receipt.
+
+```sh
+mf --root . --project PROJECT article index --json
+mf --root . --project PROJECT article show docs/example.md --json
+lb log init-state LOG --name RUN --document PROMPT --document THINKING --json
+lb workflow diff THINKING --pair --json
+```
+
+Verify that the mf readback owns both exact companions and that the Run
+identity binds the main and both paths. `workflow diff --pair` returns the
+original `pinned` provenance and the separately attributed `selection`.
+Replaying the same Run initialization returns `changed: false`. A matching
+legacy Article startup preview returns the existing `run_id`; a conflicting
+Run, binding or continuation record refuses.
 
 `workflow update --pair --component docs|prompt` previews the selected target. Shared docs and existing startup Prompts yield reviewable differences. An authorized unshared structural edit requires both version and preview tokens. `workflow migrate NAME --dry-run` reports the legacy layout and proposed parent declaration. Migration writes are deferred. `workflow diff THINKING --pair` reports original docs provenance and separately compares the saved logical selection, chain and Prompt. Historical receipts without selection retain unknown logical identity.

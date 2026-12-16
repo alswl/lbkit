@@ -179,6 +179,8 @@ def static_findings(doc):
                                 "pass" if item["status"] == "available" else "invalid"
                             )
                             evidence = item["definition_digest"]
+                        except skill_capabilities.MissingDefinition as exc:
+                            status, evidence = "pending_verification", exc.message
                         except LbError as exc:
                             status, evidence = "invalid", exc.message
                         findings.append(
@@ -375,13 +377,7 @@ def update(root, name, component, content_file, token, dry_run, preview):
     return Result(result)
 
 
-def difference(root, log):
-    doc = load(root, log)
-    pinned = workflows.read_creation_provenance(doc) if doc.unified_state_path else None
-    if not pinned:
-        result = workflows.difference(root, log)
-        result.value["selection"] = None
-        return result
+def read_selection(doc):
     lines = list(workflows.visible_lines(doc.lines))
     headings = [
         (i, line.strip()) for i, line in lines if re.match(r"^ {0,3}#{1,2}\s", line)
@@ -390,9 +386,7 @@ def difference(root, log):
         i for i, (_, line) in enumerate(headings) if line == "## Workflow selection"
     ]
     if not matches:
-        result = workflows.difference(root, log)
-        result.value["selection"] = None
-        return result
+        return None
     if len(matches) != 1:
         refuse("ambiguous workflow selection")
     i = matches[0]
@@ -407,13 +401,43 @@ def difference(root, log):
         selection = decode_json(match[1].encode())
     except ValueError as exc:
         raise LbError("invalid workflow selection JSON", EXIT_REFUSED) from exc
+    if not isinstance(selection, dict):
+        refuse("invalid workflow selection")
+    if {"source", "version", "original_receipt_sha256"}.intersection(selection) and (
+        type(selection.get("version")) is not int
+        or selection.get("version") != 1
+        or selection.get("source") != "docs-only-continuation"
+        or not isinstance(selection.get("original_receipt_sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", selection["original_receipt_sha256"])
+    ):
+        refuse("invalid docs-only continuation selection attribution")
+    return selection
+
+
+def difference(root, log):
+    doc = load(root, log)
+    pinned = workflows.read_creation_provenance(doc) if doc.unified_state_path else None
+    selection = read_selection(doc) if pinned else None
+    if selection is None:
+        result = workflows.difference(root, log)
+        result.value["selection"] = None
+        return result
     if (
-        not isinstance(selection, dict)
-        or selection.get("provenance_digest") != digest(pinned)
+        selection.get("provenance_digest") != digest(pinned)
         or not isinstance(selection.get("name"), str)
         or not isinstance(selection.get("chain"), list)
     ):
         refuse("selection does not identify the original receipt")
+    if selection.get("source") == "docs-only-continuation":
+        template = workflows.RECEIPT_TEMPLATE_PATH.fullmatch(pinned["workflow"])
+        chain = selection["chain"]
+        if (
+            not template or template[1] != selection["name"]
+            or len(chain) != 1 or not isinstance(chain[0], dict)
+            or chain[0].get("path") != pinned["workflow"]
+            or chain[0].get("resolved") != pinned["workflow"]
+        ):
+            refuse("docs-only selection does not match the canonical original template")
     _, run = unified.locate(doc.root, doc.path, required=True)
     bound_main = state.project(doc.path, doc.root) / run["identity"]["log_path"]
     if selection.get("main") != bound_main.relative_to(doc.root).as_posix():

@@ -166,66 +166,24 @@ def recipient_launcher_version(
     """Read the exact bound launcher without entering input into the recipient pane."""
     import json
     import re
-    import shlex
-    import subprocess
 
-    from logbook_cli.adapters import herdr
     from logbook_cli.bootstrap import CliIdentity
 
     unknown = CliIdentity(None, None)
-    if cli_launcher is None:
-        return unknown
-    validate_cli_launcher(cli_launcher)
-    remote = binding["machine"] != "local"
-    if remote and (not isinstance(ssh_target, str) or not ssh_target.strip()):
-        return unknown
-
-    current = herdr.inspect(binding)
-    if (
-        not current["live_verified"]
-        or current["observation_token"] != expected_observation
-    ):
-        return unknown
-    cwd = current["observation"].get("cwd")
-    if not isinstance(cwd, str) or not PurePosixPath(cwd).is_absolute():
-        return unknown
-    if working_directory is not None and PurePosixPath(cwd) != PurePosixPath(
-        working_directory
-    ):
-        return unknown
-
-    def read(option):
-        command = [cli_launcher, option]
-        if remote:
-            command = [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=5",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                "UpdateHostKeys=no",
-                "--",
-                ssh_target,
-                f"cd {shlex.quote(cwd)} && exec {shlex.join(command)}",
-            ]
-        result = subprocess.run(
-            command,
-            cwd=None if remote else cwd,
-            capture_output=True,
-            text=True,
-            timeout=10,
+    try:
+        read = recipient_reader(
+            binding, expected_observation, working_directory, cli_launcher, ssh_target
         )
-        return result.stdout.strip() if result.returncode == 0 else ""
+    except LbError:
+        return unknown
 
     def version_valid(version):
         return isinstance(version, str) and re.fullmatch(
             r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+.][a-zA-Z0-9.-]+)?", version
         )
 
-    output = read("--build-identity")
+    result = read("--build-identity")
+    output = result.stdout.strip() if result.returncode == 0 else ""
     if output:
         try:
             identity = json.loads(output)
@@ -238,8 +196,45 @@ def recipient_launcher_version(
             ):
                 return CliIdentity(identity["version"], implementation)
     # Old launchers can report a version for diagnostics without proving compatibility.
-    version = read("--version")
+    result = read("--version")
+    version = result.stdout.strip() if result.returncode == 0 else ""
     return CliIdentity(version, None) if version_valid(version) else unknown
+
+
+def recipient_reader(binding, expected_observation, working_directory, cli_launcher, ssh_target):
+    import shlex
+    import subprocess
+
+    from logbook_cli.adapters import herdr
+
+    validate_cli_launcher(cli_launcher)
+    remote = binding["machine"] != "local"
+    if remote and (not isinstance(ssh_target, str) or not ssh_target.strip()):
+        raise LbError("missing pinned execution endpoint", EXIT_REFUSED)
+    current = herdr.inspect(binding)
+    cwd = (current.get("observation") or {}).get("cwd")
+    if (
+        not current["live_verified"]
+        or current["observation_token"] != expected_observation
+        or not isinstance(cwd, str)
+        or not PurePosixPath(cwd).is_absolute()
+        or (working_directory is not None and cwd != working_directory)
+    ):
+        raise LbError("live session or execution cwd differs from the binding", EXIT_REFUSED)
+
+    def read(*args):
+        command = [cli_launcher, *args]
+        if remote:
+            command = [
+                "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+                "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
+                "--", ssh_target, f"cd {shlex.quote(cwd)} && exec {shlex.join(command)}",
+            ]
+        return subprocess.run(
+            command, cwd=None if remote else cwd, capture_output=True, text=True, timeout=10,
+        )
+
+    return read
 
 
 def result_value(runtime, refs, payload):
