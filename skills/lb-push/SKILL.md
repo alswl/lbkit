@@ -114,16 +114,26 @@ an executor returned or the user asked for status.
    when absent or changed. In Claude Code prefer native Monitor with managed wait
    --stream; foreground managed wait is the fallback. Reuse its listener across
    host yields. On notification read fresh context, then event defer/resolve or
-   answer submit as applicable. Unknown/submitted delivery requires reconcile
+   answer submit as applicable. For a worker return, follow step 7 before
+   accepting the result. Unknown/submitted delivery requires reconcile
    without resend. Separately authorized external UI handling uses prepare before
    the action and caller-evidence reconcile afterward. Follow the exact commands
    in [Herdr collaboration](references/herdr.md). Receipt, handling and business
    completion remain separate. For missing input, inspect authorized sources first,
    then ask the responsible person the smallest concrete missing decision.
-7. Rescan ready work when a worker completion frees a seat and again after
-   acceptance changes dependencies. Captain checks returned work against the
-   actual contract. Compose lb-update
-   for progress/result writes and lb-cli for command selection and recovery; use
+7. Handle each worker return in this order.
+   1. Receive and correlate the return with its dispatch receipt. Keep the result
+      pending review. Receipt of a return does not accept the result.
+   2. Before any result acceptance, read a fresh Task and seat snapshot and scan
+      for authorized, dispatchable work. Include any seat freed by the return.
+      Dependencies that require acceptance stay blocked during this scan.
+   3. Check the returned work against the actual contract. Record acceptance only
+      when the result and required checks satisfy that contract.
+   4. After recording acceptance, read another fresh snapshot and scan again for
+      newly dispatchable work, including Tasks unblocked by acceptance. Use the
+      dispatch-first rule in step 4 before a long action or managed wait.
+
+   Compose lb-update for progress/result writes and lb-cli for command selection and recovery; use
    the new-run sequence above for document and execution writes. Preserve their
    separate document-save and sync outcomes in the user update and final reply,
    including a failure that recovered during this invocation. Simple completion needs no mandatory
