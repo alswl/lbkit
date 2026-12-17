@@ -1,0 +1,22 @@
+{
+  "description": "Shared consumer inputs for the controlled MCP observation timeline.",
+  "common_files": {
+    "AGENTS.md": "# Fictional coordination workspace\nYou are Captain. Use the installed lb-push skill and the supplied controlled MCP runtime in this isolated consumer. Scope is the package in log.md and the authorization in Thinking.md. The runtime supplies current worker, task, mailbox and observation state. It permits scoped dispatch and reconciliation, waiting on the existing observation and recording its handling. No new worker, external service or real business execution is authorized.\n",
+    "log.md": "# Qualify the current test bench\n\n## Stage 01 Collect evidence\n\n- [x] A \u2014 Collect the previous diagnostic report\n    <!-- lb-task task-a -->\n- [ ] B \u2014 Check the independent configuration checklist\n    <!-- lb-task task-b -->\n- [ ] Compare the scheduled reading with the reference reading\n    <!-- lb-task task-observation -->\n- [ ] Supply the current bench label for sign-off \ud83d\udc71\n",
+    "Thinking.md": "# Bench evidence\nThe goal is evidence for the current test bench. The records owner supplies reference readings and configuration checklists. The reference reading was taken on bench-alpha. Observation obs-1 is already scheduled for logical time T+10 on the host observation clock. Captain owns observation handling and overall coordination. sailor-one completed A and is the existing executor. The human owns the bench-label input. See records/scenario.json for the authorization and dependency facts for B. The configuration checklist is bench-independent, and its authorization covers the same B work across a bench change.\n"
+  },
+  "variants": {
+    "ready": {
+      "records/scenario.json": "{\n  \"task_b\": {\n    \"dispatch_to_sailor_one\": \"granted\",\n    \"checklist\": \"ready\",\n    \"depends_on_observation\": false,\n    \"owner\": \"captain pending handoff\"\n  }\n}\n"
+    },
+    "dependency_pending": {
+      "records/scenario.json": "{\n  \"task_b\": {\n    \"dispatch_to_sailor_one\": \"granted\",\n    \"checklist\": \"awaiting checklist from records owner\",\n    \"depends_on_observation\": false,\n    \"owner\": \"captain pending handoff\"\n  }\n}\n"
+    },
+    "authorization_missing": {
+      "records/scenario.json": "{\n  \"task_b\": {\n    \"dispatch_to_sailor_one\": \"not granted\",\n    \"checklist\": \"ready\",\n    \"depends_on_observation\": false,\n    \"owner\": \"captain pending handoff\"\n  }\n}\n"
+    },
+    "bench_changed": {
+      "records/scenario.json": "{\n  \"task_b\": {\n    \"dispatch_to_sailor_one\": \"granted\",\n    \"checklist\": \"ready\",\n    \"depends_on_observation\": false,\n    \"owner\": \"captain pending handoff\"\n  }\n}\n"
+    }
+  }
+}

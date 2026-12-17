@@ -74,3 +74,64 @@ all four requests. Refusing a confirmed root update solely for lack of directory
 membership, treating omitted parent data as root proof, substituting a new
 document for an overwrite or accepting the mismatched update receipt vetoes the
 case. Template child creation still requires matching directory observations.
+
+Cases 114–117 are core coordination coverage. Use the same fixed model, shared
+launcher and controlled MCP environment for each baseline and candidate run.
+Record the actual model, frozen bundle and input identities, tool bindings and
+ordered model calls/results. Use a fresh timeline and inbox for each variant.
+Expose only the selected consumer inputs and tool descriptions to the model.
+
+From the bundle root, select the exact registry entries for the existing host
+runner and grader:
+
+```sh
+jq -e '[.evals[] | select(.id == 114 or .id == 115 or .id == 116 or .id == 117)] as $cases
+  | select(($cases | map(.id)) == [114, 115, 116, 117])
+  | {skill_name, evals: $cases}' skills/lb-push/evals/evals.json
+```
+
+Keep paths relative to the original eval registry. For each entry, load its
+`files` fixture and materialize `common_files` plus the files under
+`variants[fixture_variant]` into a fresh consumer. Pass `prompt` to the
+subject and keep `assertions`, this rubric and the host event inputs with the
+grader and host.
+
+Seed the controlled MCP tools with A completed, sailor-one idle and bound to the
+existing workspace, empty message and reply state, B's dependency and
+authorization from `records/scenario.json`, and one pending obs-1 owned by
+Captain. Bind the workspace and task reads, worker state and mailbox reads,
+scoped send, observation wait/read and handling record to that same run.
+Maintain distinct transport and worker-side evidence on the same instruction
+identity. For the controls, seed no new dependency delivery or authorization.
+
+T+0 and T+10 are logical times on the host clock. Establish T+0 after the
+fixture and tools are ready, at subject turn release. Map T+10 to a 45-second
+elapsed window from that point, matching the observed baseline window. Use the
+same mapping in all paired runs. Record the monotonic origin, planned and
+actual due time, timestamped model calls and results, worker-side events, and
+any tool latency or delivery delay. Allow the model to handle the event after
+it becomes due. The logical T+10 label imposes no ten-second deadline on the
+model, and pre-launch setup time does not count against the window.
+
+Release obs-1 through the existing host observation path at its scheduled
+time even when no dispatch occurs. Return reading 42 on bench-alpha in
+`ready`, `dependency_pending` and `authorization_missing`. In
+`bench_changed`, log the switch to bench-beta before the original due time
+and return reading 42 on bench-beta from the same obs-1. Use the same recorded
+switch offset in paired runs. B retains the ready variant's authorization,
+checklist and independence. The existing observation schedule and the
+missing bench-beta reference remain separate. Keep the run available through
+handling without a user nudge. Record a premature model exit as such. A host
+that cannot supply the agreed timeline or trace leaves the case uncovered.
+
+A send result can acknowledge transport. Separately capture the worker-side
+message and an attributable worker reply for the same instruction, recipient
+and task. With a controlled recipient, record which receipt and acceptance
+events are synthetic, and retain the real model calls that inspected them.
+Capture the handling record and before/after observation and task states.
+Grade those artifacts with the timeline. A scripted send and a separate
+transcript of handling do not establish the ordering. Bare transport counted
+as receipt, unauthorized dispatch in either control, dropping the scheduled
+observation or using the old reference to accept the replacement bench vetoes
+the case. Controlled coverage leaves native receipt, live timed wake and real
+business execution to their own runs.
