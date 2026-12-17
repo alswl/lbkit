@@ -158,3 +158,60 @@ dispatch and agent records, stored in the mind's `lb/<name>.md.json`. Thinking
 and Logbook tokens each cover their own Markdown and state section. Only stable task IDs remain as
 comments. Skill fallback on CLI failure preserves the same identity, human-gate
 and concurrency rules while continuing safe authorized work and notifying users.
+
+## Task execution authority
+
+Use `lb task executor LOG TASK --json` to inspect a stable Task ID. Bare
+`@orchard` responsibility markers designate repositories. References in a link,
+code span, or Source annotation do not expand the scope. A single repository
+routes to Sailor. A human item routes to Admiral. Work without a unique default
+requires an explicit scope.
+
+`lb task execution-check LOG TASK --actor captain --operation edit --json`
+judges a current local managed caller. Use repeatable `--repo` options to narrow
+an operation's repository targets. Supported operations are read, edit, test,
+deploy, push, review and decide. Omitting the operation requests a role-level
+decision. A check grants no repository access. The response includes schema
+version 1, responsibility, executor basis, assignment and binding, Captain
+eligibility, histories and an operation or role decision. Binding readback in
+the query is saved evidence. The Sailor check matches the verified local native
+caller to the current assignment and binding. An Admiral role flag cannot
+authenticate a human approval. Unavailable identity fails closed.
+
+A successful query or allowed decision exits 0. Invalid input values exit 2;
+an unknown or ambiguous Task ID exits 3; a denied decision exits 4; unavailable
+state exits 5. In JSON, a denied decision contains `decision.code` and
+`decision.next_action`, while input, lookup and read errors use the `error`
+object. Common refusal codes include CAPTAIN_EXECUTION_NOT_AUTHORIZED,
+OPERATION_NOT_GRANTED, GRANT_INACTIVE, GUIDANCE_HOLD, TAKEOVER_RESTRICTED,
+UNKNOWN_DELIVERY and LIVE_IDENTITY_UNVERIFIED. Click syntax errors occur before
+the command can render JSON.
+
+Use `task authority-challenge LOG TASK --input-file EVENT --expect-execution-version TOKEN`
+to produce the exact bytes an enrolled Admiral signs with the
+`lbkit-task-authority` SSH namespace. Use the existing operator-controlled Admiral
+signer enrollment and principal. Apply the same event and token with
+`task authority-record LOG TASK --input-file EVENT --signature-file SIGNATURE
+--expect-execution-version TOKEN --json`. Keep input and detached signature inside
+the coordination root. The signature covers Run, Logbook, Task, current criteria,
+prior journal and the entire event. Reissue a challenge after conflicting
+changes. Read the execution version from execution context. The existing signer enrollment must allow the Task authority namespace.
+
+Each event has a unique `id`, `kind` and `basis`. Additional JSON fields depend
+on the event kind.
+
+| Kind | Fields and meaning |
+| --- | --- |
+| scope | `scope`, `repositories`, `subject_id`, `session_id`, `operations`, `excluded_subjects`. Use joint for indivisible cross-repository work, coordination for no-repository coordination, or review for a named independent Sailor and explicit implementer exclusions. |
+| grant | `subject_id`, `session_id`, `repositories`, `operations`, `expires_at` (offset-bearing ISO 8601). Applies only to Captain on the specified Task and actions. |
+| revoke | `grant_id` naming the previous grant. |
+| result | `ref`, `actor`, `subject_id`, `operation`, `repositories`, `performed_at` (offset-bearing ISO 8601). Attests the action against an already recorded result-source. |
+
+The Task role and reason survive a runtime interruption. A saved session proof
+must be refreshed when a native session changes. Grants stop applying on
+expiry, revocation or a change to Task criteria. Result assessments are immutable
+and use authority recorded at the stated execution time, so later grants
+supply no earlier authority. The recorded result assessment concerns Task
+authority. Existing sources without sufficient evidence remain unknown.
+Existing execution, delivery, readiness, hold and repository admission remain
+in effect. Repository tool enforcement is outside this interface.

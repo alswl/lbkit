@@ -52,7 +52,9 @@ an executor returned or the user asked for status.
 ## Judge and execute
 
 1. Reconcile current Task facts, dependencies, ownership and actual observations.
-   Select the next authorized work. Unknown, paused and blocked tasks remain
+   Build the current set of authorized, dispatchable Tasks across the advancement.
+   Query `lb task executor LOG TASK --json` by stable Task ID. Keep responsibility,
+   assignment and live binding separate. Unknown, paused and blocked tasks remain
    visible, with their actual exit conditions. A cancelled dependency is not done.
    For a design delivery Task, wait for the host workflow return and keep its
    dependents pending. Scheduling the design deliverable does not start it.
@@ -69,14 +71,28 @@ an executor returned or the user asked for status.
    available recipient. When all apply, enter [lb-handback](../lb-handback/SKILL.md).
    A direction to retain control keeps Captain responsible for coordination.
    Resolve blockers through the current Sailor, authorized reassignment or a
-   human decision. Apply the [bounded direct-edit exceptions](../../docs/installable/coordination.md#scoped-takeover-and-execution-handoff)
-   only within their stated limits. Recover prior automatic takeover records for
+   human decision. Captain checks each proposed operation with
+   `lb task execution-check LOG TASK --actor captain --operation ACTION --json`
+   and checks actual host and repository permissions separately. Retaining control,
+   small edits, and missing Sailors supply no Task authority. Recover prior automatic takeover records for
    reconciliation or authorized handback; further takeover execution requires
    an explicit Admiral instruction. Ordinary delegation
    uses the current Herdr skill and [collaboration reference](references/herdr.md).
    Do not add an executor or independent reviewer merely to complete a small
    authorized task; required independent checks still remain independent.
-4. Give Sailor a self-contained instruction: Task identity, work, inputs, constraints,
+4. Before a long Captain action or any managed wait, dispatch every currently
+   authorized and ready Task that has a compatible available Sailor. Recompute
+   readiness and free seats after each send, handling unknown delivery through
+   reconciliation. Skip temporarily blocked items while progressing independent
+   work. Before switching to the long action or wait, re-read the current queue
+   and confirm that no authorized Task can still be dispatched.
+   For rework, first attempt the original assigned Sailor. When a session is
+   unavailable, recover or open an authorized compatible seat and verify the new
+   binding. If that fails, record the observed reason, attempted recovery, eligible
+   recipients, and unlock condition on the Task using existing progress commands.
+   Reassign through `task assign` with a recorded basis only when authorized;
+   rebind against the new assignment revision. Capacity or recovery failure alone
+   leaves the Task blocked. Give Sailor a self-contained instruction: Task identity, work, inputs, constraints,
    desired outcome, verification and escalation conditions. Sailor does not read
    or write Logbook or call Task mutation commands. Captain alone records work,
    correlates replies and handles old instructions or in-flight replacements.
@@ -98,14 +114,26 @@ an executor returned or the user asked for status.
    when absent or changed. In Claude Code prefer native Monitor with managed wait
    --stream; foreground managed wait is the fallback. Reuse its listener across
    host yields. On notification read fresh context, then event defer/resolve or
-   answer submit as applicable. Unknown/submitted delivery requires reconcile
+   answer submit as applicable. For a worker return, follow step 7 before
+   accepting the result. Unknown/submitted delivery requires reconcile
    without resend. Separately authorized external UI handling uses prepare before
    the action and caller-evidence reconcile afterward. Follow the exact commands
    in [Herdr collaboration](references/herdr.md). Receipt, handling and business
    completion remain separate. For missing input, inspect authorized sources first,
    then ask the responsible person the smallest concrete missing decision.
-7. Captain checks returned work against the actual contract. Compose lb-update
-   for progress/result writes and lb-cli for command selection and recovery; use
+7. Handle each worker return in this order.
+   1. Receive and correlate the return with its dispatch receipt. Keep the result
+      pending review. Receipt of a return does not accept the result.
+   2. Before any result acceptance, read a fresh Task and seat snapshot and scan
+      for authorized, dispatchable work. Include any seat freed by the return.
+      Dependencies that require acceptance stay blocked during this scan.
+   3. Check the returned work against the actual contract. Record acceptance only
+      when the result and required checks satisfy that contract.
+   4. After recording acceptance, read another fresh snapshot and scan again for
+      newly dispatchable work, including Tasks unblocked by acceptance. Use the
+      dispatch-first rule in step 4 before a long action or managed wait.
+
+   Compose lb-update for progress/result writes and lb-cli for command selection and recovery; use
    the new-run sequence above for document and execution writes. Preserve their
    separate document-save and sync outcomes in the user update and final reply,
    including a failure that recovered during this invocation. Simple completion needs no mandatory

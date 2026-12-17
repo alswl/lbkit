@@ -497,6 +497,26 @@ def register_task_coordination():
 
     route(agent, "self-check", self_check.send, LOG, INPUT, EXECUTION_TOKEN, DRY_RUN)
 
+    from logbook_cli.services import task_authority
+
+    task_id = click.argument("task_id")
+    route(tasks.task, "executor", task_authority.query, LOG, task_id)
+    route(
+        tasks.task, "execution-check", task_authority.query, LOG, task_id,
+        click.option("--actor"),
+        click.option("--operation"),
+        click.option("--repo", multiple=True),
+        check=True,
+    )
+    route(
+        tasks.task, "authority-challenge", task_authority.record, LOG, task_id,
+        INPUT, EXECUTION_TOKEN,
+    )
+    route(
+        tasks.task, "authority-record", task_authority.record, LOG, task_id,
+        INPUT, EXECUTION_TOKEN, click.option("--signature-file", required=True), DRY_RUN,
+    )
+
     for name, action in [
         ("assign", "assign"),
         ("unassign", "unassign"),

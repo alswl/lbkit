@@ -1,7 +1,7 @@
 ---
 name: lb-takeover
 version: 0.6.1-dev
-description: "Use when Admiral explicitly instructs Captain to take over execution: the current main Agent personally executes the whole authorized advancement, including later tasks, until human-authorized release. Recover ownership safely; repeated entry is idempotent."
+description: "Use when Admiral explicitly instructs Captain to take over execution: Captain retains control until human-authorized release and checks authority for each operation. Recover ownership safely; repeated entry is idempotent."
 ---
 
 Read the [document state and CLI failure recovery contract](../../docs/installable/document-state.md).
@@ -26,7 +26,7 @@ a separate fact established in step 2.
    human can narrow it or set a release condition. Verify the explicit Admiral
    instruction before entering. Route a difficult problem or repeated failed
    repairs through the owning Sailor or authorized reassignment while takeover
-   authority is absent. Use the shared contract for bounded direct edits. Unsettled design goes to its responsible party. Use lb-plan for the
+   authority is absent. Check each proposed action against the Task authority record and its actual operation permissions. Unsettled design goes to its responsible party. Use lb-plan for the
    scheduling impact and leave dependent work waiting. Takeover supplies no
    design authority. Experiments still need the bounded POC gate.
 2. With the lb CLI, read execution context and record the already-given takeover
@@ -71,7 +71,7 @@ a separate fact established in step 2.
 6. At each task's exit, record actual changes, candidate identity, checks and
    limitations as Captain's direct result; a diagnosis may finish while the
    business operation remains failed. During explicit takeover, continue later
-   tasks personally: completion, skill switches and interruption are not handback.
+   tasks with verified operation authority. Completion, skill switches and interruption are not handback.
    Enter [lb-handback](../lb-handback/SKILL.md) only on an explicit Admiral release or
    a met, previously authorized condition. Preparing a handback permits no dispatch. Handback is complete only
    after receipt/readiness and ownership/status reconciliation; then drop `👨‍✈️`
