@@ -105,7 +105,7 @@ def read(path, root=None):
             "result_sources",
         }
         for key, runtime in ex["tasks"].items():
-            if not isinstance(runtime, dict) or set(runtime) != required_runtime:
+            if not isinstance(runtime, dict) or set(runtime) - {"authority"} != required_runtime:
                 raise ValueError("invalid Task runtime shape: " + key)
             if (
                 not isinstance(runtime["assignment_revision"], int)
@@ -115,6 +115,10 @@ def read(path, root=None):
                 or not isinstance(runtime["result_sources"], dict)
             ):
                 raise ValueError("invalid Task runtime collections")
+            if "authority" in runtime:
+                from logbook_cli.task_authority import validate_journal
+
+                validate_journal(runtime["authority"])
             if (
                 runtime["current_binding_id"] is not None
                 and runtime["current_binding_id"] not in runtime["execution_bindings"]

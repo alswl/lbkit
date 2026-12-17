@@ -363,3 +363,13 @@ reconcile outstanding sends. Do the same for unknown outcomes created before
 the cross-run index existed. The index tracks new supported Task and Dispatch
 CLI sends. Native tools called directly outside these routes do not publish
 an lbkit delivery record.
+
+### Task execution authority compatibility
+
+Hosts using signed Task authority events must allow the `lbkit-task-authority`
+namespace in the operator's Admiral signer enrollment. Existing Tasks and Runs
+without an authority journal remain compatible. A Run with authority events
+requires a reader that supports the journal. Preserve the journal when
+evaluating rollback. Signed scopes and grants depend on the Task criteria and
+current native identity, so a session replacement requires fresh proof while
+the responsibility and default role remain available.

@@ -20,6 +20,16 @@ from the real skill path. Read [document adapters](../lb-update/references/docum
 and [state recovery](../../docs/installable/document-state.md) before writes.
 A failed read is a specific gap; a guessed path is not evidence of absence.
 
+## Execution authority and seats
+
+Use `lb task executor LOG TASK --json` for the Task scope, role and basis.
+Validate the current assignee and native binding separately. Compare each ready
+Task with authorized idle or recoverable Sailors and actual parallel constraints,
+including ownership, capacity, dependency, takeover and hold. Return per-Task
+evidence for unavailable matches, failed recovery, and the observation that
+would unblock dispatch. For Captain work, run `task execution-check` with the
+specific operation and confirm separate repository and operation permissions.
+
 ## Scope and feasibility
 
 Read the current Logbook, `log context LOG --no-link-content --json`,

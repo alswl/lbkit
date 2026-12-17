@@ -4,6 +4,17 @@ version: 0.6.1-dev
 description: "Create, revise or review a Logbook route. Use for adding/removing/splitting Tasks, changing outcomes, order, dependencies, planned responsibility, skill chains, goals, design dependencies or acceptance criteria, including route changes requested through lb-update. Coordinate design delivery and readiness using responsible-party reports. Does not dispatch execution."
 ---
 
+## Task execution responsibility
+
+Identify the repositories that must deliver each Task. Use bare responsibility
+markers for the owning repository and keep external references in links or source
+annotations. Split independently deliverable work and independently readable
+evidence by repository. Keep an indivisible joint cutover or a verification that
+only makes sense as one joint observation together, with the actual scope and
+Admiral's authorization recorded. Route a single repository, including rework, to
+its Sailor. Preserve independent review and separate human decisions. Record the
+reason a joint Task cannot be split and cite the evidence that could disprove it.
+
 ## Initialize and synchronize new runs
 
 After generating an authorized new Markdown Logbook, run log init-state LOG

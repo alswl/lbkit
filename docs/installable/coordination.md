@@ -106,15 +106,12 @@ Admiral instruction activates [lb-takeover](../../skills/lb-takeover/SKILL.md).
 Apply an instruction already given without asking again. Takeover remains subject
 to actual execution, repository, model/provider, Git and publication permissions.
 
-Captain may directly make a specified change when Admiral explicitly requests
-or permits Captain to change that repository, task or scope. Captain may also
-correct a small error in the current task when the target is clear, the impact
-is local and the result can be verified immediately. Apply stricter repository
-rules, preserve the current candidate and keep a single writer in both cases.
-The permission covers the change and its verification. The work package stays
-with Sailor. If investigation, broader changes or possible concurrent writes
-emerge, return to coordination and obtain new explicit authority if Captain
-needs to proceed.
+Captain checks the particular Task and operation before acting. Single-repository
+work stays with its Sailor unless a Task-specific Admiral grant applies.
+An authorized indivisible joint operation may be routed to Captain, including a
+joint read whose assertion requires a shared observation. Keep repository access,
+the actual operation's permission and the single-writer boundary in force.
+See [Task execution authority](domain-commands.md#task-execution-authority).
 
 Explicit Admiral takeover/handoff instructions also select the
 mode. The switch itself needs no repeated approval and grants no additional
@@ -130,7 +127,7 @@ or repository changes and interruption recovery do not release it.
 Until Admiral permits dispatch again or a previously authorized handback condition
 is met, do not create, resume or prompt any other executor for this advancement:
 Herdr tabs/panes, existing sessions, sub-agents, model-backed helpers, testers and
-reviewers alike. Continue ordinary next tasks personally. Leave a required
+reviewers alike. Continue only the Tasks and operations for which Captain has authority. Leave a required
 independent review pending and report the conflict; Captain self-tests do not
 satisfy it. Work outside this advancement need not stop; reconcile conflicting
 ownership without killing operations or discarding changes. A release covers only
