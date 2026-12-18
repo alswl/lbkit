@@ -108,7 +108,7 @@ def run(command: str, as_json: bool, **options: Any) -> None:
         except stacks.StackError as exc:
             result.status = exc.status
             result.results = []
-            result.diagnostics = [exc.diagnostic]
+            result.diagnostics = list(exc.diagnostics)
         except OSError as exc:
             result.status = "io_error"
             result.results = []
