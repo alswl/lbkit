@@ -1,7 +1,7 @@
 ---
 name: lb-overview
 version: 0.6.1-dev
-description: "Map a Logbook into one diagram per Stage for handoff, release or acceptance review. Deliver native Mermaid, a controlled HTML preview, or rendered terminal text with activity lookup. For rendered text, report Skill discovery, runtime dependencies, installation and per-Stage fallbacks. Use lb-status for progress and lb-plan for route changes."
+description: "Map a Logbook into one diagram per Stage for handoff, release or acceptance review. Deliver each requested target as native Mermaid, controlled HTML, terminal diagram rendering or terminal activity lookup. Report the actual renderer and runtime outcome, or explain why an activity-only lookup did not invoke a renderer. Use lb-status for progress and lb-plan for route changes."
 ---
 
 # Map the delivery route
@@ -22,35 +22,41 @@ Before drawing, make a reviewable mapping with one row and a unique, stable key 
 
 ## Present the reviewed diagrams
 
-Use the [Stage presentation workflow](references/stage-presentation.md) for
-controlled HTML or terminal output. Prepare one shared mapping from the
-reviewed route, activities and Mermaid sources. Keep Activity IDs stable
-across the diagram, evidence, fallback and locator. Start labels with the
-Activity ID followed by ` · ` so the HTML preview can find the actual message
-or node. Include directly dependent Task IDs, actors, action, visible status
-and evidence in the text view. Keep the human gate and evidence gaps visible.
-
-## Present the reviewed diagrams
-
 Prepare one shared mapping from the reviewed route, activities and Mermaid
 sources. Keep Activity IDs stable across each diagram, evidence, fallback and
 locator. Start labels with the Activity ID followed by ` · ` so the HTML
 preview can find the actual message or node. Include direct dependencies,
 actors, actions, visible status, evidence and the human gate in the text view.
 
+Identify what the user asked for at each destination. An HTML diagram request
+does not turn a terminal activity-only lookup into a terminal diagram request.
+
 - **Native Mermaid or source requested.** Deliver the Stage diagrams as
   Mermaid fences.
 - **Controlled HTML requested.** Use the [Stage presentation workflow](references/stage-presentation.md)
-  for independently fitted diagrams, actual-size and width controls, keyboard
-  panning, and Activity lookup. Keep a readable Stage fallback in the page.
-- **Terminal or other text destination.** Follow the [text output workflow](references/text-output.md)
-  to discover the installed beautiful-mermaid Skill or prepare the approved
-  public npm runtime in the worktree. Verify each rendered Stage against its
-  source. Use the [Stage presenter](references/stage-presentation.md#terminal)
-  for wrapped or wide text, Activity lookup, and a readable fallback for
-  each failed or lossy diagram. Keep any successful diagram as rendered.
-  State which Skill or public runtime was used, what was installed or reused,
-  and any discovery, installation or rendering failures in the final output.
+  for independent fit and actual size, width controls, keyboard panning,
+  and Activity lookup. Keep a readable Stage fallback in the page.
+- **Terminal diagrams or rendered text requested.** Follow the
+  [text output workflow](references/text-output.md) for every requested
+  Stage. Discover the installed beautiful-mermaid Skill or prepare the
+  approved public npm runtime in the worktree. Verify each render against
+  its source. Use the Stage presenter for readable fallback where rendering
+  fails or loses information. Keep each successful diagram as rendered.
+- **Terminal activity lookup requested.** Use the
+  [Stage presenter](references/stage-presentation.md#terminal) with
+  `--activity` and the requested width. When the terminal request only asks
+  for a lookup, deliver the matching record in activity lookup mode. State
+  explicitly that the renderer was not run because the terminal request was
+  for activity lookup only.
+- **Terminal diagrams and lookup both requested.** Run both paths using the
+  same mapping and deliver both results. A width constraint, Activity ID or
+  completed HTML preview does not replace a requested terminal diagram.
+
+Report each requested target's actual tool outcome in the final response.
+For rendered text, report Skill discovery, runtime reuse or installation, and
+each Stage's result or fallback. For terminal lookup, report the locator,
+selected ID and width. Describe an unrun step as unrun. Report installations
+only when they occurred.
 
 ## Draw Stage sequences
 
@@ -155,7 +161,7 @@ locator to verify the visible ID and intended lane or evidence note.
 
 ## Share and verify
 
-Default to compact Markdown with fenced Mermaid blocks. For requested HTML, include the diagrams and readable text fallback. For terminal and other text destinations, deliver each verified text render or its readable Stage fallback. Keep terminal activity lookup available from the same mapping. In diagrams-only mode, attach each fallback to its corresponding Stage.
+Default to compact Markdown with fenced Mermaid blocks. For requested HTML, include the diagrams and readable text fallback. For terminal diagram requests, deliver each verified text render or its readable Stage fallback. For terminal activity lookup, deliver the requested record from the same mapping. In diagrams-only mode, attach each fallback to its corresponding Stage.
 
 Before delivery, compare the diagrams with the Activity mapping and sources. Check dependency direction, actual owners, lane order and groups, statuses, branch conditions, and fragment boundaries. Check each lane against its recorded type and label, including that each repository-assigned Agent label is exactly its repository name after removing the icon. Trace every Activity arrow by key to its source and tool in the diagram or full overview table. For browser-rendered output, render the actual output at desktop and narrow viewport widths. Inspect participant icons, box and loop extents, clipping, unintended line and label overlaps, contrast, and legibility. At narrow widths, tab to the scroll region, confirm visible focus, and use real ArrowRight and ArrowLeft key presses to measure changes in its scroll offset and reach the last lane. Setting the offset directly verifies geometry only. Report untested keyboard behavior as unverified. In a colored render, check the line, label and arrowhead for completed, planned and unverified messages, including differently colored messages that originally shared a marker.
 
