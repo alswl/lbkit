@@ -47,11 +47,77 @@ uses:
 Consumer notes.
 ```
 
-All displayed fields are required. Arrays may be empty. `id` must equal the filename stem and is the durable card key. Title and summary explain the card, aliases are search terms, provider identifies the publisher, tags are filter keys, and related gives exact existing card IDs without self references or duplicates. Tags are unique. Normalized aliases are unique across all cards, including within a card, and may not collide with any card ID. Title duplication is allowed. Filename or ID replacement creates a new identity and requires its related links to be edited explicitly. Front matter opens on the first line with `---` and closes at the next standalone `---`.
+All displayed fields except the optional `resources` array are required. Arrays may be empty. `id` must equal the filename stem and is the durable card key. Title and summary explain the card, aliases are search terms, provider identifies the publisher, tags are filter keys, and related gives exact existing card IDs without self references or duplicates. Tags are unique. Normalized aliases are unique across all cards, including within a card, and may not collide with any card ID. Title duplication is allowed. Filename or ID replacement creates a new identity and requires its related links to be edited explicitly. Front matter opens on the first line with `---` and closes at the next standalone `---`.
 
-Adoption booleans express the consumer's current operational assessment. They are required and never inferred from uses. Each resource has the three fields shown. Its identity is `(kind,target)` within the card. `kind` is `docs`, `repo`, `skill` or `cli`. Docs accept an HTTPS URL or existing local file, repo accepts HTTPS or an existing local directory, skill accepts a slug, and cli accepts a space-separated sequence of ASCII command words matching `[a-zA-Z0-9][a-zA-Z0-9_-]*` each. HTTPS requires an ASCII DNS hostname, no credentials, whitespace or control characters, and valid percent escapes. External availability, Skill installation and CLI executability are outside validation. No resource is opened or executed.
+Adoption booleans express the consumer's operational assessment and are never
+inferred from uses. The card body can hold implementation steps, acceptance conditions, and
+applicability alongside its resource links. The catalog continues to register
+main Logbook identities.
 
-Local resource targets use root-relative paths without leading slash, backslash, empty, dot or parent segments, percent encoding, fragments or query strings. Reject symlinks in source, target and in-repo link traversal and refuse paths outside the checkout. Reject multiple hard links on writable files. Inspect Markdown link and image destinations (including reference-style links) in card bodies and the hand-written README using a CommonMark parser. Resolve local links relative to the containing file. Allow parent segments only while staying in the checkout. Decode percent escapes once for Markdown links, allow fragment-only references and validate existing local paths without verifying anchors. Allow HTTPS for external links with the same syntax rules. Ignore fenced examples and inline code. Raw HTML is consumer prose with no link validation.
+### Resource declarations
+
+The optional legacy YAML `resources` array still accepts `kind`, `label`, and
+`target`. In the body, opt in with one exact top-level resource marker followed
+by an unordered list. The heading is optional and may be localized.
+
+```markdown
+## Resources
+
+<!-- lb-stack:resources -->
+
+- docs: [Handbook][handbook]
+- repo: [Source](https://code.example.org/pine/relay)
+- skill: Review delivery — `example/review`
+- cli: Run import — `cedar ingest`
+
+[handbook]: https://docs.example.org/relay
+```
+
+Use one single-line, unnested item per declaration. A docs or repo item uses
+one inline or reference-style link with a plain label and no link title.
+A skill or cli item uses a plain label, a spaced em dash and one code span.
+The next top-level block ends the list. Ordinary links, images, and code
+examples outside the region provide context and do not enter resource queries.
+
+| Kind | Targets |
+| --- | --- |
+| `docs` | HTTP(S), a repository file, or a syntax-only local file URI |
+| `repo` | HTTP(S), a repository directory, or a syntax-only local file URI |
+| `skill` | One lowercase ASCII slug or exactly two such slugs separated by `/` |
+| `cli` | Space-separated ASCII command words matching `[a-zA-Z0-9][a-zA-Z0-9_-]*` |
+
+HTTP(S) targets require an ASCII DNS hostname, valid port and percent escapes,
+and no credentials, whitespace, control characters or backslashes. Stacks
+does not contact a URL, check Skill installation or execute a command.
+
+YAML file paths are repository-relative and reject leading slash, backslash,
+empty, dot or parent segments, percent encoding, fragments and query strings.
+Body resource paths are relative to the card, decode once and may traverse
+parent segments within the checkout. They reject encoded separators,
+absolute paths, queries, fragments and unsafe characters. The projection
+uses repository-relative paths. Both forms check type and reject symlink
+traversal, including a directory subsequently removed by a parent segment.
+Ordinary Markdown links in card prose and handwritten README still use the
+containing document as their base and may include fragments. CommonMark
+links and images are checked. Raw HTML and code examples are outside link
+validation.
+
+A `file://` declaration accepts an absolute POSIX path and empty authority or
+`localhost`. Remote authorities, UNC, query, fragment, credentials, invalid
+encoding, encoded separators and control characters are rejected. Stacks
+validates URI syntax without reading, probing or resolving its target, and
+omits the declaration from query results, resource filters and generated
+indexes. The original card still contains what the author wrote. Use
+repository-relative links when a file needs a portable query result.
+
+YAML exact duplicates by `(kind,target)` remain errors. For comparisons involving
+body declarations, identical kind, canonical target and label coalesce.
+The YAML representation and order take precedence and new body entries append
+in first-declared order. Comparison folds URL scheme and DNS host casing and
+preserves the remaining address spelling. Relative paths compare by their
+validated repository path. Conflicting label, conflicting address kind or
+ambiguous legacy matches produce `IDENTITY_DUPLICATE` diagnostics for the
+source declarations. Errors involving file URIs omit the addresses.
 
 ## Evidence and scoring
 
@@ -103,6 +169,9 @@ For a syntactically valid invocation, `--json` writes exactly one UTF-8 object p
 Precedence is invocation, root/access or conflict, absent directory, invalid source, stale on check, then empty or hit evaluation. A directory occupying an output filename is invalid. A missing README is valid source. Check reports that README and index if both absent. Existing README without markers is valid source with an append-only pending region. External interruptions can bypass normal result emission. Shell status for termination is owned by the shell.
 
 ### JSON schema v1
+
+The shape is unchanged. Target values also support HTTP and namespaced Skill
+identifiers. Syntax-only file URI declarations never appear in this schema.
 
 Objects are closed and fields listed below are required. Strings are UTF-8, counts and score are integers, paths are relative strings, booleans are JSON booleans. No timestamps, host-dependent absolute paths or version tokens. Results and diagnostics are arrays. Optional future shape changes require a schema version decision.
 
