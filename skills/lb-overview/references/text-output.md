@@ -26,7 +26,9 @@ resolve the packages.
 
 ```sh
 RUNTIME="$SCRATCH/runtime"
-npm install --registry https://registry.npmjs.org --cache "$SCRATCH/npm-cache" \
+touch "$SCRATCH/npm-user.conf" "$SCRATCH/npm-global.conf"
+npm install --userconfig "$SCRATCH/npm-user.conf" \
+  --globalconfig "$SCRATCH/npm-global.conf" --registry https://registry.npmjs.org --cache "$SCRATCH/npm-cache" \
   --prefix "$RUNTIME" --no-save --package-lock=false --ignore-scripts \
   beautiful-mermaid@1.1.3 string-width@7.2.0
 node "$OVERVIEW_DIR/scripts/render-text.mjs" "$RUNTIME" "$SCRATCH/stage.mmd"
@@ -54,3 +56,28 @@ locators, and entry points into that fallback. For diagrams-only, put the
 fallback and legend directly under the affected Stage heading as a text block.
 Keep any successful Stage in its rendered form. Retain source when requested
 or when needed for a rerun. Use textual statuses throughout.
+
+## Include renderer status in the final result
+
+Report the actual outcome in the user-facing result, including when all
+diagrams render successfully. For a full overview use a short renderer status
+line. For diagrams-only put the shared status in the first Stage's legend and
+any render failures in the affected Stage's legend. Report these facts:
+
+- Whether the host exposed the installed `beautiful-mermaid` Skill and whether
+  you used it. If it was not found, explicitly say so and name the public npm
+  rendering path if used. An npm install only installs runtime packages.
+- Which runtime packages and versions were used, whether they were already
+  available or installed during this run, and the outcome of any attempted
+  installation. If installation failed, name the failed prerequisite or
+  command and give the concrete reason. If installation was unnecessary,
+  say the runtime was reused without installation.
+- Which Stages rendered and which needed a readable fallback, with the reason
+  for each fallback. Keep private Skill locations and raw environment details
+  out of shared output.
+
+For example, when the Skill was not found and the public runtime install
+succeeded, state “beautiful-mermaid Skill was not found. Installed public npm
+dependencies beautiful-mermaid@1.1.3 and string-width@7.2.0 in a temporary
+worktree directory and rendered with the lb-overview text renderer.” Add each
+affected Stage's fallback reason where it appears.

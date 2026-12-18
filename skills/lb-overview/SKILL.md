@@ -1,7 +1,7 @@
 ---
 name: lb-overview
 version: 0.6.1-dev
-description: "Turn an existing Logbook into an end-to-end delivery overview with Mermaid diagrams for handoff, release or acceptance review. Use for Stage and Task maps, cross-repository sequences, delivery handoffs and human decisions. Use lb-status for current progress and lb-plan for route changes."
+description: "Turn an existing Logbook into an end-to-end delivery overview with native Mermaid or rendered text diagrams for handoff, release or acceptance review. For text output, report Skill discovery, runtime dependencies, installation and per-Stage fallbacks. Use for Stage and Task maps, cross-repository sequences, delivery handoffs and human decisions. Use lb-status for current progress and lb-plan for route changes."
 ---
 
 # Map the delivery route
@@ -25,7 +25,9 @@ Before drawing, make a reviewable mapping with one row and a unique, stable key 
 Use the [text output workflow](references/text-output.md) for terminal,
 plain-text and other destinations that need text. Reuse the installed
 beautiful-mermaid Skill when available and verify each rendered Stage
-against the reviewed Activity mapping. Preserve the Mermaid source path
+against the reviewed Activity mapping. State in the delivered result which
+Skill or public runtime was used, what was installed or reused, and any
+discovery, installation or rendering failures. Preserve the Mermaid source path
 for native Mermaid destinations and source requests.
 
 ## Draw Stage sequences
