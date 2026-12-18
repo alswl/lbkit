@@ -7,7 +7,7 @@ description: "Advance or resume a confirmed Logbook through its authorized endpo
 ## Guidance handoff hold
 
 Check `lb agent guidance-handoff inspect --json` before advancing a Captain
-that may be in a [guidance handoff](../lb-guidance-handoff/SKILL.md). During
+that may be in a [legacy signed guidance handoff](../../docs/installable/lb-cli.md#legacy-signed-guidance-records). During
 the hold, read and reconcile within the permitted recovery flow. Do not
 progress any task for this Captain, including work authorized earlier.
 

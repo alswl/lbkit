@@ -1,52 +1,58 @@
 ---
 name: lb-guidance-handoff
 version: 0.6.1-dev
-description: "Give the operator's Herdr focus to a designated Sailor for Admiral guidance, pause the Captain, and recover after a signed Admiral return."
+description: "Open a local Herdr tab and initialize a Sailor for direct operator guidance on the current task."
 ---
 
-Use when Admiral explicitly requests a guidance conversation with a designated
-Sailor. This skill pauses the Captain across runs and repositories in the same local operator profile.
-For execution delegation after a takeover, use [lb-handback](../lb-handback/SKILL.md).
+Use when the operator requests a Sailor for guidance. Carry out the whole
+handoff in that invocation. For execution delegation, use
+[lb-handback](../lb-handback/SKILL.md).
 
-1. Read the [CLI contract](../../docs/installable/lb-cli.md#captain-guidance-handoff).
-   Confirm the exact Task, its current Sailor binding, the original Captain
-   session, and the enrolled Admiral signer. Verify that all advancement
-   launchers use the same candidate. Keep invasive actions and unsent operator
-   input out of the handoff.
-2. Initialize the designated Sailor using an authorized delivery channel. Give
-   it the Task, known progress, questions needing guidance, and constraints.
-   Verify the Sailor understood each category. Use a fresh 32-digit lowercase hexadecimal receipt nonce and
-   have the Sailor display the exact separate line
-   `GUIDANCE-READY <context-sha256> <nonce>`. Compute the digest from Python
-   `json.dumps(context, sort_keys=True).encode()` with the four string keys
-   `task`, `progress`, `questions` and `constraints`. The runtime checks for
-   the exact line in the bound Sailor pane. A message submission alone is
-   insufficient evidence.
-3. Save those four fields plus the nonce as `sailor_receipt` in the start input.
-   Use current execution context for `--expect-version`. Call
-   `lb agent guidance-handoff start` and inspect its result. Success means
-   selection and live identity were read back. If focus is uncertain, inspect
-   the pending handoff and preserve the lock. Do not repeat a focus effect or
-   advance any Captain task, including unrelated authorized work.
-4. Wait for Admiral to invoke the explicit signed return documented in the CLI
-   contract. A manual focus change, status, completion, error, or Sailor report
-   does not move the gate. Do not ask the Sailor to sign or perform the Admiral
-   operation. If the original terminal is gone after uncertain focus, direct
-   Admiral to the signed terminal-loss return. Keep the hold during recovery.
-   Recover what the Sailor actually received, what occurred, and the
-   supporting sources. Carry the signed loss basis into the Task record without
-   claiming that focus succeeded.
-5. In `recovering`, actively inquire into the conversation and read available,
-   attributable evidence. Clarify missing or disputed facts. Supply a recovery
-   JSON object containing `guidance`, `actions_taken`, `decisions`,
-   `remaining_work`, and `sources` as one-line strings. Distinguish an
-   explicitly confirmed absence from an unresolved item. Call
-   `finish-recovery` from the original Captain, using the signed return's
-   `--recovery-generation`. If Task authority changes, retain the hold and ask
-   Admiral for a fresh signed `--recovery-basis`. Actively check and record the
-   new scope before using that generation. Keep previous notes as historical
-   evidence. Continue only after the
-   synchronized Task report is read back and the release receipt is returned.
-6. Preserve original authorization limits when continuing. Carry reusable
-   guidance-handoff improvements into the final skill and workflow retro and
-   the blocker-resolution review.
+1. Resolve the current task, known progress, questions for the operator, and
+   applicable constraints from the conversation and current task evidence. Use
+   the authorized worktree and host configuration. Read
+   `lb --root ROOT config resolve --json` for the configured agent (use
+   `--agent ID` for an explicit configured choice) and preserve its
+   `launcher.command` and `launcher.args`. If the launcher or task cannot be
+   identified, report the blocker before creating a tab.
+2. Verify the calling pane and its workspace on the local Herdr server. Use
+   the inherited Herdr context, including the socket and any named session.
+   Read installed Herdr guidance for native operations. Record the currently
+   selected workspace, tab and pane using `herdr api snapshot`. Create one tab
+   in the calling workspace using
+   `lb --root ROOT herdr -- tab create --workspace WORKSPACE --cwd WORKTREE --label guidance --no-focus`.
+   Take the tab, root pane and terminal IDs from the response and verify them
+   against live metadata. Labels alone confer no ownership.
+3. Use `herdr pane run` in that exact new shell pane with the configured
+   command and arguments, quoting each argv element for the launch shell. Use
+   the configured shell when supplied. For a command defined by interactive
+   zsh startup, use the interactive shell mode (`zsh -ic` if an explicit
+   shell invocation is needed). Keep configured wrappers intact. Read back
+   the recognized agent, native session ID, terminal and working directory.
+   Wait with a finite deadline for the Sailor to be ready for input.
+4. Submit one initialization turn using `herdr agent prompt PANE TEXT --wait
+   --timeout MS` to the verified agent. Include the task, progress, questions
+   and constraints, and tell the Sailor to wait for the operator before doing
+   work. Ask it to briefly restate those fields and print a fresh short
+   acknowledgment marker on its own line. Read the Sailor's response with
+   `herdr agent read PANE --source recent-unwrapped`. Verify the marker and
+   restatement in the reply, distinct from the echoed prompt, and confirm
+   the same native session is ready for input.
+5. Recheck selection and identity before focusing. If selection has moved
+   away from the starting selection, preserve the operator's new focus and
+   report the initialized tab. Otherwise focus the Sailor with
+   `herdr agent focus PANE` and read back the exact workspace, tab, pane and
+   native session. Tell the operator where they can begin guiding the Sailor
+   and end the invocation there.
+
+A failed or ambiguous allocation, launch, prompt or focus is a stopping point
+for mutations. Read back the affected resources, report the stage, known IDs
+and evidence, and leave them available for inspection. Avoid repeating an
+uncertain action or allocating a replacement on retry. Continue an existing
+attempt only with verified ownership from its creation response, matching
+live identity and affirmative evidence that the next effect is safe. A
+similarly named tab or an existing execution Sailor is insufficient.
+Keep unrelated tabs, drafts and global settings intact.
+
+This entry provides a conversation surface. The signed CLI lifecycle applies
+to [legacy guidance records](../../docs/installable/lb-cli.md#captain-guidance-handoff).

@@ -349,12 +349,11 @@ for the evidence needed by both first-send paths.
 
 ### Guidance handoff adoption
 
-Use the guidance handoff with aligned write-capable launchers under one
-local operator profile, including across independent Git repositories. The operator enrolls an exclusive signing key for
-the Admiral return as described by the [CLI contract](../installable/lb-cli.md#captain-guidance-handoff).
-Older launchers and separate operator profiles do not share the gate. Keep the new skill disabled where those callers can advance the same
-Captain or actual Herdr selection cannot be verified.
-
+The current guidance skill opens a local conversation and has no signer or
+registry setup requirement. Keep aligned write-capable launchers under one
+local operator profile while servicing
+[legacy signed handoff records](../installable/lb-cli.md#legacy-signed-guidance-records).
+Older launchers and separate operator profiles may not share those holds.
 
 Use the operating system account's canonical home for the shared guidance
 registry. Before upgrading an active profile from a candidate that used
