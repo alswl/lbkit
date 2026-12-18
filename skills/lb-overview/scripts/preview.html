@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delivery overview</title>
+<style>
+:root{color-scheme:light;--ink:#172d39;--muted:#435c69;--sea:#10596c;--line:#c1d1d8;--wash:#e9f2f4}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;color:var(--ink);background:#f4f8fa;font:16px/1.55 "PingFang SC",sans-serif}
+main{max-width:1120px;margin:auto;padding:24px clamp(14px,4vw,44px) 64px}main.wide{max-width:1700px}
+header{border-top:5px solid var(--sea);border-bottom:1px solid var(--line);padding:20px 0;display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p,figure{margin:0}h1{font:700 clamp(24px,5vw,42px)/1.25 "Songti SC",serif}h2{font-size:clamp(17px,3vw,23px)}
+header p,.help,.deps{color:var(--muted);margin-top:6px}.help,.deps{font-size:.875rem}
+section{margin-top:28px}.bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:8px 0}
+button{font:inherit;font-size:.875rem;background:#fff;color:var(--sea);border:1px solid #86a7b4;padding:5px 10px;border-radius:4px;cursor:pointer}
+button[aria-pressed=true]{color:#fff;background:var(--sea);border-color:var(--sea)}
+button:focus-visible,.view:focus-visible,summary:focus-visible{outline:3px solid #ad4f00;outline-offset:2px}
+.modes{display:flex;gap:4px}.view{background:white;border:1px solid var(--line);padding:12px;overflow-x:auto}
+.canvas{transform-origin:top left}.canvas svg{display:block;max-width:none!important}
+.actions{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}.result{min-height:1.5em;font-size:.875rem;color:var(--sea)}
+details{background:var(--wash);padding:6px 10px;margin-top:8px;font-size:.875rem}summary{cursor:pointer}li{margin-block:4px}
+.selected text,text.selected{fill:#983d00!important;font-weight:800!important}.selected foreignObject *{color:#983d00!important;font-weight:800!important}
+</style>
+<main>
+<header><div><h1></h1><p id="summary" hidden></p></div><button id="wide" aria-pressed="false">Wide layout</button></header>
+<div id="stages"></div>
+</main>
+<script src="__MERMAID_URL__"></script>
+<script type="application/json" id="overview">__OVERVIEW_JSON__</script>
+<script>
+const overview = JSON.parse(document.querySelector('#overview').textContent);
+document.documentElement.lang = overview.lang;
+document.title = document.querySelector('h1').textContent = overview.title;
+const summary = document.querySelector('#summary');
+if (overview.summary) {
+  summary.textContent = overview.summary;
+  summary.hidden = false;
+}
+const main = document.querySelector('main');
+const wide = document.querySelector('#wide');
+wide.onclick = () => wide.setAttribute('aria-pressed', String(main.classList.toggle('wide')));
+async function build(stage, index) {
+  const section = document.createElement('section');
+  section.id = 'stage-' + (index + 1);
+  section.innerHTML = `
+    <div class="bar"><h2 id="heading-${index}"></h2><div class="modes" aria-label="Diagram size">
+    <button data-mode="fit" aria-pressed="true">Fit</button>
+    <button data-mode="natural" aria-pressed="false">Actual size</button></div></div>
+    <figure><div class="view" tabindex="0" role="region" aria-labelledby="heading-${index}" aria-describedby="help-${index}">
+    <div class="canvas"></div></div>
+    <figcaption class="help" id="help-${index}">Focus the diagram and use ← or → to pan. Select an activity to jump at actual size.</figcaption></figure>
+    <p class="deps"></p><div class="actions" aria-label="Find an activity"></div>
+    <p class="result" role="status"></p><details><summary>Activity evidence and text view</summary><ol></ol></details>`;
+  document.querySelector('#stages').append(section);
+  section.querySelector('h2').textContent = stage.title;
+  section.querySelector('.deps').textContent = 'Direct dependencies: ' + stage.dependencies.join(' · ');
+  section.querySelector('.deps').hidden = !stage.dependencies.length;
+  const view = section.querySelector('.view');
+  const canvas = section.querySelector('.canvas');
+  const result = section.querySelector('.result');
+  let mode = 'fit';
+  let svg;
+  let width;
+  let height;
+  function layout() {
+    if (!svg) return;
+    const available = view.clientWidth - 24;
+    const scale = mode === 'fit' ? Math.min(1, available / width) : 1;
+    svg.style.width = canvas.style.width = width * scale + 'px';
+    svg.style.height = height * scale + 'px';
+  }
+  function setMode(value) {
+    mode = value;
+    view.dataset.mode = value;
+    section.querySelectorAll('[data-mode]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.mode === value));
+    });
+    if (value === 'fit') view.scrollLeft = 0;
+    layout();
+  }
+  section.querySelectorAll('button[data-mode]').forEach(button => {
+    button.onclick = () => setMode(button.dataset.mode);
+  });
+  view.addEventListener('keydown', event => {
+    if (!['ArrowLeft','ArrowRight'].includes(event.key) || event.altKey || event.metaKey ||
+        event.shiftKey || event.ctrlKey || view.scrollWidth <= view.clientWidth) return;
+    event.preventDefault();
+    view.scrollLeft += (event.key === 'ArrowRight' ? 1 : -1) * Math.max(64, Math.floor(view.clientWidth / 2));
+  });
+  function jump(row) {
+    const { id, task, status, lane } = row;
+    const matches = element => element.textContent.trim().startsWith(id + ' ·');
+    const label = svg && (
+      [...svg.querySelectorAll('text.messageText,.nodeLabel')].find(matches) ||
+      [...svg.querySelectorAll('text')].find(matches)
+    );
+    if (!label) {
+      section.querySelector('details').open = true;
+      document.querySelector('#fallback-' + id).focus();
+      result.textContent = 'Text record: ' + id;
+      return;
+    }
+    svg.querySelector('.selected')?.classList.remove('selected');
+    setMode('natural');
+    label.classList.add('selected');
+    view.focus({preventScroll:true});
+    const bounds = label.getBoundingClientRect();
+    const viewport = view.getBoundingClientRect();
+    const inset = Math.max(14, (viewport.width - bounds.width) / 2);
+    view.scrollLeft += bounds.left - viewport.left - inset;
+    window.scrollBy(0, bounds.top - window.innerHeight * .34);
+    result.textContent = `${id} · ${task} · ${status} · ${lane}`;
+  }
+  for (const row of stage.activities) {
+    const { id, task, status, lane, action, evidence } = row;
+    const button = document.createElement('button');
+    button.textContent = id;
+    button.setAttribute('aria-label', `${id} ${action}`);
+    button.onclick = () => jump(row);
+    section.querySelector('.actions').append(button);
+    const entry = document.createElement('li');
+    entry.id = 'fallback-' + id;
+    entry.tabIndex = -1;
+    entry.textContent = `${id} · ${task} · ${status} · ${lane} · ${action} · ${evidence}`;
+    section.querySelector('ol').append(entry);
+  }
+  try {
+    const rendered = await window.mermaid.render('diagram-' + index, stage.mermaid);
+    canvas.innerHTML = rendered.svg;
+    svg = canvas.querySelector('svg');
+    const box = svg.viewBox.baseVal;
+    if (!box.width || !box.height) throw new Error('Diagram has no intrinsic dimensions');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-labelledby', 'heading-' + index);
+    width = box.width;
+    height = box.height;
+    new ResizeObserver(layout).observe(view);
+    setMode('fit');
+  } catch (error) {
+    canvas.replaceChildren();
+    view.hidden = true;
+    section.querySelector('.modes').hidden = true;
+    result.textContent = 'Diagram unavailable. The activity evidence and text view are open.';
+    section.querySelector('details').open = true;
+    console.error(error);
+  }
+}
+(async () => {
+  window.mermaid?.initialize({
+    startOnLoad: false, securityLevel: 'strict', theme: 'neutral',
+    fontFamily: 'system-ui, sans-serif'
+  });
+  for (const [index, stage] of overview.stages.entries()) await build(stage, index);
+  document.body.dataset.ready = 'true';
+})();
+</script>
+</html>
