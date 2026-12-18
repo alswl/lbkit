@@ -1,7 +1,7 @@
 ---
 name: lb-overview
 version: 0.6.1-dev
-description: "Turn an existing Logbook into an end-to-end delivery overview with one diagram per Stage for handoff, release or acceptance review. Deliver native Mermaid source, a controlled HTML preview, or a navigable terminal view as requested. Use for Stage and Task maps, cross-repository sequences, delivery handoffs and human decisions. Use lb-status for current progress and lb-plan for route changes."
+description: "Map a Logbook into one diagram per Stage for handoff, release or acceptance review. Deliver native Mermaid, a controlled HTML preview, or rendered terminal text with activity lookup. For rendered text, report Skill discovery, runtime dependencies, installation and per-Stage fallbacks. Use lb-status for progress and lb-plan for route changes."
 ---
 
 # Map the delivery route
@@ -29,6 +29,28 @@ across the diagram, evidence, fallback and locator. Start labels with the
 Activity ID followed by ` · ` so the HTML preview can find the actual message
 or node. Include directly dependent Task IDs, actors, action, visible status
 and evidence in the text view. Keep the human gate and evidence gaps visible.
+
+## Present the reviewed diagrams
+
+Prepare one shared mapping from the reviewed route, activities and Mermaid
+sources. Keep Activity IDs stable across each diagram, evidence, fallback and
+locator. Start labels with the Activity ID followed by ` · ` so the HTML
+preview can find the actual message or node. Include direct dependencies,
+actors, actions, visible status, evidence and the human gate in the text view.
+
+- **Native Mermaid or source requested.** Deliver the Stage diagrams as
+  Mermaid fences.
+- **Controlled HTML requested.** Use the [Stage presentation workflow](references/stage-presentation.md)
+  for independently fitted diagrams, actual-size and width controls, keyboard
+  panning, and Activity lookup. Keep a readable Stage fallback in the page.
+- **Terminal or other text destination.** Follow the [text output workflow](references/text-output.md)
+  to discover the installed beautiful-mermaid Skill or prepare the approved
+  public npm runtime in the worktree. Verify each rendered Stage against its
+  source. Use the [Stage presenter](references/stage-presentation.md#terminal)
+  for wrapped or wide text, Activity lookup, and a readable fallback for
+  each failed or lossy diagram. Keep any successful diagram as rendered.
+  State which Skill or public runtime was used, what was installed or reused,
+  and any discovery, installation or rendering failures in the final output.
 
 ## Draw Stage sequences
 
@@ -133,9 +155,9 @@ locator to verify the visible ID and intended lane or evidence note.
 
 ## Share and verify
 
-Default to compact Markdown with fenced Mermaid blocks. For requested HTML, include the diagrams and a readable text fallback. For terminal output, deliver the wrapped Stage view or the wide view when requested. For a destination without Mermaid rendering or interactive controls, keep the source available on request and deliver a readable Stage view. In diagrams-only mode, attach any text fallback to its corresponding diagram.
+Default to compact Markdown with fenced Mermaid blocks. For requested HTML, include the diagrams and readable text fallback. For terminal and other text destinations, deliver each verified text render or its readable Stage fallback. Keep terminal activity lookup available from the same mapping. In diagrams-only mode, attach each fallback to its corresponding Stage.
 
-Before delivery, compare the diagrams with the Activity mapping and sources. Check dependency direction, actual owners, lane order and groups, statuses, branch conditions, and fragment boundaries. Check each lane against its recorded type and label, including that each repository-assigned Agent label is exactly its repository name after removing the icon. Trace every Activity arrow by key to its source and tool in the diagram or full overview table. For HTML, render the actual output at desktop and narrow viewport widths. Inspect participant icons, box and loop extents, clipping, unintended line and label overlaps, contrast, and legibility. At narrow widths, tab to the scroll region, confirm visible focus, and use real ArrowRight and ArrowLeft key presses to measure changes in its scroll offset and reach the last lane. Setting the offset directly verifies geometry only. Report untested keyboard behavior as unverified. In a colored render, check the line, label and arrowhead for completed, planned and unverified messages, including differently colored messages that originally shared a marker.
+Before delivery, compare the diagrams with the Activity mapping and sources. Check dependency direction, actual owners, lane order and groups, statuses, branch conditions, and fragment boundaries. Check each lane against its recorded type and label, including that each repository-assigned Agent label is exactly its repository name after removing the icon. Trace every Activity arrow by key to its source and tool in the diagram or full overview table. For browser-rendered output, render the actual output at desktop and narrow viewport widths. Inspect participant icons, box and loop extents, clipping, unintended line and label overlaps, contrast, and legibility. At narrow widths, tab to the scroll region, confirm visible focus, and use real ArrowRight and ArrowLeft key presses to measure changes in its scroll offset and reach the last lane. Setting the offset directly verifies geometry only. Report untested keyboard behavior as unverified. In a colored render, check the line, label and arrowhead for completed, planned and unverified messages, including differently colored messages that originally shared a marker.
 
 Record the renderer and browser versions, environment, viewport dimensions, limitations and a rerunnable command or preview entry point. Use temporary private material for verification evidence within the authorized scope. Report unavailable checks and unresolved facts as unverified. In diagrams-only output, place any visible limitations in the applicable diagram or its legend or note.
 
