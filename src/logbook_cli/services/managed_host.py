@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from logbook_cli import execution, state, storage, unified
@@ -528,15 +529,24 @@ def launch(
 
     def handler(request):
         nonlocal binding_id, revision
-        if isinstance(request, dict) and "action" in request:
-            return coordinate(root, log, request)
-        if target_root is None:
-            refuse("This protected launch has no business edit lane")
-        result = edit(
-            root, log, cwd, target_root, task_id, term, binding_id, revision, request
-        )
-        binding_id, revision = result["binding_id"], result["assignment_revision"]
-        return result
+        with request_admission(request):
+            if isinstance(request, dict) and "action" in request:
+                return coordinate(root, log, request)
+            if target_root is None:
+                refuse("This protected launch has no business edit lane")
+            result = edit(
+                root,
+                log,
+                cwd,
+                target_root,
+                task_id,
+                term,
+                binding_id,
+                revision,
+                request,
+            )
+            binding_id, revision = result["binding_id"], result["assignment_revision"]
+            return result
 
     return run_protected(
         cwd,
@@ -546,6 +556,14 @@ def launch(
         codex_auth_file=codex_auth_file,
         trusted_loopback_proxy=trusted_loopback_proxy,
     )
+
+
+def request_admission(request):
+    # The protected client cannot consult the host user registry. The broker
+    # admits each authenticated write without holding a gate for a whole seat.
+    if isinstance(request, dict) and request.get("action") in ("context", "identity"):
+        return nullcontext()
+    return captain_handoff.admission()
 
 
 def run_protected(

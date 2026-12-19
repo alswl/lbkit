@@ -4,12 +4,38 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from click.testing import CliRunner
+
+from logbook_cli.cli import app
 from logbook_cli.document import LbError
 from logbook_cli.services import managed_host as host
 from logbook_cli.services.common import Result
 
 
 class ManagedHostPathTests(unittest.TestCase):
+    def test_client_reaches_broker_without_using_host_guidance_registry(self):
+        with (
+            patch.object(
+                host.captain_handoff, "admission", side_effect=AssertionError
+            ) as gate,
+            patch.object(
+                host, "request_host", return_value={"verified": True}
+            ) as request,
+        ):
+            result = CliRunner().invoke(
+                app, ["host", "request"], input='{"action":"identity"}'
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+            gate.assert_not_called()
+            request.assert_called_once_with({"action": "identity"})
+
+    def test_broker_admits_writes_on_host_and_reads_without_a_held_gate(self):
+        with patch.object(host.captain_handoff, "admission") as gate:
+            with host.request_admission({"action": "identity"}):
+                gate.assert_not_called()
+            with host.request_admission({"action": "claim"}):
+                gate.assert_called_once_with()
+
     def test_codex_uses_owner_controlled_system_pem_without_keychain(self):
         env = {}
         with patch.object(

@@ -429,6 +429,10 @@ with the detached SSH signature text in `signature`. The host uses the usual
 enrolled Admiral signer, live Herdr identity, execution version and transport
 fence. It does not enroll keys or sign for the operator. Each request remains
 bound to the Logbook selected at launch.
+The client relays the request without consulting the host user registry.
+The broker applies guidance admission to each authenticated write request
+on the host. Launch and harmless readbacks do not hold a guidance lock
+for the lifetime of the Agent.
 
 The admitted coordinator can submit `assign` or `unassign` with
 `task_id`, `execution_version` and the ordinary command's `input` object.
