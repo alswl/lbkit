@@ -40,6 +40,8 @@ def task(root: str | None) -> None:
         "--status", type=click.Choice(["todo", "in-progress", "done", "skipped"])
     ),
     click.option("--human", is_flag=True),
+    click.option("--with-execution", is_flag=True, help="Include recorded execution in JSON."),
+    click.option("--group-execution", is_flag=True, help="Group execution rows for Overview."),
     JSON,
 )
 def list_tasks(
@@ -50,9 +52,18 @@ def list_tasks(
     status: str | None,
     human: bool,
     json: bool,
+    with_execution: bool,
+    group_execution: bool,
 ) -> None:
+    if with_execution and not json:
+        raise click.UsageError("--with-execution requires --json")
+    if group_execution and not with_execution:
+        raise click.UsageError("--group-execution requires --with-execution --json")
     finish(
-        tasks.list_tasks(resolve_root(root), log, projects_dir, stage, status, human),
+        tasks.list_tasks(
+            resolve_root(root), log, projects_dir, stage, status, human,
+            with_execution, group_execution,
+        ),
         json,
         "tasks",
     )

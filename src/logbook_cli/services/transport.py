@@ -192,6 +192,7 @@ def send(
     from logbook_cli import unified
     from logbook_cli.repository import require_synced
     from logbook_cli.services.readiness import require_ready
+    from logbook_cli.services.run_ownership import require_coordinator
 
     task_id = dispatch["task_id"]
     request["task_id"] = task_id
@@ -201,6 +202,7 @@ def send(
         if current.data != doc.data or thinking.path.read_bytes() != thinking.data:
             raise LbError("dispatch documents changed before send", EXIT_REFUSED)
         _, envelope = unified.locate(doc.root, doc.path, required=True)
+        require_coordinator(envelope)
         task_send_guard(envelope["execution"], task_id, operation_id, request)
         require_ready(current, envelope, task_id, dispatch["owner"])
         if skill_capabilities.task_external_skills(str(current.root), task):
@@ -217,6 +219,7 @@ def send(
         "outcome": "unknown",
         "receipt": None,
         "provenance": "adapter",
+        "dispatch_sequence": execution.next_dispatch_sequence(state["operations"]),
     }
     changed["operations"].append(intent)
     intent_token = None
@@ -357,6 +360,7 @@ def send_task(
     from logbook_cli.repository import require_synced
     from logbook_cli.services.dependencies import effective
     from logbook_cli.services.readiness import require_ready
+    from logbook_cli.services.run_ownership import require_coordinator, transport_fence
     from logbook_cli.services.task_coordination import native_binding
     from logbook_cli.task_identity import lookup, task_dependencies
 
@@ -370,6 +374,7 @@ def send_task(
         path, envelope = unified.locate(doc.root, doc.path, required=True)
         if unified.section_token(envelope, "execution") != execution_token:
             raise LbError("execution version conflict", EXIT_REFUSED)
+        require_coordinator(envelope)
         ex = envelope["execution"]
         runtime = ex["tasks"].get(task_id, {})
         binding = runtime.get("execution_bindings", {}).get(binding_id)
@@ -472,6 +477,7 @@ def send_task(
             target, value = unified.locate(current.root, current.path, required=True)
             if unified.section_token(value, "execution") != execution_token:
                 raise LbError("execution changed before send", EXIT_REFUSED)
+            require_coordinator(value)
             if value.get("documents") != envelope.get("documents"):
                 raise LbError("document evidence changed before send", EXIT_REFUSED)
             if not delivery_started(
@@ -483,6 +489,10 @@ def send_task(
                     binding, pinned, expected_observation, ssh_target,
                 ) != skill_evidence:
                     raise LbError("execution skill evidence changed before send", EXIT_REFUSED)
+            intent["dispatch_sequence"] = execution.next_dispatch_sequence(
+                value["execution"]["operations"].values()
+            )
+            intent["binding_evidence"] = verified_binding_evidence(pinned)
             value["execution"]["operations"][operation_id] = intent
             unified.publish_run(doc.root, target, value)
             index_path = record_delivery(current, operation_id)
@@ -491,7 +501,10 @@ def send_task(
     # The session action lock spans transport; the run writer only spans local writes.
     from contextlib import nullcontext
 
-    with nullcontext() if dry_run else observation.action_lock(doc, native):
+    with (
+        transport_fence(doc, dry_run=dry_run),
+        nullcontext() if dry_run else observation.action_lock(doc, native),
+    ):
         pinned, ssh_target = herdr.resolve_binding_scope(native)
         if dry_run:
             herdr_capacity.check_reuse(doc.root, pinned)
@@ -555,3 +568,23 @@ def send_task(
         result | {"record_saved": True, "operation": op, "version_token": token,
                   "verified_skills": verified_skills}
     )
+
+
+def verified_binding_evidence(pinned):
+    from datetime import datetime, timezone
+
+    from logbook_cli.services.run_ownership import machine_id
+
+    if pinned["machine"] == "local":
+        try:
+            identity = machine_id()
+        except LbError:
+            identity = None
+        kind = "host_fingerprint" if identity else "relative_local"
+    else:
+        identity, kind = pinned["machine"], "herdr_profile"
+    return {
+        "kind": kind,
+        "machine_id": identity,
+        "verified_at": datetime.now(timezone.utc).isoformat(),
+    }

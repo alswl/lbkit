@@ -77,7 +77,7 @@ def resolve_binding_scope(binding):
     machine = binding["machine"]
     if machine == "local" and "server" not in binding:
         return binding, None
-    profiles = invoke("local", *scope_command(machine))
+    profiles = invoke("local", *scope_command(machine), **binding_server(binding))
     pinned = scope_machine(machine, binding.get("server"), profiles)
     if pinned == "local":
         return binding, None
@@ -85,6 +85,11 @@ def resolve_binding_scope(binding):
         "target"
     )
     return {**binding, "machine": pinned}, target
+
+
+def binding_server(binding):
+    server = binding.get("server")
+    return {"server": server} if binding["machine"] == "local" and server not in (None, "default") else {}
 
 
 def structured_output(stdout, args):
@@ -108,7 +113,7 @@ def invoke(machine, *args, mutation=False, raw=False, server=None):
     command = ["herdr"]
     if machine != "local":
         command += ["--machine", machine]
-    elif server is not None:
+    elif server not in (None, "default"):
         command += ["--session", server]
     try:
         result = subprocess.run(
@@ -190,11 +195,12 @@ def session_identity(pane, agent):
 
 def inspect(binding):
     machine, pane_id = binding["machine"], binding["pane_id"]
-    pane = invoke(machine, "pane", "get", pane_id).get("result", {}).get("pane", {})
+    scope = binding_server(binding)
+    pane = invoke(machine, "pane", "get", pane_id, **scope).get("result", {}).get("pane", {})
     agent_error = None
     try:
         agent = (
-            invoke(machine, "agent", "get", pane_id).get("result", {}).get("agent", {})
+            invoke(machine, "agent", "get", pane_id, **scope).get("result", {}).get("agent", {})
         )
     except LbError:
         agent, agent_error = (
@@ -211,6 +217,7 @@ def inspect(binding):
         "--lines",
         "30",
         raw=True,
+        **scope,
     )
     session, session_gap = session_identity(pane, agent)
     actual_agent = agent.get("name") or agent.get("agent_name") or agent.get("agent")
@@ -287,7 +294,7 @@ def control(
         }
     if before_mutation is not None:
         before_mutation()
-    receipt = invoke(binding["machine"], *command, mutation=True)
+    receipt = invoke(binding["machine"], *command, mutation=True, **binding_server(binding))
     return {
         "dry_run": False,
         "action": action,

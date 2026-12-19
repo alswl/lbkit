@@ -23,8 +23,11 @@ def binding(doc, target, dispatch_id):
 
 @execution.serialized
 def bind(root, log, thinking, dispatch_id, input_file, token, dry_run):
+    from logbook_cli.services.run_ownership import require_document_coordinator
+
     doc, target = dispatches.documents(root, log, thinking)
     dispatches.guard(doc, target, token, False)
+    require_document_coordinator(doc)
     dispatch = dispatches.read(doc, target, dispatch_id)
     if dispatch["status"] in {"closed", "cancelled"}:
         raise LbError("cannot rebind a terminal dispatch", EXIT_REFUSED)

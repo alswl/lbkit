@@ -492,8 +492,14 @@ EXECUTION_TOKEN = click.option(
 
 
 def register_task_coordination():
-    from logbook_cli.services import self_check, transport
+    from logbook_cli.services import run_ownership, self_check, transport
     from logbook_cli.services import task_coordination as service
+
+    for action in ("claim", "transfer"):
+        route(
+            log, action, run_ownership.change, LOG, EXECUTION_TOKEN, BASIS,
+            click.option("--signature-file"), DRY_RUN, transfer=action == "transfer",
+        )
 
     route(agent, "self-check", self_check.send, LOG, INPUT, EXECUTION_TOKEN, DRY_RUN)
 

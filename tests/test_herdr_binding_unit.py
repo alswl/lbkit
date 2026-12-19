@@ -9,6 +9,25 @@ from logbook_cli.document import LbError
 
 
 class RuntimeTest(unittest.TestCase):
+    def test_named_local_binding_pins_inspection_and_send_to_same_server(self):
+        binding, pane, agent = self.native_snapshot()
+        binding["server"] = "example"
+        read = self.snapshot_reader(pane, agent)
+
+        def transport(machine, *args, **kwargs):
+            self.assertEqual(kwargs.get("server"), "example")
+            if kwargs.get("mutation"):
+                return {"result": {"type": "agent_prompted"}}
+            return read(machine, *args, **kwargs)
+
+        with patch.object(herdr, "invoke", side_effect=transport):
+            observed = herdr.inspect(binding)
+            result = herdr.control(
+                binding, "send", binding["session_id"], observed["observation_token"],
+                "review only", False,
+            )
+        self.assertEqual(result["receipt"]["result"]["type"], "agent_prompted")
+
     def test_prompt_receipt_and_poll_expose_matching_native_sequence(self):
         binding, pane, agent = self.native_snapshot()
         binding["server"] = "example"

@@ -86,7 +86,18 @@ an executor returned or the user asked for status.
    reconciliation. Skip temporarily blocked items while progressing independent
    work. Before switching to the long action or wait, re-read the current queue
    and confirm that no authorized Task can still be dispatched.
-   For rework, first attempt the original assigned Sailor. When a session is
+   When verification fails, preserve the reviewed candidate and the failure
+   evidence. Send the candidate reference, observed failure and retest criteria
+   to the original assigned Sailor. Preserve the original conversation when
+   its native binding still verifies. Reconcile an unknown delivery before
+   resending or redirecting it. Verify the replacement candidate against the
+   same criteria and keep any required independent review independent.
+   At a protected macOS seat use the admitted host entry point and keep
+   ordinary shell edits out of the repair or verification workflow. A task
+   lease or Run claim does not supply a Captain edit grant. When a Run already
+   has a current coordinator, use its recorded term and native identity for
+   ordinary advancement without requesting another signature.
+   When a session is
    unavailable, recover or open an authorized compatible seat and verify the new
    binding. If that fails, record the observed reason, attempted recovery, eligible
    recipients, and unlock condition on the Task using existing progress commands.

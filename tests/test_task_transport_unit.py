@@ -328,6 +328,14 @@ class TaskTransportTests(unittest.TestCase):
     def test_changed_skill_evidence_prevents_native_send_intent(self):
         self.assert_first_send_stops_before_host("", change_before_intent="skills")
 
+    def test_native_coordinator_is_rechecked_before_send_intent(self):
+        with patch(
+            "logbook_cli.services.run_ownership.require_coordinator",
+            side_effect=[None, LbError("Caller is not the current native Run coordinator")],
+        ) as guard:
+            self.assert_first_send_stops_before_host("", change_before_intent="coordinator")
+        self.assertEqual(guard.call_count, 2)
+
     def test_legacy_send_checks_versions_before_control_or_intent(self):
         root = Path("/example")
         doc = parse_text(b"# Work\n", root / "log.md", root)
@@ -623,6 +631,7 @@ class TaskTransportTests(unittest.TestCase):
                 ],
             ) as resolve,
             patch("logbook_cli.observation.action_lock", return_value=nullcontext()),
+            patch("logbook_cli.services.run_ownership.transport_fence", return_value=nullcontext()),
             patch(
                 "logbook_cli.services.transport.verify_execution_skills",
                 side_effect=(

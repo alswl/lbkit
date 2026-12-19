@@ -289,6 +289,10 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
         path, value = unified.locate(doc.root, doc.path, required=True)
         if execution_token != unified.section_token(value, "execution"):
             raise LbError("execution version conflict; reread context", EXIT_REFUSED)
+        if action in {"assign", "unassign", "bind"}:
+            from logbook_cli.services.run_ownership import require_coordinator
+
+            require_coordinator(value)
         runtime = copy.deepcopy(
             value["execution"]["tasks"].get(task_id, initial_runtime())
         )

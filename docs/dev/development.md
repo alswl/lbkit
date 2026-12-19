@@ -372,3 +372,24 @@ requires a reader that supports the journal. Preserve the journal when
 evaluating rollback. Signed scopes and grants depend on the Task criteria and
 current native identity, so a session replacement requires fresh proof while
 the responsibility and default role remain available.
+
+### Run coordinator ownership adoption
+
+Hosts opting in to Run coordinator ownership must enroll an Admiral signer
+authorized for the `lbkit-run-ownership` namespace and use aligned write-capable
+launchers against the same authoritative Run storage. Signer enrollment remains
+operator-controlled. Cloned hosts must have distinct OS machine identifiers
+before participating. The ownership journal coordinates cooperating CLI writes
+without changing OS permissions.
+
+### Protected macOS launch verification
+
+Use an isolated local Herdr pane and separate fictional control and business
+worktrees for independent acceptance. Exercise `lb host launch` with the
+actual registered wrapper and keep its final argv, policy preflight result,
+native binding, and file digests in the external verification record. Check
+direct editor or patch writes and descendant shell writes to business files,
+Git metadata and authority files. Check writable scratch separately. A
+synthetic process exercising Seatbelt and the socket verifies mechanism
+behavior. Model startup, native dispatch and authorization lifecycle still
+need their own acceptance evidence.

@@ -618,7 +618,9 @@ def is_logbook(doc: Document) -> bool:
     )
 
 
-def discover(root: Path, project_root: str = "projects") -> list[Path]:
+def discover(
+    root: Path, project_root: str = "projects", *, markdown_only: bool = False
+) -> list[Path]:
     relative = Path(project_root)
     if relative.is_absolute() or not project_root or ".." in relative.parts:
         raise LbError(f"invalid project root: {project_root}")
@@ -643,7 +645,13 @@ def discover(root: Path, project_root: str = "projects") -> list[Path]:
                     if path.suffix != ".md":
                         continue
                     resolved = safe_path(root, str(path))
-                    if is_logbook(parse(resolved, root)):
+                    if markdown_only:
+                        from logbook_cli.state import read_regular
+
+                        doc = parse_text(read_regular(root, resolved), resolved, root)
+                    else:
+                        doc = parse(resolved, root)
+                    if is_logbook(doc):
                         answer.append(resolved)
                 except RuntimeError as exc:
                     raise LbError(
