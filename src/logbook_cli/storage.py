@@ -288,7 +288,8 @@ def recover(root: Path, path: Path, expected: str | None, dry_run: bool) -> dict
 
 
 def replace_bytes_at(
-    directory: int, name: str, data: bytes, expected: bytes | None
+    directory: int, name: str, data: bytes, expected: bytes | None, *,
+    mode: int = 0o600, before_replace=None,
 ) -> None:
     """Atomic single-file CAS relative to a pinned, caller-locked directory.
 
@@ -305,10 +306,12 @@ def replace_bytes_at(
         )
     temporary = ".lb-" + uuid.uuid4().hex
     fd = os.open(
-        temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory
+        temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode, dir_fd=directory
     )
     try:
         with os.fdopen(fd, "wb") as handle:
+            if mode != 0o600:
+                os.fchmod(handle.fileno(), mode)
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
@@ -325,6 +328,8 @@ def replace_bytes_at(
                 current = handle.read(len(expected or b"") + 1)
         if current != expected:
             raise LbError("version_conflict: atomic file changed", EXIT_REFUSED)
+        if before_replace is not None:
+            before_replace()
         if expected is None:
             os.link(
                 temporary,

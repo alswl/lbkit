@@ -250,7 +250,221 @@ Markdown links remain relative to the document. A runtime binding's
 The "next item" in `log context`, `log state`, and `todo` is computed only from unfinished (`[ ]` or `[/]`) todos in `Stage NN` delivery stages (`NN` may carry one letter suffix, e.g. `Stage 03b`); global checkbox lists in an old logbook's Overview take no part in scheduling.
 `task list` and `task next` use the same delivery-stage scope; `task list` filters by stage, status, and human ownership, and lists todos across all discovered logbooks when the logbook path is omitted.
 
+`task list --with-execution --json` adds an execution view to each row for
+one Logbook or project discovery. Existing fields and filters retain their
+meaning. The view reports the recorded assignee, assignment basis, current
+binding and observed start evidence. An empty or bound pane carries no start
+confirmation. The statuses are `human`, `unassigned`, `unbound`,
+`unconfirmed`, `confirmed`, `unverified` and `read_failed`. A confirmed
+executor matches the current binding and the latest ordered dispatch for the
+Task with a recorded business start. Legacy attempts with ambiguous order
+remain unconfirmed. `unverified` indicates there is no unified Run to query.
+A Run read failure keeps readable Markdown rows and reports `read_failed`.
+Each execution view includes `run_id`, `run_coordinator` and
+`execution_version` when available. The query reports stored evidence without
+probing runtime liveness or granting execution authority.
+
+Bindings include their working directory, recorded observation time and
+machine evidence. A verified send can record a Local OS host fingerprint or
+a stable remote Herdr profile ID with its verification time. A legacy
+`local` describes relative location. The Run coordinator's location does
+not identify the recipient's machine. The `start_status` field distinguishes
+`not_observed`, `not_started` and `started`.
+
+Add `--group-execution` for the portfolio Overview. It returns deduplicated
+`tasks`, `groups` by verified machine reference and executor, and
+`attention` for active tasks without an executor, unreadable or unverified
+state, and unknown executor machines. Group and attention indexes refer to
+the zero-based `tasks` array. Unknown machines are grouped as unresolved.
+The plain execution option retains its task-array response.
+
 Discovery defaults to `projects/*/docs/*.md` inside the root; `list`, `log check --all`, and `task list` accept `--projects-dir` to pass in the host-configured `settings.documents.project_root`, and recognize candidates with the heuristic "exactly one visible H1, plus an H2 stage or a todo"; this excludes `thinking/` and `prompts/` but is not a semantic classifier for arbitrary articles. The `projects`, project, and `docs` directories all get containment checks before traversal; directories pointing outside the root or otherwise anomalous are not traversed. Headings, todos, and links inside code fences and HTML comments do not participate in parsing; a trailing HTML comment hides only the comment itself, so a task before the comment keeps its full original text and updatable identity. If a multiline comment's closing line is followed by structural text, `COMMENT_STRUCTURE_AMBIGUOUS` is reported rather than guessing the parse. A fence closes only with a fence of the same character, sufficient length, and nothing but whitespace at end of line. `context.stages[].tasks` gives each item's original text, status, line number, repository marker, and human marker. `bound_records` lists only places in the body that explicitly link to `thinking/` or `prompts/` — bindings are never guessed from same-named files.
+
+## Run coordinator ownership
+
+`log context LOG --json` exposes `run_coordinator`. The nested
+`execution.version_token` is the execution version for coordinator writes.
+Initialized Runs without an ownership history report `unclaimed`. Legacy
+documents without unified state retain their existing coordination behavior.
+A stored coordinator records an admitted identity and term. Use live admission
+to verify that the native session still matches the record.
+
+```sh
+bin/lb log claim "$LOG" --expect-execution-version "$EXECUTION_VERSION" \
+  --basis "$DECISION_REFERENCE" --dry-run --json
+bin/lb log claim "$LOG" --expect-execution-version "$EXECUTION_VERSION" \
+  --basis "$DECISION_REFERENCE" --signature-file "$ADMIRAL_SIGNATURE" --json
+```
+
+For an existing owner, use `log transfer` with the same options. Run both
+preview and write from the intended recipient's native Herdr session. The
+preview returns the exact `signing_payload`, including its final newline.
+Obtain authorization from the enrolled Admiral signer using the
+`lbkit-run-ownership` signing namespace. The signature binds the Run ID,
+execution version, action, previous ownership, new native recipient, next term
+and decision reference. A first claim also requires signed authorization when
+adopting an older Run. The signature path must be inside the invocation root.
+Reread and obtain a fresh signature if the execution version or recipient
+changes.
+
+Write on the main Logbook. Under the Run writer lock, the CLI checks the
+current version and appends one coordinator term. Task assignments and
+Markdown remain unchanged. Unknown delivery and submitted business sends
+awaiting start reconciliation block the change. Active native sends also hold
+a transport lock through receipt persistence, even if a separate process
+reconciles the operation journal first. A successful write returns the new
+execution version and the coordinator history.
+
+Enrolled Runs require the current coordinator for Task assignment,
+unassignment, binding, sends, preparation sends and takeover reservation. The
+send intent repeats the ownership check under the Run writer lock immediately
+before transport. The CLI verifies native identity through Herdr and process
+ancestry. Machine identity derives from the macOS platform UUID or Linux
+machine ID and is stored as a digest. Use aligned clients against one
+authoritative Run on a filesystem with working shared locks. Independent
+copies, old write-capable clients and direct host writes are outside this
+enforcement boundary.
+
+## Protected local macOS launch
+
+Run `lb host launch` as the command of a trusted shell in a **local Herdr
+pane**. Pass the absolute path to the approved launcher after `--`.
+The command verifies the local machine and pane ancestry, then starts that
+launcher inside an outer Seatbelt policy. Keep standard input, output and
+error attached to that pane's terminal. The policy applies to the Agent,
+its built-in editor, patches, shells and descendants. An inner approval
+bypass flag does not change the outer policy. The ordinary `lb herdr agent
+open` entry point remains unmanaged.
+
+```sh
+OUTPUT=$(mktemp -d /private/tmp/lb-output.XXXXXX)
+/absolute/tools/bin/lb host launch --root "$CONTROL_ROOT" \
+  --cwd "$BUSINESS_WORKTREE" --output "$OUTPUT" "$LOG" -- \
+  /absolute/approved/agent-launcher
+```
+
+For a registered Zsh wrapper, pass `/bin/zsh -lic 'approved_agent "$@"'
+approved_agent` after `--`, substituting the locally approved function
+name. Login startup runs inside the policy. The optional
+`--codex-auth-file "$CODEX_AUTH_FILE"` initializes a private scratch
+`CODEX_HOME` that can read the existing owner-only auth file through a link.
+The original file remains outside the writable directory. For this scratch
+configuration the host uses the root-owned macOS PEM CA bundle by default.
+This lets Codex validate HTTPS and complete workspace routing with the
+keychain service still blocked. An existing operator-provided
+`CODEX_CA_CERTIFICATE` or `SSL_CERT_FILE` is preserved. The policy does not
+disable certificate verification or change the configured proxy. If the approved
+wrapper needs a local model proxy, pass `--trusted-loopback-proxy
+"$PROXY_ADDRESS_AND_PORT"` for its explicit listener port. The listener is a
+trusted service. Seatbelt allows that TCP port on localhost and blocks other
+loopback endpoints.
+
+The output directory is private, empty and outside both workspaces. The host
+leaves it available after exit and sets `TMPDIR` for the child. Use it for
+candidate generation, test caches and tool runtime state where the launcher
+supports explicit state paths. The host checks that the effective policy
+denies a protected write and allows scratch output before executing the
+launcher. Direct writes to business files, Git metadata and the coordination
+store are prohibited even for a write-authorized seat. A launcher that
+requires write access outside the output directory needs a compatible
+launcher setup. Keep operator credentials and privileged helpers outside the
+protected Agent's available tool channels.
+
+For a Sailor write seat, add `--write-dir "$SOURCE_DIR" --task "$TASK_ID"
+--term "$TERM"` before `"$LOG"`. For a new seat, record the native binding
+after it starts. The first successful edit pins that binding and assignment
+revision, and subsequent edits require the same values. You can also pin an
+existing binding at launch with both `--binding "$BINDING_ID"` and
+`--assignment-revision "$ASSIGNMENT_REVISION"`. The physical Git worktree
+must be separate from
+the control root. The write directory must be inside the worktree. The
+mediated operation creates or replaces one UTF-8 file in an existing
+directory. Use paths relative to the write directory. For a replacement,
+send the current SHA-256 of the file bytes. Use JSON `null` for creation.
+
+```sh
+/absolute/tools/bin/lb host request < "$TMPDIR/edit.json"
+```
+
+```json
+{"path":"src/example.py","expected_sha256":null,"text":"print('example')\n"}
+```
+
+The host checks the kernel-reported client PID against the protected process
+tree. Immediately before publication it verifies the machine, native
+session, Run term, Task assignment revision, binding and edit authority.
+No request can select an actor, another Task or another write directory.
+Hidden paths, linked targets, nested Git worktrees and coordination or policy
+paths are refused. The host serializes edits for the worktree and keeps the
+Run writer lock through publication. A different file version requires a
+fresh read. The broker is the sole write path for the protected tree, so
+processes which outlive a grant acquire no retained filesystem permission.
+
+The current Run coordinator can use an edit seat only during explicit
+takeover with an unexpired Task edit grant. A held Sailor stays blocked until
+the current handback evidence and native assignment pass the existing Task
+checks. Revocation, expiry, release or a term or binding change is checked
+again on the next request. A normal assigned and bound Sailor uses existing
+authority without signing another grant. The enrollment uses the existing
+Admiral signer and `lbkit-run-ownership` only when claiming or transferring
+the Run. Task-specific Captain grants continue to use
+`lbkit-task-authority`.
+
+The same socket accepts `{"action":"context"}` for the fixed Logbook.
+Use `{"action":"identity"}` to query the current native Herdr machine,
+workspace, tab, pane, session and agent reference through the host. The
+host requires Herdr to report a native session and confirms it across
+readback. Process recognition or terminal output alone supplies no session
+identity.
+
+On local macOS with Codex app-server remote TUI support, supply
+`--codex-native-client /absolute/path/to/codex` with `--codex-auth-file` in
+a fresh Herdr pane. The approved launcher after `--` is invoked with
+`app-server --listen stdio://`. The separately protected Codex TUI connects
+to its host-owned local tunnel. The app-server still uses the approved
+wrapper's model and proxy setup. Complete a neutral startup turn before
+binding or dispatching business work to a newly opened seat.
+
+The host correlates native app-server thread creation with the first turn
+for that thread and binds it to the original Herdr terminal. No process can
+register a session through `host request`. Once selected, a protected
+seat cannot switch to another native thread. Disconnect, terminal replacement
+or invalidated thread state ends the admission. The host publishes only the
+verified native session and removes its own reference on closure. Neither
+the TUI nor the app-server receives access to the Herdr control socket.
+The app-server and tool processes are already in the verified outer policy.
+The host selects the native API's no-inner-sandbox mode to avoid nesting
+Seatbelt, and the same outer write and socket limits still apply.
+
+A scratch `CODEX_HOME` does not inherit global hooks or modify their trust.
+Without the native option or another trusted native publisher, model turns
+may work while identity and ownership operations refuse.
+
+For a signed coordinator change from the protected pane, send
+`{"action":"claim","execution_version":"…","basis":"…"}` or the same request
+with `"action":"transfer"`. Omitting `signature` produces the exact preview
+payload. After the operator obtains authorization, repeat the same request
+with the detached SSH signature text in `signature`. The host uses the usual
+enrolled Admiral signer, live Herdr identity, execution version and transport
+fence. It does not enroll keys or sign for the operator. Each request remains
+bound to the Logbook selected at launch.
+The client relays the request without consulting the host user registry.
+The broker applies guidance admission to each authenticated write request
+on the host. Launch and harmless readbacks do not hold a guidance lock
+for the lifetime of the Agent.
+
+The admitted coordinator can submit `assign` or `unassign` with
+`task_id`, `execution_version` and the ordinary command's `input` object.
+Binding an executable launcher and sending pane input stay on the trusted
+coordinator path with the existing binding and send admission rules.
+
+This entry point constrains the launched process tree on local macOS. Owner
+processes started outside it, remote hosts, network services, graphical
+automation, commits, pushes and unrestricted build writes are outside the
+supported protected workflow. The profile denies other Unix sockets and
+unapproved loopback endpoints. The policy allows the system DNS resolver and
+read access to managed preferences while preference writes are denied. Network access
+to non-loopback endpoints is permitted. This is a filesystem write boundary.
 
 ## Herdr resource creation
 

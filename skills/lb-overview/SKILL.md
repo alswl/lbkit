@@ -12,6 +12,17 @@ Follow the consuming repository's root `AGENTS.md` and the [document read workfl
 
 Read relevant authorized Thinking and result records for candidates, entry points, gates and handoff evidence. Use evidence only for the action, candidate and environment it covers. Label historical evidence and proposals where they affect a handoff. For conflicting or missing sources, state what could not be reconciled or checked and keep the affected fact unverified. Resolve dependency direction against the direct prerequisites before drawing.
 
+Use `bin/lb task list --with-execution --group-execution --json` for an
+execution overview across projects. Pass `"$LOG_MARKDOWN_PATH"` for one
+Logbook. Use the returned `tasks`, `groups` and `attention` together, with group
+and attention indexes referring to the same deduplicated task list. Show the
+executor alongside the machine evidence, bound directory and verification
+time. A relative `local` or saved profile label does not identify a physical
+host. Highlight active Tasks without a recorded start, unreadable rows and
+unknown machines. Preserve repository and assignee when the executor is
+unknown. An empty shell or submitted message supplies no start evidence.
+If the option is unavailable, mark execution attribution as unverified.
+
 Before drawing, make a reviewable mapping with one row and a unique, stable key per Activity. Record its Stage, initiator, recipient, action or deliverable, status, source locator and known Skill, CLI or platform entry point. Separate PR events, automated checks and human acceptance even when a single Task records them. Assess outcome and actor evidence independently for each row. Mark an Activity completed only with applicable evidence. Mark a known future action as planned and an asserted outcome without settled evidence as unverified. Attach planned tools to the planned actions they support and cite execution evidence for any claimed use.
 
 ## Choose the requested output

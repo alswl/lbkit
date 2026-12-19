@@ -31,22 +31,43 @@ def list_tasks(
     stage: str | None,
     status: str | None,
     human: bool,
+    with_execution: bool = False,
+    group_execution: bool = False,
 ) -> Result:
     base = root_path(root)
-    paths = [safe_path(base, log, field="LOG")] if log else discover(base, projects_dir)
-    states = {s.value: glyph for glyph, s in CHECKBOX.items()}
-    return Result(
-        [
-            row
-            for path in paths
-            for row in task_rows(
-                parse(path, base),
-                stage=stage,
-                state=states.get(status) if status else None,
-                human=human,
-            )
-        ]
+    paths = (
+        [safe_path(base, log, field="LOG")]
+        if log else discover(base, projects_dir, markdown_only=with_execution)
     )
+    states = {s.value: glyph for glyph, s in CHECKBOX.items()}
+    rows = []
+    projections: dict = {}
+    for path in paths:
+        try:
+            doc = parse(path, base)
+        except LbError:
+            if not with_execution:
+                raise
+            from logbook_cli.repository import markdown_document
+            from logbook_cli.state import read_regular
+
+            doc = markdown_document(read_regular(base, path), path, base)
+            unavailable = True
+        else:
+            unavailable = False
+        selected = task_rows(
+            doc, stage=stage, state=states.get(status) if status else None, human=human
+        )
+        if with_execution and selected:
+            from logbook_cli.services.task_execution_view import attach
+
+            attach(doc, selected, projections, unavailable=unavailable)
+        rows.extend(selected)
+    if group_execution:
+        from logbook_cli.services.task_execution_view import overview
+
+        return Result(overview(rows))
+    return Result(rows)
 
 
 def next_task(root: str, log: str) -> Result:

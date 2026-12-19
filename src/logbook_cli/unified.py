@@ -80,6 +80,10 @@ def read(path, root=None):
             or not isinstance(ex.get("facts"), list)
         ):
             raise ValueError("invalid execution")
+        if "coordinator_history" in ex:
+            from logbook_cli.services.run_ownership import validate_history
+
+            validate_history(ex["coordinator_history"])
         if not re.fullmatch(r"[0-9a-f]{32}", identity["run_id"]):
             raise ValueError("invalid run ID")
         if "preflight" in value:
@@ -133,6 +137,7 @@ def read(path, root=None):
                 or not owner["subject_id"].strip()
             ):
                 raise ValueError("invalid Task assignee")
+        sequences = set()
         for key, operation in ex["operations"].items():
             if (
                 not isinstance(operation, dict)
@@ -154,6 +159,11 @@ def read(path, root=None):
                 )
             ):
                 raise ValueError("invalid send operation")
+            if "dispatch_sequence" in operation:
+                sequence = operation["dispatch_sequence"]
+                if type(sequence) is not int or sequence < 1 or sequence in sequences:
+                    raise ValueError("invalid dispatch sequence")
+                sequences.add(sequence)
         dispatches = ex.get("monitoring_dispatches", {})
         if not isinstance(dispatches, dict):
             raise ValueError("invalid monitoring dispatches")

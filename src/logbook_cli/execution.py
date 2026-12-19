@@ -222,6 +222,7 @@ def projection(value, runtime=None, *, task_id=None, dispatch_id=None):
 
 def view(doc):
     from logbook_cli.document import summary_lines
+    from logbook_cli.services.run_ownership import view as coordinator_view
 
     path, data, value, runtime = _read(doc)
     result = projection(value, runtime)
@@ -230,6 +231,7 @@ def view(doc):
         "path": str(path.relative_to(doc.root)) if path else None,
         "version_token": hashlib.sha256(data).hexdigest(),
         "state": value,
+        "run_coordinator": coordinator_view(runtime) if runtime is not None else None,
         "delegation_restricted": result["restricted"],
         "reply_prefix": result["reply_prefix"],
         "projection": result,
@@ -245,6 +247,11 @@ def view(doc):
 
 def operation_task(operation):
     return operation.get("legacy_task_id", operation["request"].get("task_id"))
+
+
+def next_dispatch_sequence(operations):
+    """Allocate under the Run writer lock before publishing intent."""
+    return 1 + max((op.get("dispatch_sequence", 0) for op in operations), default=0)
 
 
 def require_delegation(doc, dispatch_id=None, owner=None, *, task_id=None):

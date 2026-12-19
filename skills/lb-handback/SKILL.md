@@ -36,6 +36,10 @@ report pending writes and verification gaps instead of silently stopping or bypa
 Transfer only authorized execution to Sailor. The current session remains Captain,
 retaining coordination, route decisions, monitoring, return alignment and human
 communication. Closing one task's status does not release takeover for later tasks.
+Keep the Run coordinator term across execution handback. Release ends the
+Captain managed edit lane. Verify the receiving Sailor's current native
+binding and accepted handback before attempting another edit. An expired or
+revoked grant does not establish Sailor receipt or readiness.
 
 Read the [takeover contract](../../docs/installable/coordination.md#scoped-takeover-and-execution-handoff),
 current Logbook, actual takeover checkpoint and result, and host authorization.

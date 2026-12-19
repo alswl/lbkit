@@ -150,6 +150,7 @@ READ_ONLY = frozenset(
         "skill usage",
     }
 )
+HOST_MEDIATED = frozenset({"host launch", "host request"})
 
 
 def protect(callback, *, track_delivery=False):
@@ -170,7 +171,11 @@ def register_admission(group, prefix=""):
             continue
         if isinstance(command, click.Group):
             register_admission(command, path)
-        elif command.callback is not None and path not in READ_ONLY:
+        elif (
+            command.callback is not None
+            and path not in READ_ONLY
+            and path not in HOST_MEDIATED
+        ):
             command.callback = protect(
                 command.callback,
                 track_delivery=path in {"agent send", "task agent send"},

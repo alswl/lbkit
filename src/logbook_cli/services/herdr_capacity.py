@@ -132,7 +132,8 @@ def snapshot(live, reservations):
         (server, pane_id)
         for server, panes in live.items()
         for pane_id, pane in panes.items()
-        if pane.get("agent") or pane.get("agent_status")
+        if pane.get("agent") not in (None, "", "unknown")
+        or pane.get("agent_status") not in (None, "", "unknown")
     }
     retained = {}
     unresolved = []

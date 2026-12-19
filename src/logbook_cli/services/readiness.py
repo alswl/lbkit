@@ -353,6 +353,10 @@ def record_takeover(
         if token != unified.section_token(run, "execution"):
             raise LbError("execution version conflict", EXIT_REFUSED)
         ex = run["execution"]
+        if transition == "reserve":
+            from logbook_cli.services.run_ownership import require_coordinator
+
+            require_coordinator(run)
         request = {
             "run_id": run["identity"]["run_id"],
             "task_id": task_id,
@@ -380,6 +384,17 @@ def record_takeover(
                 raise LbError(
                     "first start: " + " ".join(result["recovery"]), EXIT_REFUSED
                 )
+            op["dispatch_sequence"] = execution_records.next_dispatch_sequence(
+                ex["operations"].values()
+            )
+            history = ex.get("coordinator_history", [])
+            if history:
+                current_coordinator = history[-1]
+                op["coordinator_evidence"] = {
+                    "kind": "host_fingerprint",
+                    "machine_id": current_coordinator["coordinator"]["machine_id"],
+                    "verified_at": datetime.now(timezone.utc).isoformat(),
+                }
         if ex["operations"].get(operation_id) != op:
             ex["operations"][operation_id] = op
             unified.publish_run(doc.root, target, run)

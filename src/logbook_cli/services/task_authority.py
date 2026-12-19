@@ -326,7 +326,7 @@ def challenge(run, task, task_id, prior, event):
     ).encode()
 
 
-def verify(doc, signature_file, message):
+def verify(doc, signature_file, message, *, namespace=NAMESPACE):
     base = captain_handoff.authority()
     try:
         signers = captain_handoff.trusted_file(base / captain_handoff.SIGNERS)
@@ -348,7 +348,7 @@ def verify(doc, signature_file, message):
                     "-I",
                     "admiral",
                     "-n",
-                    NAMESPACE,
+                    namespace,
                     "-s",
                     str(signature_path),
                 ],
