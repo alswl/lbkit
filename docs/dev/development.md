@@ -393,3 +393,20 @@ Git metadata and authority files. Check writable scratch separately. A
 synthetic process exercising Seatbelt and the socket verifies mechanism
 behavior. Model startup, native dispatch and authorization lifecycle still
 need their own acceptance evidence.
+
+The following unit fixtures require no model account, native pane or operator
+signer. They inject the dependencies in the test process only.
+
+```sh
+python -B -m unittest discover tests -p 'test_managed_host.py'
+python -B -m unittest discover tests -p 'test_run_ownership.py'
+```
+
+For a live macOS policy probe without an account, use a disposable local
+Herdr pane, omit the Codex and write-lane options, and pass `/bin/sh` to
+`lb host launch` with disposable control, business and output directories.
+In the child, try a direct and descendant shell write against a business
+sentinel and a write to `$TMPDIR`. Compare sentinel bytes outside the child.
+Check the native identity request separately when a real Agent is available.
+The shell-only probe carries no native Agent identity and must refuse that
+request. Keep the fixture and its evidence outside the checkout.

@@ -19,6 +19,7 @@ from logbook_cli.services import captain_handoff, run_ownership, task_authority
 from logbook_cli.services.common import load
 
 SEATBELT = "/usr/bin/sandbox-exec"
+MACOS_CA_BUNDLE = Path("/private/etc/ssl/cert.pem")
 SOCKET_ENV = "LBKIT_MANAGED_HOST_SOCKET"
 LIMIT = 2 * 1024 * 1024
 PROTECTED_NAMES = {"lb", "agents.md", "lbkit.yaml", "lbkit-skills.yaml", "mind.yaml"}
@@ -376,6 +377,10 @@ def coordinate(root, log, request):
     action = request["action"]
     if action == "context" and set(request) == {"action"}:
         return logbook.inspect(root, log, no_link_content=True).value
+    if action == "identity" and set(request) == {"action"}:
+        return managed_identity()
+    if action in ("claim", "transfer"):
+        return change_ownership(root, log, request)
     # A send can target an unprotected shell. A binding can introduce an
     # executable that a later trusted send invokes outside this sandbox.
     if action not in ("assign", "unassign"):
@@ -402,6 +407,45 @@ def coordinate(root, log, request):
         path.write_text(json.dumps(request["input"]), encoding="utf-8")
         return task_coordination.mutate(
             root, log, task, str(path), token, False, action
+        )
+
+
+def managed_identity():
+    identity = run_ownership.caller()
+    _, agent = captain_handoff.live_agent(identity["server"], identity["pane_id"])
+    if agent["session_id"] != identity["session_id"]:
+        refuse("Native session changed during managed identity read")
+    return {"coordinator_identity": identity, "agent_id": agent["agent_id"]}
+
+
+def change_ownership(root, log, request):
+    required = {"action", "execution_version", "basis"}
+    if set(request) not in (required, required | {"signature"}):
+        refuse("Managed ownership requires execution_version and basis")
+    if any(
+        not isinstance(request[key], str) or not request[key].strip()
+        for key in required
+    ):
+        refuse("Invalid managed ownership request")
+    token, basis = request["execution_version"], request["basis"]
+    transfer = request["action"] == "transfer"
+    if "signature" not in request:
+        return run_ownership.change(
+            root, log, token, basis, None, True, transfer=transfer
+        )
+    signature = request["signature"]
+    if (
+        not isinstance(signature, str)
+        or len(signature) > 32768
+        or not signature.startswith("-----BEGIN SSH SIGNATURE-----\n")
+    ):
+        refuse("Managed ownership requires a detached SSH signature")
+    doc = load(root, log)
+    with tempfile.TemporaryDirectory(dir=doc.root, prefix=".lb-host-") as temporary:
+        path = Path(temporary) / "signature"
+        path.write_text(signature, encoding="utf-8")
+        return run_ownership.change(
+            root, log, token, basis, str(path), False, transfer=transfer
         )
 
 
@@ -534,6 +578,7 @@ def run_protected(
                 codex_state.mkdir(mode=0o700)
                 (codex_state / "auth.json").symlink_to(auth)
                 env["CODEX_HOME"] = str(codex_state)
+                configure_codex_trust(env)
             with subprocess.Popen(
                 [SEATBELT, "-p", policy, *command], cwd=cwd, env=env, close_fds=True
             ) as child:
@@ -542,6 +587,21 @@ def run_protected(
                 finally:
                     if child.poll() is None:
                         child.kill()
+
+
+def configure_codex_trust(env):
+    """Use Apple's PEM roots without opening the macOS keychain service."""
+    if env.get("CODEX_CA_CERTIFICATE") or env.get("SSL_CERT_FILE"):
+        return
+    try:
+        info = MACOS_CA_BUNDLE.lstat()
+    except OSError as exc:
+        raise LbError("macOS system CA bundle is unavailable", EXIT_REFUSED) from exc
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        refuse(
+            "macOS system CA bundle must be root-owned and read-only to the operator"
+        )
+    env["SSL_CERT_FILE"] = str(MACOS_CA_BUNDLE)
 
 
 def request_host(request):

@@ -10,6 +10,88 @@ from logbook_cli.services.common import Result
 
 
 class ManagedHostPathTests(unittest.TestCase):
+    def test_codex_uses_owner_controlled_system_pem_without_keychain(self):
+        env = {}
+        with patch.object(
+            Path, "lstat", return_value=SimpleNamespace(st_mode=0o100644, st_uid=0)
+        ):
+            host.configure_codex_trust(env)
+        self.assertEqual(env, {"SSL_CERT_FILE": str(host.MACOS_CA_BUNDLE)})
+        for key in ("SSL_CERT_FILE", "CODEX_CA_CERTIFICATE"):
+            configured = {key: "/example/trusted.pem"}
+            with patch.object(Path, "lstat") as lookup:
+                host.configure_codex_trust(configured)
+            lookup.assert_not_called()
+            self.assertEqual(configured, {key: "/example/trusted.pem"})
+        with (
+            patch.object(
+                Path, "lstat", return_value=SimpleNamespace(st_mode=0o100666, st_uid=0)
+            ),
+            self.assertRaisesRegex(LbError, "root-owned"),
+        ):
+            host.configure_codex_trust({})
+
+    def test_managed_identity_refuses_session_change(self):
+        with (
+            patch.object(
+                host.run_ownership,
+                "caller",
+                return_value={
+                    "server": "fixture",
+                    "pane_id": "w1:p1",
+                    "session_id": "before",
+                },
+            ),
+            patch.object(
+                host.captain_handoff,
+                "live_agent",
+                return_value=(
+                    {},
+                    {"session_id": "after", "agent_id": "example"},
+                ),
+            ),
+            self.assertRaisesRegex(LbError, "changed"),
+        ):
+            host.managed_identity()
+
+    def test_broker_ownership_preserves_preview_and_signed_admission(self):
+        with TemporaryDirectory() as directory:
+            doc = SimpleNamespace(root=Path(directory).resolve())
+            with (
+                patch.object(host, "load", return_value=doc),
+                patch.object(host.run_ownership, "change") as change,
+            ):
+                request = {
+                    "action": "transfer",
+                    "execution_version": "v",
+                    "basis": "fixture",
+                }
+                host.coordinate(str(doc.root), "log.md", request)
+                change.assert_called_once_with(
+                    str(doc.root), "log.md", "v", "fixture", None, True, transfer=True
+                )
+                invalid = request | {"signature": "self-reported approval"}
+                with self.assertRaisesRegex(LbError, "detached SSH signature"):
+                    host.coordinate(str(doc.root), "log.md", invalid)
+                signature = "-----BEGIN SSH SIGNATURE-----\nfixture\n"
+
+                def verify_pass_through(
+                    root, log, token, basis, signature_file, dry_run, *, transfer
+                ):
+                    self.assertTrue(transfer)
+                    self.assertFalse(dry_run)
+                    self.assertEqual(Path(signature_file).read_text(), signature)
+                    return {"version_token": "new"}
+
+                change.side_effect = verify_pass_through
+                self.assertEqual(
+                    host.coordinate(
+                        str(doc.root), "log.md", request | {"signature": signature}
+                    ),
+                    {"version_token": "new"},
+                )
+            self.assertEqual(list(doc.root.iterdir()), [])
+
     def test_trusted_endpoint_is_one_loopback_port(self):
         self.assertIn("localhost:9000", host.proxy_rule("127.0.0.1:9000"))
         for value in ("192.0.2.1:9000", "127.0.0.1:*", "127.0.0.1:65536"):

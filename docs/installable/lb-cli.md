@@ -348,7 +348,12 @@ approved_agent` after `--`, substituting the locally approved function
 name. Login startup runs inside the policy. The optional
 `--codex-auth-file "$CODEX_AUTH_FILE"` initializes a private scratch
 `CODEX_HOME` that can read the existing owner-only auth file through a link.
-The original file remains outside the writable directory. If the approved
+The original file remains outside the writable directory. For this scratch
+configuration the host uses the root-owned macOS PEM CA bundle by default.
+This lets Codex validate HTTPS and complete workspace routing with the
+keychain service still blocked. An existing operator-provided
+`CODEX_CA_CERTIFICATE` or `SSL_CERT_FILE` is preserved. The policy does not
+disable certificate verification or change the configured proxy. If the approved
 wrapper needs a local model proxy, pass `--trusted-loopback-proxy
 "$PROXY_ADDRESS_AND_PORT"` for its explicit listener port. The listener is a
 trusted service. Seatbelt allows that TCP port on localhost and blocks other
@@ -406,6 +411,25 @@ the Run. Task-specific Captain grants continue to use
 `lbkit-task-authority`.
 
 The same socket accepts `{"action":"context"}` for the fixed Logbook.
+Use `{"action":"identity"}` to query the current native Herdr machine,
+workspace, tab, pane, session and agent reference through the host. The
+host requires Herdr to report a native session and confirms it across
+readback. Process recognition or terminal output alone supplies no session
+identity. A fresh scratch `CODEX_HOME` does not inherit user hooks. If the
+launcher only supplies identity through a hook that needs the raw Herdr
+socket, model turns may work while identity and ownership operations refuse.
+Use a trusted native integration that provides session readback without
+giving the protected Agent access to the Herdr control socket.
+
+For a signed coordinator change from the protected pane, send
+`{"action":"claim","execution_version":"…","basis":"…"}` or the same request
+with `"action":"transfer"`. Omitting `signature` produces the exact preview
+payload. After the operator obtains authorization, repeat the same request
+with the detached SSH signature text in `signature`. The host uses the usual
+enrolled Admiral signer, live Herdr identity, execution version and transport
+fence. It does not enroll keys or sign for the operator. Each request remains
+bound to the Logbook selected at launch.
+
 The admitted coordinator can submit `assign` or `unassign` with
 `task_id`, `execution_version` and the ordinary command's `input` object.
 Binding an executable launcher and sending pane input stay on the trusted
