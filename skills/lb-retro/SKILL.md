@@ -22,7 +22,7 @@ Use this entry when the human requests a cross-project retrospective, skill feed
 
 Report the inspected revision and period, recorded changes, remaining owners, local adoption, implementation and behavioral verification separately. A weekly invocation is optional; this skill installs no scheduler.
 
-For a completed [guidance handoff](../lb-guidance-handoff/SKILL.md), carry
+For a completed [legacy signed guidance handoff](../../docs/installable/lb-cli.md#legacy-signed-guidance-records), carry
 reusable preparation, return and recovery lessons into the final skill and
 workflow retro and the blocker-resolution review. Use the reconciled Task
 report as evidence.

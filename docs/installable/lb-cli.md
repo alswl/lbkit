@@ -1342,20 +1342,34 @@ Run, binding or continuation record refuses.
 
 ## Captain guidance handoff
 
+The current [guidance skill](../../skills/lb-guidance-handoff/SKILL.md) opens a
+local Herdr tab, launches the configured Sailor and reads back its
+initialization and focus. It uses the existing Herdr creation proxy and native
+agent operations. This entry requires no signer enrollment and creates no signed
+handoff record or Captain advancement hold.
+
+### Legacy signed guidance records
+
+The commands below describe the legacy lifecycle. Existing holds retain their
+original return and recovery requirements. Opening a guidance conversation
+through the current skill does not release an existing hold.
+
 `lb agent guidance-handoff start LOG --task-id ID --binding-id ID --input-file FILE
 --expect-version TOKEN --json` uses a current synchronized Task, its current
 local Herdr Sailor binding and the execution context token. The initialization
 input contains `task`, `progress`, `questions`, `constraints` and
-`sailor_receipt`. The exact `GUIDANCE-READY` line defined by the
-[skill](../../skills/lb-guidance-handoff/SKILL.md) must be visible in the bound
-Sailor pane. The adapter focuses the exact agent pane and checks the selected
+`sailor_receipt`. The legacy `sailor_receipt` is a fresh 32-digit lowercase
+hexadecimal nonce. The bound Sailor pane must display the exact separate line
+`GUIDANCE-READY <context-sha256> <nonce>`. Compute the digest from Python
+`json.dumps(context, sort_keys=True).encode()` using the four string fields
+`task`, `progress`, `questions`, and `constraints`. The adapter focuses the exact agent pane and checks the selected
 workspace, tab, pane and live session. The originating Run writer fences the
 final Task token and binding check through the focus effect. The lock exists before the focus request.
 `inspect --json` exposes `focus_pending`, `held`, `recovering` and `released`.
 An uncertain focus remains pending and can be reconciled when actual
 selection of the bound Sailor is verifiable.
 
-Before use, the operator enrolls an OpenSSH allowed-signers file named
+For this legacy CLI flow, the operator enrolls an OpenSSH allowed-signers file named
 `lb-guidance-admiral-signers` in the private `.lbkit-guidance/` directory under the operating system account home
 with principal `admiral`, using a key under the operator's exclusive
 control. Keep that key unavailable to automated actors. Use only pinned,

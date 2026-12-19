@@ -344,10 +344,10 @@ The [operations contract](lifecycle-operations.md) defines the compact CLI-gener
 
 ### Captain guidance handoff
 
-An explicit [guidance handoff](../../skills/lb-guidance-handoff/SKILL.md) gives
-Admiral the designated Sailor's verified Herdr focus. It pauses advancement
-by the original Captain across the local operator profile's runs and repositories, including unrelated
-authorized tasks. A signed return for the active handoff opens recovery.
-Captain actively reconciles guidance, actions, decisions and outstanding work
-and verifies the synchronized Task report before continuing. Existing
-execution handback retains its distinct release and delegation contract.
+An explicit [guidance handoff](../../skills/lb-guidance-handoff/SKILL.md)
+opens a local Herdr tab and initializes a Sailor for direct operator guidance.
+The invocation ends when the operator can start the conversation.
+
+Legacy signed handoff records retain their Captain advancement hold and
+[return and recovery procedure](lb-cli.md#legacy-signed-guidance-records).
+Existing execution handback retains its distinct release and delegation contract.
