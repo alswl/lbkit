@@ -31,6 +31,10 @@ def host():
     "--trusted-loopback-proxy",
     help="Allow one operator-approved IPv4 loopback TCP endpoint.",
 )
+@click.option(
+    "--codex-native-client",
+    help="Absolute Codex TUI binary for the host-observed app-server lane.",
+)
 @click.argument("command", nargs=-1, type=click.UNPROCESSED, required=True)
 def launch(
     root,
@@ -45,6 +49,7 @@ def launch(
     command,
     codex_auth_file,
     trusted_loopback_proxy,
+    codex_native_client,
 ):
     code = managed_host.launch(
         resolve_root(root),
@@ -59,6 +64,7 @@ def launch(
         command,
         codex_auth_file=codex_auth_file,
         trusted_loopback_proxy=trusted_loopback_proxy,
+        codex_native_client=codex_native_client,
     )
     if code:
         raise click.exceptions.Exit(code if code > 0 else 128 - code)

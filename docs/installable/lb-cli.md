@@ -415,11 +415,30 @@ Use `{"action":"identity"}` to query the current native Herdr machine,
 workspace, tab, pane, session and agent reference through the host. The
 host requires Herdr to report a native session and confirms it across
 readback. Process recognition or terminal output alone supplies no session
-identity. A fresh scratch `CODEX_HOME` does not inherit user hooks. If the
-launcher only supplies identity through a hook that needs the raw Herdr
-socket, model turns may work while identity and ownership operations refuse.
-Use a trusted native integration that provides session readback without
-giving the protected Agent access to the Herdr control socket.
+identity.
+
+On local macOS with Codex app-server remote TUI support, supply
+`--codex-native-client /absolute/path/to/codex` with `--codex-auth-file` in
+a fresh Herdr pane. The approved launcher after `--` is invoked with
+`app-server --listen stdio://`. The separately protected Codex TUI connects
+to its host-owned local tunnel. The app-server still uses the approved
+wrapper's model and proxy setup. Complete a neutral startup turn before
+binding or dispatching business work to a newly opened seat.
+
+The host correlates native app-server thread creation with the first turn
+for that thread and binds it to the original Herdr terminal. No process can
+register a session through `host request`. Once selected, a protected
+seat cannot switch to another native thread. Disconnect, terminal replacement
+or invalidated thread state ends the admission. The host publishes only the
+verified native session and removes its own reference on closure. Neither
+the TUI nor the app-server receives access to the Herdr control socket.
+The app-server and tool processes are already in the verified outer policy.
+The host selects the native API's no-inner-sandbox mode to avoid nesting
+Seatbelt, and the same outer write and socket limits still apply.
+
+A scratch `CODEX_HOME` does not inherit global hooks or modify their trust.
+Without the native option or another trusted native publisher, model turns
+may work while identity and ownership operations refuse.
 
 For a signed coordinator change from the protected pane, send
 `{"action":"claim","execution_version":"…","basis":"…"}` or the same request

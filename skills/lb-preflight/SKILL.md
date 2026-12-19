@@ -118,6 +118,9 @@ and the successful outer policy preflight in the local pane. Treat an ordinary
 Herdr launch as unmanaged. Reuse current Run and Task authorization for normal
 Sailor startup, and keep explicit takeover and Run transfer authorization
 separate from routine readiness checks.
+For the protected Codex native entry point, complete the neutral startup turn
+and compare the host's identity readback with Herdr before binding the seat.
+Refuse business dispatch when the session is absent or mismatched.
 
 
 For coordinated waiting, verify managed Observation setup and stable document/native

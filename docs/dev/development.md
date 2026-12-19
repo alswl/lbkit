@@ -399,6 +399,7 @@ signer. They inject the dependencies in the test process only.
 
 ```sh
 python -B -m unittest discover tests -p 'test_managed_host.py'
+python -B -m unittest discover tests -p 'test_native_codex.py'
 python -B -m unittest discover tests -p 'test_run_ownership.py'
 ```
 
@@ -410,3 +411,24 @@ sentinel and a write to `$TMPDIR`. Compare sentinel bytes outside the child.
 Check the native identity request separately when a real Agent is available.
 The shell-only probe carries no native Agent identity and must refuse that
 request. Keep the fixture and its evidence outside the checkout.
+
+For native Codex acceptance, start a named Herdr server with a disposable
+configuration and state directory. Create an empty pane and initialize a
+fictional Run. Launch with `--codex-native-client` and the locally approved
+registered wrapper. Use a neutral turn to run a fixture script that calls
+`lb host request` for identity and a claim preview, attempts writes to a
+disposable sentinel, writes a marker under the scratch directory, and
+attempts to open the server's raw control socket. Compare the broker identity
+and the preview's recipient with the Herdr native session. Check the
+sentinel and scratch marker from the host. Close the frontend and check that
+its identity is gone. Keep account and signer credentials out of evidence.
+
+To exercise signed state changes independently, create a separate fixture
+Run, temporary SSH key and allowed-signers file in a private scratch
+directory. In the test process, inject the disposable signer registry and
+synthetic native callers while retaining the normal Run writer, verification
+and version checks. Sign the exact preview payload for each eligible native
+recipient with the `lbkit-run-ownership` namespace. Confirm that the first
+claim succeeds, its signature is rejected for the next transfer, and a
+signature covering that transfer increments the term. Do not touch the
+operator signer registry or add a runtime admission override.

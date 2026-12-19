@@ -34,6 +34,8 @@ class ManagedHostPathTests(unittest.TestCase):
             with host.request_admission({"action": "identity"}):
                 gate.assert_not_called()
             with host.request_admission({"action": "claim"}):
+                gate.assert_not_called()
+            with host.request_admission({"action": "claim", "signature": "fixture"}):
                 gate.assert_called_once_with()
 
     def test_codex_uses_owner_controlled_system_pem_without_keychain(self):

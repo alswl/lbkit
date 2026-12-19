@@ -186,7 +186,17 @@ def require_quiescent(execution):
             refuse("Reconcile pending business starts before changing Run coordinator")
 
 
-def change(root, log, execution_token, basis, signature_file, dry_run, *, transfer):
+def change(
+    root,
+    log,
+    execution_token,
+    basis,
+    signature_file,
+    dry_run,
+    *,
+    transfer,
+    verify_host=None,
+):
     from logbook_cli.services.task_authority import verify
 
     records.single_line(basis, "basis")
@@ -211,6 +221,8 @@ def change(root, log, execution_token, basis, signature_file, dry_run, *, transf
                 else "Run already claimed"
             )
         require_quiescent(execution)
+        if verify_host is not None:
+            verify_host()
         recipient = caller()
         if history and history[-1]["coordinator"] == recipient:
             refuse("Transfer requires a different native coordinator")
@@ -236,6 +248,8 @@ def change(root, log, execution_token, basis, signature_file, dry_run, *, transf
         signature = verify(doc, signature_file, message, namespace=NAMESPACE)
         if caller(expected_machine=recipient["machine_id"]) != recipient:
             refuse("Native coordinator changed during authorization")
+        if verify_host is not None:
+            verify_host()
         execution["coordinator_history"] = [
             *history,
             event | {"signature_sha256": signature},

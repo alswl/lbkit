@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import signal
 import socket
 import stat
 import struct
@@ -13,6 +14,7 @@ import sys
 import tempfile
 from contextlib import nullcontext
 from pathlib import Path
+from threading import Thread
 
 from logbook_cli import execution, state, storage, unified
 from logbook_cli.document import EXIT_REFUSED, LbError
@@ -50,7 +52,7 @@ def proxy_rule(proxy):
     return f'(allow network-outbound (remote tcp "localhost:{int(port)}"))'
 
 
-def profile(output, socket_path, proxy=None):
+def profile(output, socket_path, proxy=None, native_endpoint=None):
     return "\n".join(
         (
             "(version 1)",
@@ -59,7 +61,12 @@ def profile(output, socket_path, proxy=None):
             f"(allow file-write* (subpath {json.dumps(str(output))}))",
             '(allow file-write-data (literal "/dev/null"))',
             "(deny network-outbound (remote unix-socket))",
-            f"(allow network-outbound (remote unix-socket (path {json.dumps(str(socket_path))})))",
+            f"(allow network-outbound (remote unix-socket (path {json.dumps(str(socket_path))})))"
+            if socket_path
+            else "",
+            f"(allow network-outbound (remote unix-socket (path {json.dumps(str(native_endpoint))})))"
+            if native_endpoint
+            else "",
             '(allow network-outbound (remote unix-socket (literal "/private/var/run/mDNSResponder") (literal "/var/run/mDNSResponder")))',
             '(deny network-outbound (remote ip "localhost:*"))',
             proxy_rule(proxy),
@@ -230,7 +237,19 @@ def authorize(doc, run, task_id, cwd, identity, term, binding_id, assignment_rev
         refuse(f"Managed edit refused by Task authority ({code})")
 
 
-def edit(root, log, cwd, write_dir, task_id, term, binding_id, revision, request):
+def edit(
+    root,
+    log,
+    cwd,
+    write_dir,
+    task_id,
+    term,
+    binding_id,
+    revision,
+    request,
+    *,
+    verify_host=None,
+):
     if not isinstance(request, dict) or set(request) != {
         "path",
         "expected_sha256",
@@ -253,6 +272,8 @@ def edit(root, log, cwd, write_dir, task_id, term, binding_id, revision, request
 
     def verify():
         nonlocal binding_id, revision
+        if verify_host is not None:
+            verify_host()
         current_doc = load(root, log)
         _, run = unified.locate(current_doc.root, current_doc.path, required=True)
         if binding_id is None:
@@ -339,9 +360,11 @@ def peer_in_child(connection, child_pid):
     return False
 
 
-def serve(listener, child, handler):
+def serve(listener, child, handler, failed=None, *, peer_root=None):
     listener.settimeout(0.2)
     while child.poll() is None:
+        if failed is not None and failed.is_set():
+            return EXIT_REFUSED
         try:
             connection, _ = listener.accept()
         except TimeoutError:
@@ -349,7 +372,7 @@ def serve(listener, child, handler):
         with connection:
             connection.settimeout(2)
             try:
-                if not peer_in_child(connection, child.pid):
+                if not peer_in_child(connection, peer_root or child.pid):
                     refuse(
                         "Managed edit requester is outside the protected process tree"
                     )
@@ -372,7 +395,7 @@ def serve(listener, child, handler):
     return child.returncode
 
 
-def coordinate(root, log, request):
+def coordinate(root, log, request, *, verify_host=None):
     from logbook_cli.services import logbook, task_coordination
 
     action = request["action"]
@@ -381,7 +404,7 @@ def coordinate(root, log, request):
     if action == "identity" and set(request) == {"action"}:
         return managed_identity()
     if action in ("claim", "transfer"):
-        return change_ownership(root, log, request)
+        return change_ownership(root, log, request, verify_host=verify_host)
     # A send can target an unprotected shell. A binding can introduce an
     # executable that a later trusted send invokes outside this sandbox.
     if action not in ("assign", "unassign"):
@@ -419,7 +442,7 @@ def managed_identity():
     return {"coordinator_identity": identity, "agent_id": agent["agent_id"]}
 
 
-def change_ownership(root, log, request):
+def change_ownership(root, log, request, *, verify_host=None):
     required = {"action", "execution_version", "basis"}
     if set(request) not in (required, required | {"signature"}):
         refuse("Managed ownership requires execution_version and basis")
@@ -430,9 +453,10 @@ def change_ownership(root, log, request):
         refuse("Invalid managed ownership request")
     token, basis = request["execution_version"], request["basis"]
     transfer = request["action"] == "transfer"
+    host_check = {"verify_host": verify_host} if verify_host is not None else {}
     if "signature" not in request:
         return run_ownership.change(
-            root, log, token, basis, None, True, transfer=transfer
+            root, log, token, basis, None, True, transfer=transfer, **host_check
         )
     signature = request["signature"]
     if (
@@ -446,7 +470,7 @@ def change_ownership(root, log, request):
         path = Path(temporary) / "signature"
         path.write_text(signature, encoding="utf-8")
         return run_ownership.change(
-            root, log, token, basis, str(path), False, transfer=transfer
+            root, log, token, basis, str(path), False, transfer=transfer, **host_check
         )
 
 
@@ -463,6 +487,7 @@ def launch(
     command,
     codex_auth_file=None,
     trusted_loopback_proxy=None,
+    codex_native_client=None,
 ):
     if sys.platform != "darwin" or not os.access(SEATBELT, os.X_OK):
         refuse("Protected launch requires macOS Seatbelt")
@@ -478,7 +503,7 @@ def launch(
         refuse(
             "Protected launch requires one native terminal for standard input and output"
         )
-    captain_handoff.server_identity(server)
+    scope_identity = captain_handoff.server_identity(server)
     captain_handoff.require_caller_process(server, pane)
     doc = load(root, log)
     cwd, output = directory(cwd), directory(output)
@@ -527,11 +552,11 @@ def launch(
                 "Managed edit launch requires the current Task binding and assignment"
             )
 
-    def handler(request):
+    def handler(request, verify_host=None):
         nonlocal binding_id, revision
         with request_admission(request):
             if isinstance(request, dict) and "action" in request:
-                return coordinate(root, log, request)
+                return coordinate(root, log, request, verify_host=verify_host)
             if target_root is None:
                 refuse("This protected launch has no business edit lane")
             result = edit(
@@ -544,9 +569,38 @@ def launch(
                 binding_id,
                 revision,
                 request,
+                verify_host=verify_host,
             )
             binding_id, revision = result["binding_id"], result["assignment_revision"]
             return result
+
+    reporter = None
+    if codex_native_client is not None:
+        from logbook_cli.adapters import herdr
+        from logbook_cli.services.native_codex import PaneReporter
+
+        client_path = Path(codex_native_client)
+        if (
+            not codex_auth_file
+            or not client_path.is_absolute()
+            or not os.access(client_path, os.X_OK)
+        ):
+            refuse(
+                "Protected native Codex requires scratch auth and an absolute client executable"
+            )
+        live = (
+            herdr.invoke("local", "pane", "get", pane, server=server)
+            .get("result", {})
+            .get("pane", {})
+        )
+        terminal = live.get("terminal_id")
+        if (
+            live.get("pane_id") != pane
+            or not terminal
+            or live.get("agent_session") is not None
+        ):
+            refuse("Protected native Codex requires a fresh Herdr pane")
+        reporter = PaneReporter(server, pane, scope_identity["socket"], terminal)
 
     return run_protected(
         cwd,
@@ -555,19 +609,33 @@ def launch(
         handler,
         codex_auth_file=codex_auth_file,
         trusted_loopback_proxy=trusted_loopback_proxy,
+        codex_native_client=codex_native_client,
+        reporter=reporter,
     )
 
 
 def request_admission(request):
     # The protected client cannot consult the host user registry. The broker
     # admits each authenticated write without holding a gate for a whole seat.
-    if isinstance(request, dict) and request.get("action") in ("context", "identity"):
-        return nullcontext()
+    if isinstance(request, dict):
+        action = request.get("action")
+        if action in ("context", "identity") or (
+            action in ("claim", "transfer") and "signature" not in request
+        ):
+            return nullcontext()
     return captain_handoff.admission()
 
 
 def run_protected(
-    cwd, output, command, handler, *, codex_auth_file=None, trusted_loopback_proxy=None
+    cwd,
+    output,
+    command,
+    handler,
+    *,
+    codex_auth_file=None,
+    trusted_loopback_proxy=None,
+    codex_native_client=None,
+    reporter=None,
 ):
     with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="lbhost-") as temporary:
         scratch = Path(temporary)
@@ -597,6 +665,19 @@ def run_protected(
                 (codex_state / "auth.json").symlink_to(auth)
                 env["CODEX_HOME"] = str(codex_state)
                 configure_codex_trust(env)
+            if codex_native_client:
+                return launch_native_codex(
+                    cwd,
+                    output,
+                    command,
+                    handler,
+                    listener,
+                    scratch,
+                    env,
+                    policy,
+                    codex_native_client,
+                    reporter,
+                )
             with subprocess.Popen(
                 [SEATBELT, "-p", policy, *command], cwd=cwd, env=env, close_fds=True
             ) as child:
@@ -605,6 +686,90 @@ def run_protected(
                 finally:
                     if child.poll() is None:
                         child.kill()
+
+
+def launch_native_codex(
+    cwd, output, command, handler, broker, scratch, env, policy, client, reporter
+):
+    from logbook_cli.services import native_codex
+
+    endpoint = scratch / "c"
+    client_policy = profile(output, None, native_endpoint=endpoint)
+    verify_profile(client_policy, scratch, output)
+    client_home = output / "codex-tui"
+    client_home.mkdir(mode=0o700)
+    identity = native_codex.Session(cwd, reporter.report)
+    relay = None
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(endpoint))
+        listener.listen(1)
+        with subprocess.Popen(
+            [SEATBELT, "-p", policy, *command, "app-server", "--listen", "stdio://"],
+            cwd=cwd,
+            env=env,
+            close_fds=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            start_new_session=True,
+        ) as backend:
+            try:
+                with subprocess.Popen(
+                    [
+                        SEATBELT,
+                        "-p",
+                        client_policy,
+                        client,
+                        "--remote",
+                        f"unix://{endpoint}",
+                    ],
+                    cwd=cwd,
+                    env=env | {"CODEX_HOME": str(client_home)},
+                    close_fds=True,
+                ) as frontend:
+                    relay = Thread(
+                        target=native_codex.relay,
+                        args=(listener, frontend, backend, identity, peer_in_child),
+                        daemon=True,
+                    )
+                    relay.start()
+
+                    def require_live():
+                        if (
+                            identity.failed.is_set()
+                            or frontend.poll() is not None
+                            or backend.poll() is not None
+                            or not identity.session_id
+                        ):
+                            refuse("Protected Codex native thread is not verified")
+                        if reporter.session() != identity.session_id:
+                            refuse("Protected Codex native session changed")
+
+                    def guarded(request):
+                        require_live()
+                        return handler(request, require_live)
+
+                    try:
+                        return serve(
+                            broker,
+                            frontend,
+                            guarded,
+                            identity.failed,
+                            peer_root=backend.pid,
+                        )
+                    finally:
+                        identity.failed.set()
+                        if frontend.poll() is None:
+                            frontend.kill()
+            finally:
+                # The registered wrapper may have retained descendants.
+                try:
+                    os.killpg(backend.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                if relay is not None:
+                    relay.join(timeout=65)
+                if identity.registration_attempt:
+                    reporter.clear(identity.registration_attempt)
 
 
 def configure_codex_trust(env):

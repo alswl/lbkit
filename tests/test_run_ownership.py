@@ -112,6 +112,25 @@ class RunOwnershipTests(unittest.TestCase):
         with self.assertRaisesRegex(LbError, "not the current"):
             owner.require_coordinator(self.run)
 
+    def test_native_host_fence_is_rechecked_after_signature_verification(self):
+        from unittest.mock import Mock
+
+        check = Mock(side_effect=[None, LbError("Protected Codex native thread ended")])
+        with self.assertRaisesRegex(LbError, "thread ended"):
+            owner.change(
+                str(self.doc.root),
+                str(self.doc.path),
+                self.token(),
+                "approved handoff",
+                "fixture.sig",
+                False,
+                transfer=False,
+                verify_host=check,
+            )
+        self.verify.assert_called_once()
+        self.assertEqual(check.call_count, 2)
+        self.assertEqual(self.writes, 0)
+
     def test_unsigned_preview_and_write_refusal(self):
         preview = self.change(dry_run=True, signature=None)
         self.assertIn(self.token(), preview["signing_payload"])
