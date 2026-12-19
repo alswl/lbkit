@@ -114,7 +114,7 @@ change. Report unsupported reply channels as unverified. Business dispatch and
 Task ownership changes follow their normal authorized workflow.
 For an enrolled Run, check the current coordinator term before a dispatch or
 binding change. For protected macOS work, verify the exact approved launcher
-and the successful outer policy preflight in the named pane. Treat an ordinary
+and the successful outer policy preflight in the local pane. Treat an ordinary
 Herdr launch as unmanaged. Reuse current Run and Task authorization for normal
 Sailor startup, and keep explicit takeover and Run transfer authorization
 separate from routine readiness checks.
