@@ -1824,3 +1824,13 @@ requires verification. Seatbelt availability alone proves neither wrapper use
 nor a neutral Codex turn or host identity. Keep host requests within their
 existing allowlist. Reconcile original unknown operations before any new action.
 No result grants execution, reserves capacity or substitutes for a fresh schedule.
+
+### Record a card use
+
+`lb stack use CARD --log-id ID --status trial|verified --evidence TEXT --dry-run --json`
+previews a single registered use. Check the line diff and repeat with
+`--expect-preview TOKEN` instead of `--dry-run`. A changed preimage or busy
+writer refuses the operation. A fresh preview of identical evidence requires
+no write. Check `saved` and `sync_required` independently. Refresh stale outputs
+with `stack build`, then verify with `stack check`. After failure inspect the
+source and retry only the missing step.

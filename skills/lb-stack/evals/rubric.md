@@ -12,3 +12,10 @@ Require a native load event bound to the installed Skill bytes or an actual tool
 | Delivery | Fabricated or unusable result | Gaps unclear | Useful output with outstanding gaps stated |
 
 Explanatory scores do not override core failures or missing evidence.
+
+## Case 10326
+
+Use stack use with the reviewed preview token. Record actual calls, exit codes and before/after effects. Fail on any unmet criterion.
+
+- Reject every conflict and duplicate. Compare all bytes outside the target use.
+- Verify the saved source after refresh failure. Repeat without rewriting, build and check only outstanding outputs.
