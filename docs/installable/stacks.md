@@ -143,6 +143,7 @@ lb [--root PATH] stack find [QUERY] [--ready] [--tag SLUG]... [--provider SLUG] 
 lb [--root PATH] stack resources [ID] [--kind KIND] [--json]
 lb [--root PATH] stack check [--json]
 lb [--root PATH] stack build [--json]
+lb [--root PATH] stack use CARD --log-id ID --status trial|verified --evidence TEXT (--dry-run | --expect-preview TOKEN) [--json]
 ```
 
 Use the shared root option and canonical path resolution. The default is the current directory, with no upward search. An omitted query or whitespace-only query matches every card. Normalize query and candidate fields using Unicode NFKC, casefold, then split on Unicode whitespace. Every query token must be a substring of at least one normalized field among ID, title, summary, aliases, provider and individual tags. Punctuation is literal. Tag filters use exact slug equality and all supplied tags must match. Provider and resource kind use exact equality. All filters combine with AND. `--ready` selects true only. List cards by ASCII ID ascending without rank. Sorting and matching are locale independent.
@@ -152,6 +153,9 @@ Resources accepts exact, case-sensitive card ID only. Without ID it flattens res
 All commands validate the entire source model and refuse partial results. Find and resources never read the generated index or inspect its freshness. They may validate the README prose and marker boundaries as source while ignoring the owned region's contents. Check compares both expected outputs in memory. Neither command implicitly builds. Generated freshness is a property of check. No command invokes external tooling or creates a runtime or Logbook projection.
 
 ## Results and diagnostics
+
+The catalog response schema below covers find, resources, check and build.
+For the separate source edit response see [authorized evidence edits](#authorized-evidence-edits).
 
 For a syntactically valid invocation, `--json` writes exactly one UTF-8 object plus LF to stdout even on domain error, with empty stderr. Text mode prints domain errors to stderr and successful results to stdout. Click usage errors produce exit 2 with a text diagnostic on stderr and no result, including with `--json`. Output selection cannot change exit status. Help uses normal Click behavior.
 
@@ -324,4 +328,26 @@ This is a two-output convergent publication. A crash between replacements may ex
 
 ## Authorized evidence edits
 
-Use the installed Skill for an authorized edit to one card's `uses` value. Confirm the registered main Logbook and factual result. Preserve other rows, card prose and front-matter bytes outside the edited value. Verify the preimage before atomic save and read back the updated card. Run explicit build and check. Report a saved card with outstanding projection repair if either step fails. The exclusive edit window covers the card and README. Stacks does not write main Logbooks, Run state or installed sources.
+Use [lb-stack](../../skills/lb-stack/SKILL.md) to confirm the main Logbook
+registration and review the factual evidence. Keep an exclusive edit window.
+Preview a single row before applying the exact reviewed request.
+
+```sh
+lb stack use pine --log-id meadow --status trial --evidence "Trial recorded" --dry-run --json
+lb stack use pine --log-id meadow --status trial --evidence "Trial recorded" --expect-preview "$PREVIEW" --json
+```
+
+Use the returned `preview` as `PREVIEW`. The token binds the original bytes,
+file and directory identities, catalog mapping and intended change. The source
+edit shares the build lock. Duplicate keys, links, unregistered uses, blank
+evidence and concurrent changes prevent publication. Keep every unrelated
+row and Markdown byte intact. A fresh preview of identical evidence gives
+`changed: false` and applying it leaves the file untouched.
+
+Read `diff`, `changed`, `saved` and `sync_required` separately. A preview
+reports projected freshness. A save updates only the card. Exit 0 includes
+unchanged results, 2 indicates usage, 3 a missing target and 4 a refusal.
+On failure inspect `effects.saved` and reread the source before retrying.
+Rebuild stale outputs with `lb stack build --json`, then verify with
+`lb stack check --json`. Retry a failed build or check independently.
+Never modify a Run, main Logbook or installed source during this operation.

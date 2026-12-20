@@ -179,6 +179,21 @@ Follow the [numbered scaffold guide](../../skills/lb-scaffold/SKILL.md#initializ
 
 An interrupted `log init-state` reserves its target name, main and companion paths in the project. Recover through the exact verified CLI invocation under its original authorization, including when the final state file is visible. The CLI verifies the reservation and retires its temporary files. A completed repeat returns `changed: false`. Preserve the files and stop for human resolution if ownership, bindings or authorization are uncertain. Manual publication, archival or cleanup of Run state and reservation files is outside the scaffold contract.
 
+### Resume a workflow pair
+
+Use [instance status](lb-cli.md#resume-an-instance) before creation and after
+every approved step. Verify the selected pair, target path and three input
+slots. Preview and apply the main creation once. Preserve its original private
+receipt. A current render or existing Run ID cannot establish original creation.
+
+Pass the original receipt to the status query and resolve any mismatch before
+continuing. Preserve existing Prompt and Thinking files, including human edits.
+Verify both role paths and the output owner through the host adapter. When an
+external action has an unknown result, reconcile its original receipt first.
+Only initialize after checking the entire binding set. Reuse a matching Run,
+identify missing Tasks and explicitly sync changed documents. Read back
+the result before handing off. The query never creates a companion or Run.
+
 ### Workflow creation receipt
 
 Save the receipt's `provenance` object verbatim in value under a single top-level `## Workflow creation receipt` section in the host-resolved Thinking Markdown. The section contains just one fenced `json` object with `workflow` (the resolved template at `workflows/NAME/docs/FILE.md`), `template_digest` (the original template version token), and `inputs` (the three original slots). Preserve the whole successful apply receipt or equivalent evidence in approved recovery storage, including its association with the original Logbook path. The [document adapter workflow](../../skills/lb-update/references/document-adapters.md#settingsdocumentsadaptermind-forge) governs the authorized body edit and readback. A resumed write may reuse an identical section. Leave interrupted or uncertain writes pending until readback resolves them.

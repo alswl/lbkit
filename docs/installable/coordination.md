@@ -351,3 +351,38 @@ The invocation ends when the operator can start the conversation.
 Legacy signed handoff records retain their Captain advancement hold and
 [return and recovery procedure](lb-cli.md#legacy-signed-guidance-records).
 Existing execution handback retains its distinct release and delegation contract.
+
+## Coordinating one Run
+
+Captain uses the [coordination commands](lb-cli.md#coordination-command-index)
+to inspect one Logbook. Runtime messages stay in the original session. Send
+Sailor a self-contained package and receive results or blockers through the
+runtime. Captain verifies the original binding, scope, evidence and current
+acceptance criteria before recording a return. A handoff or return alone
+cannot complete a Task.
+
+1. Read `log recovery` before resuming. Reuse a matching listener. Reconcile
+   unknown sends and answers against their original IDs. Never change an ID
+   to bypass an uncertain effect.
+2. Use `log preflight-diff` for the selected actor and action. Recheck changed
+   inputs and retain the source of reusable evidence. An offline pass cannot
+   establish live identity.
+3. Supply a current, sourced inventory for candidates and in-flight work to
+   `log schedule`. A prerequisite needs acceptance. Human gates require a
+   recorded decision. Verify parallel authorization separately. Check shared
+   paths, exclusive services and seats across the proposed batch.
+4. Use `task dispatch-check` to resume preparation. Guidance permits identity
+   review only. Check protected launch, wrapper, Seatbelt, neutral Codex turn
+   and host identity on the trusted path when applicable. Before every new
+   send refresh authority, resources and capacity, rerun scheduling with
+   authorized live checks and require the Task in `selected`. A preview
+   reserves nothing. Allocation and transport keep their own locked checks.
+5. Read `task result-status` after a return. Register the verified origin once
+   and adjudicate completion separately. Inspect `task ownership` for handback.
+   Receipt, execution readiness, monitoring readiness and recipient ownership
+   must cover the same transfer. Keep Captain coordination and other scopes
+   intact. Only the authoritative record and operation guards admit execution.
+
+A coordinator change invalidates prior preparation. Reread the current term,
+binding and relevant version before proceeding. Keep the transport fence
+through receipt. No query expands the allowed host request actions.

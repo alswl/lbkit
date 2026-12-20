@@ -443,3 +443,19 @@ Thinking grant records as described in [the CLI contract](../installable/lb-cli.
 Record verified decisions through normal readiness updates. Older histories
 without these decisions support proposals only for parallel work. No new
 persistent state, configuration version or authority is created by a preview.
+
+### Coordination compatibility checks
+
+Keep the [command index](../installable/lb-cli.md#coordination-command-index),
+Click help and [version sources](../installable/domain-commands.md#coordination-and-write-versions)
+aligned. Verify installed relative links through the installer manifest and
+exercise both layouts with synthetic inputs outside the unit suite. Preserve
+the default Task list and grouped execution views. Keep external acceptance
+receipts outside the package.
+
+Install the updated Skills with their matching CLI. The optional overview
+renderer uses an operator-approved local runtime selected by
+`LB_OVERVIEW_RUNTIME`. The CLI performs no package installation. Check the
+original presenter entry point and per-Stage fallback when changing shared
+presentation code. Verify the Stacks writer and catalog builder against the
+same lock and recheck workflow provenance before any continuation.
