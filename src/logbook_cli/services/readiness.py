@@ -407,3 +407,33 @@ def record_takeover(
                 "execution_version_token": unified.section_token(run, "execution"),
             }
         )
+
+
+def evidence_status(doc, task, observation, machine):
+    """Explain the existing readiness predicates without changing admission."""
+    if observation.get("status") == "not_applicable" and not summarize([observation]):
+        return "reusable", "not_applicable"
+    if observation.get("status") != "ready":
+        return "unverified", "reported_gap"
+    if not observation_current(observation, machine):
+        return "stale", "machine_changed" if observation.get(
+            "machine", machine
+        ) != machine else "expiry"
+    if observation.get("task_id"):
+        if observation.get("criteria_digest") != task_identity.criteria(task):
+            return "stale", "criteria_changed"
+        skills = observation.get("skills")
+        if not isinstance(skills, list) or not all(
+            isinstance(s, str) and s.strip() for s in skills
+        ):
+            return "unverified", "skills_unknown"
+        if missing_skills(task, skills):
+            return "stale", "skills_changed"
+    try:
+        if not inputs_current(doc, observation.get("inputs", {})):
+            return "unverified", "inputs_unverified"
+    except LbError as exc:
+        if "digest does not match" in exc.message:
+            return "stale", "input_changed"
+        return "unverified", "input_unavailable"
+    return "reusable", "current"

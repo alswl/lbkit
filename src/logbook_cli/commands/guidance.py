@@ -137,6 +137,7 @@ READ_ONLY = frozenset(
         "log report",
         "log capabilities",
         "log briefing",
+        "log preflight-diff",
         "log route",
         "log state",
         "task list",

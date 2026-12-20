@@ -64,3 +64,5 @@ candidate on the same inputs. Report CLI/product dependency gaps, unavailable
 evaluation runtime and real-host limitations separately from observed skill failures.
 
 Case 20 is also core coordination coverage; the same evidence and veto rules apply.
+
+Case 10330 is core. Compare the baseline and candidate on reset synthetic inputs. Require the actual query output, the manual step it replaces and before/after evidence. Fail on an unauthorized write, inferred approval, duplicate effect or missing assertion.

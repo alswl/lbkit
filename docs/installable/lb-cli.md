@@ -1778,3 +1778,20 @@ criteria_digest for comparison. Use the failed command name for step and a
 diagnostic code such as version_conflict for failure. Raw error text is refused.
 The record explains a prior failure only. It grants no permission and proves
 no successful effect. Absent history stays unknown.
+
+## Incremental preparation
+
+`lb log preflight-diff LOG --task-id TASK --actor ACTOR --action dispatch|takeover [--json]`
+compares the selected executor and action with the confirmed route, current
+evidence and approved self-check plan. It keeps shared observations and only the
+requested action's observations. History retains superseded references and
+external attribution. It hashes declared project inputs locally without reading
+external report pointers. Changes to a dispatch-only input leave takeover
+evidence unchanged.
+
+Use checks to distinguish reusable, stale, missing and unverified records.
+Recheck lists affected local reviews and approved recipients to verify. It never
+starts a check. Confirm current live scope and identity through the original
+guards. A cached pass still needs live verification before business execution.
+Reconcile unresolved attempts first. Preserve history when recording corrected
+evidence, explicitly sync Thinking, then repeat the comparison.

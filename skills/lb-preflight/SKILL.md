@@ -89,6 +89,15 @@ or a relevant capability change, validate the affected path using the
 Full host acceptance is not a prerequisite for work using an already verified path.
 Provided setup records are controlled observations, not live environment checks.
 
+Run `lb log preflight-diff LOG --task-id TASK --actor ACTOR --action dispatch --json`
+for the actual executor. Use `takeover` separately for authorized Captain work.
+Reuse valid evidence. Limit local review to the affected inputs and follow
+`recheck` for authorized preparation. A missing or denied check does not
+grant permission. Inspect any original pending reply before another send.
+Keep external design reports attributed. After recording, explicitly synchronize
+Thinking and repeat the comparison. Refresh live identity and coordinator
+authority at the guarded operation.
+
 For a managed Task, derive the complete self-check list from the confirmed route
 and approved work package. Preserve each Sailor's Task, role, and check. Record
 only the exact authorized list with `lb log preflight-plan`. Use an empty list

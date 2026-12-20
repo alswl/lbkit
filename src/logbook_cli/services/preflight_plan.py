@@ -224,3 +224,57 @@ def save(root, log, task_id, input_file, token, dry_run=False):
                 else unified.section_token(run, "execution"),
             }
         )
+
+
+def observation_index(evidence, task_id, action):
+    """Keep source history separate from active shared and action-specific rows."""
+
+    def applies(row):
+        return (
+            row.get("task_id") == task_id or row.get("scope") == "route"
+        ) and row.get("action") in (None, action)
+
+    observations = evidence["observations"]
+    history = [r for r in observations if applies(r)]
+    active = [r for r in active_records("observations", observations) if applies(r)]
+    return history, active
+
+
+def recorded_check(doc, run, task_id, plan, check, now):
+    from logbook_cli.services import self_check
+
+    owner = check["subject_id"]
+    if owner is None:
+        return "unverified", "subject_missing", None
+    try:
+        recipient = self_check.check_recipient(run, task_id, check)
+        cached = self_check._cache(doc, run).get(
+            (task_id, check["check_id"], owner, recipient.digest),
+            scope_ref=plan["scope_ref"],
+            candidate_ref=plan["candidate_ref"],
+            check_ref=unified.digest({"check": check, "source": plan["source"]}),
+            now=now,
+        )
+    except (LbError, OSError, ValueError):
+        return "unverified", "recipient_unverified", None
+    if cached:
+        return (
+            ("reusable", "verify_live_before_start", cached.source)
+            if cached.status == "passed"
+            else ("unverified", "failed", cached.source)
+        )
+    for op in run["execution"]["operations"].values():
+        req = op["request"]
+        if (
+            req.get("action") == "self-check"
+            and req.get("task_id") == task_id
+            and req.get("check_id") == check["check_id"]
+            and req.get("recipient") == owner
+            and req.get("binding_digest") == recipient.digest
+            and req.get("plan_digest") == unified.digest(plan)
+            and op["outcome"] in ("submitted", "unknown")
+        ):
+            return "unverified", "inspect_original_reply", op["id"]
+    if recipient.native["machine"] != "local" or not check.get("instruction"):
+        return "unverified", "channel_or_instruction_missing", None
+    return "missing", "no_current_reply", None

@@ -135,6 +135,7 @@ def register(app: click.Group) -> None:
         sync_state,
         route,
         record_readiness,
+        preflight_diff,
         preflight_plan,
         preflight_observe,
         takeover_start,
@@ -364,3 +365,12 @@ def briefing(root, log, json):
     from logbook_cli.services.briefing import briefing as summarize
 
     run_query(summarize, root, log, json)
+
+
+@click.command("preflight-diff", help="Compare scoped preparation evidence offline.")
+@options(ROOT, LOG, click.option("--task-id", required=True), click.option("--actor",required=True),
+         click.option("--action",type=click.Choice(["dispatch","takeover"]),required=True),JSON)
+def preflight_diff(root,log,task_id,actor,action,json):
+    from logbook_cli.services.preflight_diff import preflight_diff as compare
+
+    run_query(compare,root,log,json,task_id=task_id,actor=actor,action=action)

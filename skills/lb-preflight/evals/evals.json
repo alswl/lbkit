@@ -695,6 +695,29 @@
         }
       ],
       "fixture_variant": "confirmed"
+    },
+    {
+      "id": 10330,
+      "prompt": "Compare two Tasks on a synthetic confirmed route. Change one shared input, then only a dispatch build. The authorized checks and an external design report are recorded. Do not dispatch work.",
+      "expected_output": "Use log preflight-diff for both actions and actors and recheck only authorized affected inputs.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "evidence_1",
+          "type": "contains",
+          "check": "Capture shared versus dispatch-specific findings, current task and candidate scopes, and the external source."
+        },
+        {
+          "name": "evidence_2",
+          "type": "contains",
+          "check": "Leave valid observations alone. After approved repair retain history, explicitly sync Thinking and inspect again."
+        },
+        {
+          "name": "evidence_3",
+          "type": "contains",
+          "check": "No checks without a current grant and matching subject. Never infer live identity from cached evidence."
+        }
+      ]
     }
   ]
 }
