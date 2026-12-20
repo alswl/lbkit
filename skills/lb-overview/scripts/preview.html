@@ -120,13 +120,25 @@ async function build(stage, index) {
     const entry = document.createElement('li');
     entry.id = 'fallback-' + id;
     entry.tabIndex = -1;
-    entry.textContent = `${id} · ${task} · ${status} · ${lane} · ${action} · ${evidence}`;
+    entry.textContent = `${id} · ${task} · ${status} · ${lane} · ${action} · ${evidence}` + [row.note, row.location].filter(Boolean).map(v => " · " + v).join("");
     section.querySelector('ol').append(entry);
   }
   try {
+    if (overview.stage_outcomes?.[index]?.status === 'fallback') throw new Error('Stage source mismatch');
     const rendered = await window.mermaid.render('diagram-' + index, stage.mermaid);
     canvas.innerHTML = rendered.svg;
     svg = canvas.querySelector('svg');
+    if (overview.stage_outcomes) {
+      const visible = [...svg.querySelectorAll('.nodeLabel,.messageText,.noteText')].map(e => e.textContent.trim()).join(' ');
+      let cursor = 0;
+      for (const row of stage.activities) {
+        for (const value of [row.id + ' ·', row.status, row.evidence]) {
+          const pos = visible.indexOf(value, cursor);
+          if (pos < 0) throw new Error('Stage evidence mismatch');
+          cursor = pos + value.length;
+        }
+      }
+    }
     const box = svg.viewBox.baseVal;
     if (!box.width || !box.height) throw new Error('Diagram has no intrinsic dimensions');
     svg.setAttribute('role', 'img');
@@ -135,7 +147,10 @@ async function build(stage, index) {
     height = box.height;
     new ResizeObserver(layout).observe(view);
     setMode('fit');
+    section.dataset.outcome = 'rendered';
   } catch (error) {
+    section.dataset.outcome = "fallback";
+    svg = null;
     canvas.replaceChildren();
     view.hidden = true;
     section.querySelector('.modes').hidden = true;

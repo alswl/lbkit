@@ -130,6 +130,7 @@ def register(app: click.Group) -> None:
         schedule,
         capabilities,
         briefing,
+        overview,
         init_state,
         migrate_state,
         sync_state,
@@ -374,3 +375,13 @@ def preflight_diff(root,log,task_id,actor,action,json):
     from logbook_cli.services.preflight_diff import preflight_diff as compare
 
     run_query(compare,root,log,json,task_id=task_id,actor=actor,action=action)
+
+
+@click.command("overview", help="Present a reviewed Activity mapping by Stage.")
+@options(ROOT, LOG, click.option("--input-file", required=True),
+         click.option("--format", "fmt", type=click.Choice(["json","mermaid","html","text"]), default="text"),
+         click.option("--activity"), click.option("--width", type=click.IntRange(min=24), default=100))
+def overview(root, log, input_file, fmt, activity, width):
+    from logbook_cli.services.overview import overview as present
+
+    run_query(present, root, log, fmt=="json", input_file=input_file, fmt=fmt, activity=activity, width=width)

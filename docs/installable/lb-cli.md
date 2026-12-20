@@ -1845,3 +1845,21 @@ original adapter. Resolve edited companions and incomplete or conflicting Run
 membership before continuation. Use the original create and startup commands,
 then initialize once with both companions, identify missing tasks and explicitly
 sync changed documents. Repeat the query after each authorized action.
+
+### Activity overview
+
+`lb log overview LOG --input-file FILE --format json|mermaid|html|text`
+reads one reviewed JSON mapping with title, lang and ordered stages. Each
+stage supplies title, dependencies, activities and optional reviewed mermaid
+source. Each activity needs a globally unique case-insensitive ID, task ID,
+status, lane, action and evidence. Supply known endpoints as `from` and `to`.
+Missing endpoints get numbered notes. Preserve delivery Stage and task order.
+Use `--activity ID` for a direct lookup without invoking a renderer and
+`--width N` for terminal display columns.
+
+For diagrams set `LB_OVERVIEW_RUNTIME` to an approved absolute local directory
+containing the pinned dependencies described by the overview Skill.
+The CLI never installs packages. HTML reads the local Mermaid bundle in
+strict mode. Terminal rendering checks each Stage separately. Inspect JSON
+`stage_outcomes`, terminal labels or browser Stage outcomes for fallback.
+The original evidence remains readable if a renderer is unavailable.
