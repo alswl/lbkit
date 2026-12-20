@@ -1664,6 +1664,34 @@ actor and operation with `task execution-check LOG TASK --actor captain
 defines stable decisions, signed event inputs, and the execution version token
 required for authority records.
 
+## Coordination command index
+
+Use `lb --root DIR` before each command. Resolve files inside that root.
+Use `--json` for structured output except for overview, which uses
+`--format json`. Only a confirmed `stack use` can write in this table.
+
+| Invocation | What to inspect |
+| --- | --- |
+| [`log recovery LOG [--live]`](#interrupted-work) | Original operations, listener, replies and next check |
+| [`log schedule LOG [--resources FILE] [--live]`](#scheduling-a-batch) | Proposals, eligible choices and jointly selected Tasks |
+| [`log capabilities LOG [--task-id TASK]`](#operation-support-and-task-locations) | Layout, current locator and write requirements |
+| [`log briefing LOG`](#offline-briefing) | Delivery counts, human subset, blockers and freshness |
+| [`task result-status LOG TASK --ref REF [--receipt-file FILE]`](#result-registration-recovery) | Recorded effects and first missing step |
+| [`log preflight-diff LOG --task-id TASK --actor ACTOR --action ACTION`](#incremental-preparation) | Reusable evidence for `dispatch` or `takeover` |
+| [`task ownership LOG TASK`](#task-handback-inspection) | Responsibility, term and handback evidence |
+| [`task dispatch-check LOG TASK [--live]`](#dispatch-preparation) | Assignment, binding, capacity and ordered steps |
+| [`stack use CARD --log-id ID --status STATUS --evidence TEXT`](#record-a-card-use) | Choose `trial` or `verified`. Require either `--dry-run` or `--expect-preview TOKEN` |
+| [`workflow instance-status NAME --log LOG --input-file FILE [--receipt-file FILE]`](#resume-an-instance) | Slots, original publication, companions and Run membership |
+| [`log overview LOG --input-file FILE [--format FORMAT] [--activity ID] [--width N]`](#activity-overview) | `text` by default, or `json`, `mermaid`, `html`. Minimum width 24 |
+
+Exit 0 means the report was produced. Check `decision`, `gaps`, `sources`
+and `scope` before acting. A blocked Task can have a successful report.
+Usage errors exit 2, missing or ambiguous targets exit 3 and refused operations
+exit 4. Click reports argument errors as text. For JSON failures inspect
+`error` and `effects` before retrying. Existing checks such as `stack check`
+retain exit 1 for stale output. Execution permission checks retain exit 5
+for denial. See [version sources and legacy examples](domain-commands.md#coordination-and-write-versions).
+
 ## Interrupted work
 
 `lb log recovery LOG [--live] [--json]` reports Task locations, current and
@@ -1814,7 +1842,7 @@ Use `task execution-check` and the actual host gate for every operation.
 Release ends the protected Captain edit lane. Revocation or grant expiry
 alone never transfers work.
 
-### Dispatch preparation
+## Dispatch preparation
 
 `lb task dispatch-check LOG TASK [--live] [--json]` reports assignment revision,
 binding, matching seats, launcher builds, coordinator term, monitoring and ordered
@@ -1825,7 +1853,7 @@ nor a neutral Codex turn or host identity. Keep host requests within their
 existing allowlist. Reconcile original unknown operations before any new action.
 No result grants execution, reserves capacity or substitutes for a fresh schedule.
 
-### Record a card use
+## Record a card use
 
 `lb stack use CARD --log-id ID --status trial|verified --evidence TEXT --dry-run --json`
 previews a single registered use. Check the line diff and repeat with
@@ -1835,7 +1863,7 @@ no write. Check `saved` and `sync_required` independently. Refresh stale outputs
 with `stack build`, then verify with `stack check`. After failure inspect the
 source and retry only the missing step.
 
-### Resume an instance
+## Resume an instance
 
 `lb workflow instance-status NAME --log LOG --input-file FILE [--receipt-file FILE] --json`
 checks the workflow pair and the original publication against the requested
@@ -1846,7 +1874,7 @@ membership before continuation. Use the original create and startup commands,
 then initialize once with both companions, identify missing tasks and explicitly
 sync changed documents. Repeat the query after each authorized action.
 
-### Activity overview
+## Activity overview
 
 `lb log overview LOG --input-file FILE --format json|mermaid|html|text`
 reads one reviewed JSON mapping with title, lang and ordered stages. Each
