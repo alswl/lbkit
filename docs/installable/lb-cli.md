@@ -1834,3 +1834,14 @@ writer refuses the operation. A fresh preview of identical evidence requires
 no write. Check `saved` and `sync_required` independently. Refresh stale outputs
 with `stack build`, then verify with `stack check`. After failure inspect the
 source and retry only the missing step.
+
+### Resume an instance
+
+`lb workflow instance-status NAME --log LOG --input-file FILE [--receipt-file FILE] --json`
+checks the workflow pair and the original publication against the requested
+date, working directories and rulings. Existing files are read only. Proposed
+paths alone cannot establish ownership. Confirm missing host evidence with the
+original adapter. Resolve edited companions and incomplete or conflicting Run
+membership before continuation. Use the original create and startup commands,
+then initialize once with both companions, identify missing tasks and explicitly
+sync changed documents. Repeat the query after each authorized action.

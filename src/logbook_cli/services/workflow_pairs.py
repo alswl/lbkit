@@ -469,3 +469,11 @@ def difference(root, log):
     except LbError as exc:
         result["comparison_gap"] = exc.message
     return Result(result)
+
+
+def instance_preview(root, name, inputs):
+    """Resolve the three slots against one checked logical pair."""
+    info = inspect(root, name)
+    if not info["chain"]:
+        raise LbError("workflow not found", 3)
+    return render(root, name, inputs, info["version_token"]).value
