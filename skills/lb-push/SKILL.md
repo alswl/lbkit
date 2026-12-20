@@ -242,3 +242,18 @@ When the runtime shows the action or establishes that it did not occur,
 record a `business-action` fact for the original operation with the observed
 source. If the outcome remains unknown, keep the operation pending
 reconciliation before sending to that task again or changing its binding.
+
+## Prepare each dispatch
+
+Run `lb task dispatch-check LOG TASK --json` before preparation and after every
+authorized step. Use `--live` only with permission. Reuse a verified binding and
+listener. Reconcile unknown delivery only against the original operation.
+For protected local launch verify the approved wrapper and Seatbelt preflight,
+then the neutral Codex turn and Herdr host identity before binding. Keep binding
+and sending on the trusted coordinator path. Refresh the execution or monitoring
+token independently before each write and stop on coordinator term changes.
+Captain supplies a self-contained package with goal, bounded scope, working
+directory, constraints, output and blocker return channel. Keep Sailor outside
+the Logbook. Immediately refresh shared resources and rerun `log schedule` before
+sending. Retrieve the original reply in the runtime, verify source and artifacts,
+resume via `task result-status` once and keep unresolved blockers open.

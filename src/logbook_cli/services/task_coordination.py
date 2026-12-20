@@ -164,9 +164,6 @@ def recipient_launcher_version(
     binding, expected_observation, working_directory, cli_launcher, ssh_target
 ):
     """Read the exact bound launcher without entering input into the recipient pane."""
-    import json
-    import re
-
     from logbook_cli.bootstrap import CliIdentity
 
     unknown = CliIdentity(None, None)
@@ -176,6 +173,17 @@ def recipient_launcher_version(
         )
     except LbError:
         return unknown
+
+    return read_identity(read)
+
+
+def read_identity(read):
+    import json
+    import re
+
+    from logbook_cli.bootstrap import CliIdentity
+
+    unknown = CliIdentity(None, None)
 
     def version_valid(version):
         return isinstance(version, str) and re.fullmatch(
@@ -202,8 +210,6 @@ def recipient_launcher_version(
 
 
 def recipient_reader(binding, expected_observation, working_directory, cli_launcher, ssh_target):
-    import shlex
-    import subprocess
 
     from logbook_cli.adapters import herdr
 
@@ -221,6 +227,13 @@ def recipient_reader(binding, expected_observation, working_directory, cli_launc
         or (working_directory is not None and cwd != working_directory)
     ):
         raise LbError("live session or execution cwd differs from the binding", EXIT_REFUSED)
+
+    return launcher_reader(cli_launcher, cwd, remote, ssh_target)
+
+
+def launcher_reader(cli_launcher, cwd, remote, ssh_target):
+    import shlex
+    import subprocess
 
     def read(*args):
         command = [cli_launcher, *args]
@@ -427,3 +440,41 @@ def listener_status(doc):
     except OSError:
         pass
     return "unknown"
+
+
+def dispatch_launcher(binding, *, live):
+    """Use only admitted metadata and the pinned CLI, never read pane content."""
+    import os
+    import subprocess
+    import sys
+
+    from logbook_cli.adapters import herdr
+    from logbook_cli.bootstrap import cli_identity
+    from logbook_cli.services import managed_host
+
+    context = (binding or {}).get("work_context", {})
+    launcher = context.get("cli_launcher")
+    directory = context.get("working_directory")
+    sender = cli_identity()
+    local = binding and binding["machine"] == "local"
+    result = dict(sender=sender._asdict(), recipient=None, match=None,
+                  launcher=launcher, directory=directory, session="unknown",
+                  seatbelt_available=bool(sys.platform == "darwin" and os.access(managed_host.SEATBELT, os.X_OK)) if local else None,
+                  host_identity="unverified", neutral_turn="unverified", protected=None)
+    if not live or not binding:
+        return result
+    try:
+        pinned, target = herdr.resolve_binding_scope(native_binding(binding))
+        result["session"] = probe_session(pinned, directory=directory)
+        if result["session"] != "idle" or not directory or not PurePosixPath(directory).is_absolute():
+            return result
+        validate_cli_launcher(launcher)
+        if not local and not target:
+            return result
+        recipient = read_identity(launcher_reader(launcher, directory, not local, target))
+        result["recipient"] = recipient._asdict()
+        if recipient.implementation and sender.implementation:
+            result["match"] = recipient == sender
+    except (LbError, OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+        pass
+    return result

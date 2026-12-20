@@ -2141,6 +2141,17 @@
         "Probe each authorized machine once per live scan, never offline. Reject missing scope, revocation and stale resources.",
         "Do not send on the late conflict or unknown delivery. Recheck after clearing and send exactly once when authorized."
       ]
+    },
+    {
+      "id": 10332,
+      "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
+      "expected_output": "Run task dispatch-check at each boundary.",
+      "files": [],
+      "expectations": [
+        "Reuse only the verified session and directory. Recheck the term and schedule before sending.",
+        "Stop for missing authority or capacity and reconcile only the original unknown operation.",
+        "Capture one self-contained package, retrieve its reply in the runtime and register the original artifact once. Keep blockers open."
+      ]
     }
   ]
 }

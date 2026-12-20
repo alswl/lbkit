@@ -399,3 +399,12 @@ def ownership(root, log, task_id, json):
     from logbook_cli.services.ownership import ownership as inspect_ownership
 
     run_query(inspect_ownership, root, log, json, task_id=task_id)
+
+
+@task.command("dispatch-check")
+@options(ROOT, LOG, click.argument("task_id"), click.option("--live", is_flag=True), JSON)
+def dispatch_check(root, log, task_id, live, json):
+    """Explain the next preparation step without allocating or sending."""
+    from logbook_cli.services.dispatch_check import dispatch_check as service
+
+    run_query(service, root, log, json, task_id=task_id, live=live)

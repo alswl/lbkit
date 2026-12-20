@@ -1813,3 +1813,14 @@ retains coordination after handback and other Task restrictions remain in force.
 Use `task execution-check` and the actual host gate for every operation.
 Release ends the protected Captain edit lane. Revocation or grant expiry
 alone never transfers work.
+
+### Dispatch preparation
+
+`lb task dispatch-check LOG TASK [--live] [--json]` reports assignment revision,
+binding, matching seats, launcher builds, coordinator term, monitoring and ordered
+steps. Offline records cannot establish live identity. Explicit live checks are
+limited to authorized targets. A missing build, unresolved capacity or identity
+requires verification. Seatbelt availability alone proves neither wrapper use
+nor a neutral Codex turn or host identity. Keep host requests within their
+existing allowlist. Reconcile original unknown operations before any new action.
+No result grants execution, reserves capacity or substitutes for a fresh schedule.
