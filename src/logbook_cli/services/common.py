@@ -24,6 +24,7 @@ class Result:
     value: object
     code: int = 0
     text: str | None = None
+    preview_text: str | None = None
 
 
 def load(root: str, log: str, *, load_dependencies: bool = True) -> Document:
@@ -118,7 +119,7 @@ def save(doc: Document, changed: str, dry_run: bool, *, dependency_graph=None, *
         return Result({
             **edit_document(doc, changed, dry_run, dependency_graph=dependency_graph),
             **details,
-        })
+        }, preview_text=changed if dry_run else None)
     require_valid_candidate(doc, changed)
     write_bytes(doc, changed.encode("utf-8"), dry_run)
     path = str(doc.path.relative_to(doc.root))
@@ -155,7 +156,7 @@ def save(doc: Document, changed: str, dry_run: bool, *, dependency_graph=None, *
         )
         diff += state_diff
         value["diff"] = diff
-    return Result(value, text=diff)
+    return Result(value, text=diff, preview_text=changed if dry_run else None)
 
 
 def query_step(

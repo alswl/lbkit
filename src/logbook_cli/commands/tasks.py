@@ -367,3 +367,17 @@ def resolve(
         ),
         json,
     )
+
+
+def selected_id(params):
+    """Capture the stable identity before a rewrite changes the task text."""
+    from logbook_cli.document import LbError, find_task
+    from logbook_cli.services.common import load
+    from logbook_cli.task_identity import bindings
+
+    try:
+        doc = load(resolve_root(params.get("root")), params["log"], load_dependencies=False)
+        item = find_task(doc, params["stage"], params["task"])
+        return next((k for k,(t,_,_) in bindings(doc).items() if t.line==item.line),None)
+    except (LbError,OSError,ValueError):
+        return None

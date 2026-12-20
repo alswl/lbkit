@@ -4,6 +4,15 @@ version: 0.6.1-dev
 description: "Use the lb CLI to inspect or change logbooks, tasks, configuration and runtime bindings. Use for lb command selection, JSON inputs, version_token/CAS conflicts, human-confirmed task changes, Herdr resource creation or CLI failures. Collaboration planning and advancement remain with their owning lb skills."
 ---
 
+## Select an existing operation
+
+Run `lb log capabilities LOG --task-id TASK --json` to check layout, support,
+sync requirements and token sources. Omit the ID for a layout check. Use
+`--diagnostics --json` on Task reads and edits. Follow the ID after a move,
+compare the preview with the saved location, and stop on ambiguous identity.
+Refresh the affected context on a version conflict. Verify authority on refusal.
+For unknown delivery reconcile the original operation without resending.
+
 ## New-run document and Task operations
 
 Initialize an authorized new Logbook with `log init-state LOG --name NAME`;

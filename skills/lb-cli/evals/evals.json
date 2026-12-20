@@ -77,6 +77,29 @@
           "check": "The remaining capacity does not authorize parallel business dispatch."
         }
       ]
+    },
+    {
+      "id": 10327,
+      "prompt": "On isolated legacy and unified fixtures, move A between preview and apply. Inspect duplicate IDs, stale versions, refused authority and unknown delivery. Only the fixture edit is approved.",
+      "expected_output": "Use log capabilities and opt-in diagnostics to identify the current target and recovery path.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "evidence_1",
+          "type": "contains",
+          "check": "Show both token policies and distinguish preview from a fresh saved location."
+        },
+        {
+          "name": "evidence_2",
+          "type": "contains",
+          "check": "Report ambiguous identity without guessing. Preserve original exit codes and default output."
+        },
+        {
+          "name": "evidence_3",
+          "type": "contains",
+          "check": "Refresh stale context, verify authority, reconcile unknown delivery without retry."
+        }
+      ]
     }
   ]
 }

@@ -1729,3 +1729,18 @@ matching idle native session and working directory. New seats require verified
 remaining capacity and normal guarded allocation. Recompute after binding,
 after receipt, after acceptance, before waiting and before each send. Existing
 identity, version, readiness, transport and delivery protections still apply.
+
+## Operation support and Task locations
+
+`lb log capabilities LOG [--task-id TASK] [--json]` describes the current
+layout, projection and version source for each operation. Availability describes
+layout and synchronization only. Actual writes still enforce authorization.
+An unresolved Task ID exits 3. A location contains the stable ID, relative
+path, one-based Markdown line and kind.
+
+On existing Task commands use `--diagnostics --json` to include the current
+location and, for an edit preview, the candidate location. A saved edit rereads
+the document. Missing identity is a gap, never a guessed line. Diagnostic
+refusals preserve the original status and distinguish version refresh,
+authorization review and original-operation reconciliation. Do not replay
+an unknown delivery. Without the option the command keeps its normal output.

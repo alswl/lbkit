@@ -127,6 +127,7 @@ def register(app: click.Group) -> None:
         recover,
         recovery,
         schedule,
+        capabilities,
         init_state,
         migrate_state,
         sync_state,
@@ -360,3 +361,11 @@ def schedule(root, log, json, resources, live):
     from logbook_cli.services.schedule import schedule_view
 
     _query(schedule_view, root, log, json, resources=resources, live=live)
+
+
+@click.command("capabilities", help="Describe layout support and version requirements.")
+@options(ROOT, LOG, JSON, click.option("--task-id"))
+def capabilities(root, log, json, task_id):
+    from logbook_cli.services.capabilities import capabilities as inspect_layout
+
+    _query(inspect_layout, root, log, json, task_id=task_id)

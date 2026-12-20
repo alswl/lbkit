@@ -135,6 +135,7 @@ READ_ONLY = frozenset(
         "log execution context",
         "log list",
         "log report",
+        "log capabilities",
         "log route",
         "log state",
         "task list",

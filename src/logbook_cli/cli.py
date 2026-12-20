@@ -43,6 +43,8 @@ app.add_command(managed_host.host)
 domains.register(app)
 domains.agent.add_command(guidance.guidance)
 guidance.register_admission(app)
+for group in (tasks.task, domains.log, domains.agent):
+    domains.register_diagnostics(group)
 
 
 def main(argv: list[str] | None = None) -> int:

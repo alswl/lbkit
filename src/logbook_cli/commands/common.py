@@ -62,6 +62,9 @@ def resolve_root(root: str | None) -> str:
 
 
 def finish(result: Result, json: bool, view: str = "default") -> None:
+    ctx = click.get_current_context(silent=True)
+    if ctx and json and ctx.meta.get("diagnostics"):
+        result = diagnostic_result(ctx, result)
     render(result, json, view)
     if result.code:
         raise click.exceptions.Exit(result.code)
@@ -149,6 +152,12 @@ def query_error(error, *, scope=None, effects=None, unknown_delivery=False):
     )
     if not unknown_delivery and isinstance(error, SnapshotChanged):
         code = "inconsistent_snapshot"
+    if error.code == 3 and error.message in {
+        "duplicate_identity",
+        "invalid_identity",
+        "missing_identity",
+    }:
+        code = error.message
     return Result(
         {
             "scope": scope,
@@ -159,3 +168,169 @@ def query_error(error, *, scope=None, effects=None, unknown_delivery=False):
         code=error.code,
         text=f"{code}\n",
     )
+
+
+def refusal(message, code):
+    """Classify the refusal without forwarding private transport text."""
+    reason = message.lower().replace("_", " ")
+    if any(
+        x in reason
+        for x in (
+            "unknown delivery",
+            "delivery unknown",
+            "delivery unresolved",
+            "outcome unknown",
+            "reconcile",
+            "without resend",
+            "delivery is unknown",
+            "unresolved operation",
+        )
+    ):
+        kind, action, condition = (
+            "unknown_delivery",
+            "reconcile_original_operation",
+            "Verify the original effect before any further action.",
+        )
+    elif any(
+        x in reason
+        for x in (
+            "version",
+            "token differs",
+            "changed during",
+            "stale",
+            "reread context",
+        )
+    ):
+        kind, action, condition = (
+            "version_conflict",
+            "reread_context",
+            "Refresh the affected version and review intervening changes.",
+        )
+    elif any(
+        x in reason
+        for x in ("duplicate task", "unknown task id", "ambiguous", "orphaned")
+    ):
+        kind, action, condition = (
+            "identity_gap",
+            "verify_identity",
+            "Resolve a unique Task ID.",
+        )
+    elif code in (4, 5) and any(
+        x in reason
+        for x in (
+            "authoriz",
+            "permission",
+            "coordinator",
+            "grant",
+            "denied",
+            "confirmed",
+            "delegat",
+            "takeover",
+            "guidance",
+            "role",
+            "authority",
+            "mismatch",
+            "unverified",
+            "forbidden",
+            "not allowed",
+        )
+    ):
+        kind, action, condition = (
+            "authorization_required",
+            "verify_authorization",
+            "Verify current authority and identity for this operation.",
+        )
+    else:
+        kind, action, condition = (
+            "refused",
+            "inspect_context",
+            "Resolve the refusal before retrying.",
+        )
+    return query_gap(
+        kind, None, clear_when=condition, retry_safe=False, next_action=action
+    )
+
+
+def diagnostic_result(ctx, result, message=""):
+    from logbook_cli.document import LbError, parse_text
+    from logbook_cli.services.capabilities import locate
+    from logbook_cli.services.common import load
+
+    value = (
+        dict(result.value)
+        if isinstance(result.value, dict)
+        else {"result": result.value}
+    )
+    details = {"current": None, "preview": None}
+    args = ctx.params
+    task_id = value.get("task_id") or args.get("task_id") or ctx.meta.get("target_id")
+    if result.code:
+        error = value.get("error") or value.get("decision") or {}
+        reason = error.get("code", "") if isinstance(error, dict) else str(error)
+        details["refusal"] = refusal(message or reason, result.code)
+    if args.get("log") and ctx.command_path.startswith("lb task "):
+        try:
+            doc = load(
+                resolve_root(args.get("root")), args["log"], load_dependencies=False
+            )
+            if task_id:
+                details["current"], gap = locate(doc, task_id)
+                if result.preview_text is not None:
+                    candidate = parse_text(
+                        result.preview_text.encode(), doc.path, doc.root
+                    )
+                    candidate.markdown_authority = True
+                    details["preview"], gap = locate(candidate, task_id, preview=True)
+                elif args.get("dry_run") and details["current"]:
+                    details["preview"] = dict(details["current"], kind="preview")
+                if gap:
+                    details["identity_gap"] = gap
+            elif ctx.command.name == "list":
+                rows = value.get("tasks", value.get("result", []))
+                details["locators"] = [
+                    dict(
+                        task_id=r.get("id"),
+                        path=r["path"],
+                        line=r["line"],
+                        kind="current",
+                    )
+                    for r in rows
+                ]
+            else:
+                details["identity_gap"] = "missing_identity"
+        except (LbError, OSError, ValueError):
+            details["identity_gap"] = "unavailable"
+    value["diagnostics"] = details
+    value["locator"] = details["preview"] if args.get("dry_run") else details["current"]
+    return Result(value, code=result.code)
+
+
+def diagnostic_callback(callback):
+    from functools import wraps
+
+    from logbook_cli.document import EXIT_PATH, LbError
+    from logbook_cli.services.common import Result
+
+    @wraps(callback)
+    def wrapped(**kwargs):
+        if not kwargs.pop("diagnostics", False):
+            return callback(**kwargs)
+        if not kwargs.get("json"):
+            raise click.UsageError("--diagnostics requires --json")
+        ctx = click.get_current_context()
+        ctx.meta["diagnostics"] = True
+        if kwargs.get("task") and kwargs.get("stage"):
+            from logbook_cli.commands.tasks import selected_id
+
+            ctx.meta["target_id"] = selected_id(kwargs)
+        try:
+            return callback(**kwargs)
+        except (LbError, OSError) as exc:
+            code = exc.code if isinstance(exc, LbError) else EXIT_PATH
+            result = diagnostic_result(
+                ctx, Result({"error": "refused"}, code), str(exc)
+            )
+            render(result, True)
+            raise click.exceptions.Exit(code) from exc
+
+    return wrapped
