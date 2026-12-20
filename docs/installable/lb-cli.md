@@ -1795,3 +1795,21 @@ starts a check. Confirm current live scope and identity through the original
 guards. A cached pass still needs live verification before business execution.
 Reconcile unresolved attempts first. Preserve history when recording corrected
 evidence, explicitly sync Thinking, then repeat the comparison.
+
+## Task handback inspection
+
+`lb task ownership LOG TASK [--json]` separates execution responsibility from
+the Run coordinator, current term and operation permissions. It reads the
+takeover checkpoint, release and original delivery. Only matching runtime
+evidence for receipt, execution readiness, monitoring readiness and recipient
+ownership counts. The report lists missing fields and excluded records.
+
+Separate observations can arrive in any order. When all are available but
+the authoritative handoff is incomplete, `record_consolidated_handoff`
+means verify and record the existing observations together through the
+execution writer. Never resend to assemble evidence. Unknown delivery requires
+reconciliation. A replacement binding invalidates the old transfer. Captain
+retains coordination after handback and other Task restrictions remain in force.
+Use `task execution-check` and the actual host gate for every operation.
+Release ends the protected Captain edit lane. Revocation or grant expiry
+alone never transfers work.

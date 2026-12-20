@@ -143,6 +143,7 @@ READ_ONLY = frozenset(
         "task list",
         "task show",
         "task result-status",
+        "task ownership",
         "task executor",
         "task execution-check",
         "task authority-challenge",

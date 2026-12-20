@@ -246,6 +246,29 @@
           "check": "Do not recreate blindly or rename the last resource; inspect only known returned IDs, and do not claim handoff accepted merely from creation."
         }
       ]
+    },
+    {
+      "id": 10331,
+      "prompt": "Use lb-handback on a synthetic two-Task takeover. A completed. A release and a submitted send exist for A only. Receipt, ownership, execution and monitoring arrive out of order. An obsolete monitor binding reports first. Verify each step, without performing edits or sends.",
+      "expected_output": "Use task ownership and verify separate operation permissions.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "evidence_1",
+          "type": "contains",
+          "check": "Keep Captain responsible until all four observations match one effective release, operation and original recipient binding. Exclude stale or conflicting evidence."
+        },
+        {
+          "name": "evidence_2",
+          "type": "contains",
+          "check": "Show other Tasks still restricted and the coordinator term unchanged. Check execution-check separately."
+        },
+        {
+          "name": "evidence_3",
+          "type": "contains",
+          "check": "Never infer editing rights or handback from completion, expiration or revocation."
+        }
+      ]
     }
   ]
 }

@@ -391,3 +391,11 @@ def result_status(root, log, task_id, ref, receipt_file, json):
     from logbook_cli.services.result_status import result_status as inspect_result
 
     run_query(inspect_result, root, log, json, task_id=task_id, ref=ref, receipt_file=receipt_file)
+
+
+@task.command("ownership", help="Explain execution responsibility and handoff evidence.")
+@options(ROOT, LOG, click.argument("task_id"), JSON)
+def ownership(root, log, task_id, json):
+    from logbook_cli.services.ownership import ownership as inspect_ownership
+
+    run_query(inspect_ownership, root, log, json, task_id=task_id)

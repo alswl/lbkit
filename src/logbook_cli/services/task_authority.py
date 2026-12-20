@@ -476,3 +476,34 @@ def record(
             if dry_run
             else unified.section_token(run, "execution"),
         }
+
+
+def responsibility(task, runtime, projection, captain):
+    """Separate policy responsibility from live permission for a specific action."""
+    journal = applicable_journal(task, runtime.get("authority", []))
+    repos, kind, role, reason, scope = policy.effective_scope(task, journal)
+    active = policy.grants_at(journal, repos, policy.now())
+    if projection["takeover"]:
+        owner = (
+            projection["reported_owner"]
+            if projection["handoff_reported_complete"]
+            else captain
+        )
+    else:
+        owner = (runtime.get("assignee") or {}).get("subject_id")
+        if role == "admiral":
+            owner = "Admiral"
+        elif role == "captain":
+            owner = captain
+    return {
+        "executor": owner,
+        "policy_role": role,
+        "scope_kind": kind,
+        "repositories": repos,
+        "reason": reason,
+        "active_grants": [g["id"] for g in active],
+        "operation_permission": None,
+        "check": "task execution-check",
+        "captain_edit_requires_check": True,
+        "captain_edit_lane_closed": bool(projection["release"]),
+    }

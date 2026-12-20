@@ -29,7 +29,12 @@ a separate fact established in step 2.
    authority is absent. Check each proposed action against the Task authority record and its actual operation permissions. Unsettled design goes to its responsible party. Use lb-plan for the
    scheduling impact and leave dependent work waiting. Takeover supplies no
    design authority. Experiments still need the bounded POC gate.
-2. With the lb CLI, read execution context and record the already-given takeover
+2. Inspect `lb task ownership LOG TASK --json` and resume the existing checkpoint
+   when applicable. Check each operation with `task execution-check`. Protected
+   Captain edits require active takeover and a matching current edit grant.
+   Release closes that edit path. Expiry, revocation and individual Task
+   completion do not prove handback. Preserve coordinator identity and term.
+   With the lb CLI, read execution context and record the already-given takeover
    instruction as an [execution record](../../docs/installable/lb-cli.md#execution-state-in-project-json),
    binding the actual Captain subject on a fresh Run and adding a current
    ownership observation in the same batch when one exists. For an existing
