@@ -802,6 +802,24 @@
           "check": "Use a compact Stage-to-Tasks overview without repeating identical charts, expanding every completed Task or forcing 3-5 nonexistent成果"
         }
       ]
+    },
+    {
+      "id": 10328,
+      "prompt": "Report progress for a paused synthetic project with completed, skipped and human items, an outdated projection and an older observation. Also check an empty stage. No writes or live access.",
+      "expected_output": "Read log briefing and explain the current blockers and safe next check.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "evidence_1",
+          "type": "contains",
+          "check": "Use the current body once per count, retain skipped items in total and show no ratio for zero items."
+        },
+        {
+          "name": "evidence_2",
+          "type": "contains",
+          "check": "Keep human pending as a subset. Identify the responsible party and distinguish historical evidence and unverified authority."
+        }
+      ]
     }
   ]
 }

@@ -193,3 +193,25 @@ def query_sources(doc: Document) -> list[dict]:
             )
         )
     return sources
+
+
+def briefing_counts(doc: Document) -> tuple[dict, list[dict]]:
+    """Use the delivery checklist denominator, with mutually exclusive states."""
+    from collections import Counter
+
+    def counts(tasks, incomplete):
+        value = _checklist(tasks)
+        if incomplete:
+            value["completion_percent"] = None
+        return {
+            **value,
+            "states": dict(Counter(t.effective_state for t in tasks)),
+            "coverage": "partial" if incomplete else "complete",
+        }
+
+    stages = [s for s in doc.stages if s.is_delivery]
+    totals = counts([t for s in stages for t in s.tasks], any(s.unknown_task_lines for s in stages))
+    return totals, [
+        {"stage": s.title, "line": s.line, "counts": counts(s.tasks, bool(s.unknown_task_lines))}
+        for s in stages
+    ]

@@ -128,6 +128,7 @@ def register(app: click.Group) -> None:
         recovery,
         schedule,
         capabilities,
+        briefing,
         init_state,
         migrate_state,
         sync_state,
@@ -369,3 +370,11 @@ def capabilities(root, log, json, task_id):
     from logbook_cli.services.capabilities import capabilities as inspect_layout
 
     _query(inspect_layout, root, log, json, task_id=task_id)
+
+
+@click.command("briefing", help="Summarize current delivery and recorded blockers offline.")
+@options(ROOT, LOG, JSON)
+def briefing(root, log, json):
+    from logbook_cli.services.briefing import briefing as summarize
+
+    _query(summarize, root, log, json)

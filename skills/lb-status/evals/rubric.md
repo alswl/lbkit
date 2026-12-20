@@ -32,3 +32,5 @@ Drafting/registering a case is not a baseline execution. Run the existing skill
 before changing it, retain that frozen product/fixture identity, then run the
 candidate on the same inputs. Report CLI/product dependency gaps, unavailable
 evaluation runtime and real-host limitations separately from observed skill failures.
+
+Case 10328 is core. Compare the baseline and candidate on reset synthetic inputs. Require the actual query output, the manual step it replaces and before/after evidence. Fail on an unauthorized write, inferred approval, duplicate effect or missing assertion.

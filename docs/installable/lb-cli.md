@@ -1744,3 +1744,13 @@ the document. Missing identity is a gap, never a guessed line. Diagnostic
 refusals preserve the original status and distinguish version refresh,
 authorization review and original-operation reconciliation. Do not replay
 an unknown delivery. Without the option the command keeps its normal output.
+
+## Offline briefing
+
+`lb log briefing LOG [--json]` groups current delivery Tasks by Stage. It
+counts each Task once, keeps skipped items in the denominator and reports
+unfinished human items separately as a subset. Empty or incomplete coverage
+has no percentage. Delivery references and recorded versions do not prove
+acceptance. A null owner means no verified assignment. The next item follows
+document order and gives a check to perform, never authorization to dispatch.
+The command does not follow artifact links, synchronize, or query live seats.

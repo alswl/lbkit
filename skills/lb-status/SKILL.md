@@ -6,6 +6,10 @@ description: "Read-only project and executor status, blockers and next work. Rep
 
 ## Current Markdown and synchronization
 
+Start with `lb log briefing LOG --json` for current counts, locations, owners,
+deliveries and blockers. Its next item follows document order. Verify authorization
+separately and use historical observations only with their stated limits.
+
 For new runs, queries read current Markdown and show missing/stale/synced. Report
 stale projection without writing sync-state. Show responsibility, immutable binding
 and original result provenance where available; absent source is unknown. Use
@@ -130,19 +134,10 @@ within the available read-only evidence and repository scope.
 
 ### Counting rules
 
-- Prefer the public CLI's parsed current Tasks and effective states, cross-checked
-  against current Markdown. Do not count annotations, Overview checklists, archived
-  parents, code examples or old spec inventories as current Tasks. Do not guess
-  ambiguous legacy markers; retain unknown and report the ambiguity.
-- Use mutually exclusive primary state buckets so the counts reconcile to total.
-  Blocked is the effective bucket for a pending/active Task with a current blocker;
-  human ownership and execution observations are separate dimensions.
-- Calculate **recorded Task completion = done / all current Tasks**, with
-  exact numerator and denominator and at most a rounded whole percentage. Cancelled
-  and not-applicable Tasks remain separate non-done buckets in that denominator.
-  This is an item count, not an estimate of effort, time remaining or overall product
-  delivery. Do not average stage percentages or invent weights. If another scope is
-  requested, label the inclusion/exclusion rule explicitly.
+- Use the briefing's effective state buckets and recorded done/total directly.
+  Human tasks are a subset. Skipped items stay in the denominator. Explain
+  discrepancies and unknown coverage. Keep goal attainment and effort separate
+  from item counts. Label any requested alternative scope explicitly.
 - For terminated routes, foreground termination and label counts historical;
   suppress a completion-percentage bar that could imply ongoing delivery. Unchecked
   historical Tasks remain recorded unfinished, not automatically cancelled Tasks.
