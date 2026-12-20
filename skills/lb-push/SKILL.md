@@ -67,7 +67,11 @@ an executor returned or the user asked for status.
 ## Judge and execute
 
 1. Reconcile current Task facts, dependencies, ownership and actual observations.
-   Build the current set of authorized, dispatchable Tasks across the advancement.
+   Run `lb log schedule LOG --resources FILE --json` with the current
+   [resource declaration](../../docs/installable/lb-cli.md#scheduling-a-batch).
+   Use `--live` only for authorized targets. Treat proposed_batch as a proposal.
+   Review individual exclusions and the selected batch. Missing evidence,
+   revoked grants and unknown capacity require the indicated checks.
    Query `lb task executor LOG TASK --json` by stable Task ID. Keep responsibility,
    assignment and live binding separate. Unknown, paused and blocked tasks remain
    visible, with their actual exit conditions. A cancelled dependency is not done.
@@ -95,12 +99,16 @@ an executor returned or the user asked for status.
    uses the current Herdr skill and [collaboration reference](references/herdr.md).
    Do not add an executor or independent reviewer merely to complete a small
    authorized task; required independent checks still remain independent.
-4. Before a long Captain action or any managed wait, dispatch every currently
-   authorized and ready Task that has a compatible available Sailor. Recompute
-   readiness and free seats after each send, handling unknown delivery through
-   reconciliation. Skip temporarily blocked items while progressing independent
-   work. Before switching to the long action or wait, re-read the current queue
-   and confirm that no authorized Task can still be dispatched.
+4. Before a long Captain action or managed wait, refresh the resource
+   declaration for the current route, including every in-flight user of
+   shared services, and rerun the live schedule. Progress selected work
+   in order. For a new seat, use normal guarded preparation and bind it first.
+   Before **each** new send, refresh shared resource occupancy and rerun
+   the live schedule. Stop if the Task dropped out, evidence expired or a
+   conflict appeared. Recheck the coordinator, recipient, readiness and
+   authorization at the guarded send. No preview reserves a seat. Reconcile
+   unknown delivery without resending. Repeat until no authorized dispatch
+   remains before waiting.
    When verification fails, preserve the reviewed candidate and the failure
    evidence. Send the candidate reference, observed failure and retest criteria
    to the original assigned Sailor. Preserve the original conversation when
@@ -150,13 +158,13 @@ an executor returned or the user asked for status.
 7. Handle each worker return in this order.
    1. Receive and correlate the return with its dispatch receipt. Keep the result
       pending review. Receipt of a return does not accept the result.
-   2. Before any result acceptance, read a fresh Task and seat snapshot and scan
-      for authorized, dispatchable work. Include any seat freed by the return.
+   2. Before any result acceptance, refresh resources and rerun the schedule
+      in step 4. Include any seat freed by the return.
       Dependencies that require acceptance stay blocked during this scan.
    3. Check the returned work against the actual contract. Record acceptance only
       when the result and required checks satisfy that contract.
-   4. After recording acceptance, read another fresh snapshot and scan again for
-      newly dispatchable work, including Tasks unblocked by acceptance. Use the
+   4. After recording acceptance, refresh resources and rerun the schedule
+      for newly unblocked Tasks. Use the
       dispatch-first rule in step 4 before a long action or managed wait.
 
    Compose lb-update for progress/result writes and lb-cli for command selection and recovery; use

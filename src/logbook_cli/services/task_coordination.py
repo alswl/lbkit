@@ -390,7 +390,7 @@ def inspect(root, log, task_id, binding_id):
     }
 
 
-def probe_session(native):
+def probe_session(native, *, directory=None):
     """Inspect metadata for a caller-admitted binding, never pane contents."""
     from logbook_cli.adapters import herdr
     from logbook_cli.wait_state import normalized
@@ -403,6 +403,8 @@ def probe_session(native):
         agent = herdr.invoke(machine, "agent", "get", pane, **options)["result"]["agent"]
         observed = herdr.binding_observation(pinned, window, agent)
         if observed["binding"] != pinned:
+            return "identity_changed"
+        if directory is not None and agent.get("foreground_cwd", window.get("foreground_cwd")) != directory:
             return "identity_changed"
         return normalized(observed["state"])
     except (LbError, OSError, KeyError, TypeError, AttributeError, ValueError):

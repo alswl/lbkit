@@ -1680,3 +1680,52 @@ operation in `log execution context` and its runtime evidence before acting.
 Use `agent answer reconcile` for the original answer ID. Captain must retrieve
 messages in the runtime, verify authorship and current acceptance criteria,
 and review any changed authorization. A recovery result grants no authority.
+
+## Scheduling a batch
+
+`lb log schedule LOG [--resources FILE] [--live] [--json]` follows the
+confirmed Markdown order. Adjacent 🔀 Tasks within a Stage can form a batch.
+Unmarked items are serial gates. Only accepted prerequisites count as done.
+`candidates` lists dependency state, conflicts, reasons and how to clear them.
+`proposed_batch` models resource compatibility. `dispatchable` lists individually
+eligible choices. Only `selected` fits together within the available seats.
+Neither a proposal nor a selection authorizes a write.
+
+Supply a UTF-8 JSON file inside the effective root, at most 1 MiB. Use the
+current `route_ref` from `log route`. Include every candidate and in-flight
+Task with a complete inventory and a traceable source. For example,
+
+```json
+{
+  "route_ref": "<current route digest>",
+  "tasks": [
+    {"task_id":"A","machine":"local","reads":["lib"],"writes":["app/a"],
+     "exclusive":["service:preview"],"complete":true,"source":"reviewed scope A"}
+  ]
+}
+```
+
+Use canonical paths relative to the verified working directory. Resolve aliases
+and shared mounts before declaration. Use the same exclusive identifier for a
+shared service or mount across machines. If the scope cannot be verified, set
+`complete` to false. Directory overlap includes descendants. Concurrent reads
+are allowed. The CLI checks the route and scope, but cannot observe undeclared
+external jobs. Refresh this input before every send.
+
+Keep decisions in bound Thinking. In addition to normal readiness and dispatch
+authorization, a marked Task needs a current `grants` record with
+`action: parallel`, the assigned actor, task_id, route_ref, status granted and
+source. A revocation remains effective until explicitly superseded. For a
+human gate, require the documented bypass annotation and explicit current
+`action: bypass` approval for actor `captain` on that gate. Never infer approval
+from free text. Only record actual human decisions. A new seat needs an assigned
+agent and a dispatch grant specifying machine and working_directory within the
+reviewed directories. Use the exact bound machine and directory for reuse.
+
+Offline mode does not probe and leaves selection empty. Use live checks only
+on authorized machines. Capacity is sampled once per resolved machine per
+preview. Known reservations and in-flight seats count once. Reuse requires a
+matching idle native session and working directory. New seats require verified
+remaining capacity and normal guarded allocation. Recompute after binding,
+after receipt, after acceptance, before waiting and before each send. Existing
+identity, version, readiness, transport and delivery protections still apply.

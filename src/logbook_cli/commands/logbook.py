@@ -126,6 +126,7 @@ def register(app: click.Group) -> None:
         state_set,
         recover,
         recovery,
+        schedule,
         init_state,
         migrate_state,
         sync_state,
@@ -350,3 +351,12 @@ def recovery(root, log, json, live):
     from logbook_cli.services.recovery import recover_view
 
     _query(recover_view, root, log, json, live=live)
+
+
+@click.command("schedule", help="Preview a route-ordered batch without reserving seats.")
+@options(ROOT, LOG, JSON, click.option("--resources", metavar="FILE"),
+         click.option("--live", is_flag=True, help="Check authorized targets and capacity."))
+def schedule(root, log, json, resources, live):
+    from logbook_cli.services.schedule import schedule_view
+
+    _query(schedule_view, root, log, json, resources=resources, live=live)

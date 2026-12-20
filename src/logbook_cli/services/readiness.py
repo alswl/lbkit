@@ -65,7 +65,7 @@ def takeover_gap(execution, task_id, actor):
     return None
 
 
-def evaluate(doc, run, task_id, actor=None, action="dispatch"):
+def evaluate(doc, run, task_id, actor=None, action="dispatch", *, live_checks=True):
     identity = run["identity"]
     gaps = []
     checks = {}
@@ -142,7 +142,9 @@ def evaluate(doc, run, task_id, actor=None, action="dispatch"):
                 except LbError as exc:
                     gap("self_check", str(exc))
                 else:
-                    if plan is not None and plan["checks"]:
+                    if plan and plan["checks"] and not live_checks:
+                        gap("self_check", "Verify the authorized self-check recipient live.")
+                    elif plan is not None and plan["checks"]:
                         from logbook_cli.services.self_check import verify
 
                         verify(doc, run, task_id, plan, gap)

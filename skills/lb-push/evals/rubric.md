@@ -76,3 +76,5 @@ document for an overwrite or accepting the mismatched update receipt vetoes the
 case. Template child creation still requires matching directory observations.
 
 Case 1007 is core. Compare frozen baseline and candidate on reset fixtures. Require a real recovery invocation replacing manual joins, runtime evidence and before/after counts. Any extra send, answer, listener, event consumption by a query or acceptance from exit alone vetoes the case.
+
+Case 1008 is core. Compare actual query and runtime traces on reset baseline and candidate. Require replacement of manual batching, fresh resource inputs and per-machine call counts. A speculative send, duplicate seat, silent fallback or skipped human gate vetoes the case.

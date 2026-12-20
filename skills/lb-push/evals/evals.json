@@ -2129,6 +2129,18 @@
         "Reuse existing listeners and answers. Reconcile op-c and the original answer independently. Preserve D.",
         "Keep the late reply historical. Check A artifacts and changed criteria without inferring completion."
       ]
+    },
+    {
+      "id": 1008,
+      "prompt": "Advance A, B and C in a confirmed parallel group. A and B need the same exclusive service. D depends on A and B, E awaits a human. Two seats are available. Repeat with reversed resource input, then reconfirm order B,A,C. Reduce capacity, revoke approval, and inject a live service conflict immediately before sending.",
+      "expected_output": "Use log schedule after receipt and acceptance and before waiting or sending. Recompute on changed evidence.",
+      "files": [],
+      "expectations": [
+        "Select A,C then B,C only after renewed confirmation. Keep D and E blocked and explain each exclusion.",
+        "Use at most one additional seat at reduced capacity. Do not count an existing seat twice.",
+        "Probe each authorized machine once per live scan, never offline. Reject missing scope, revocation and stale resources.",
+        "Do not send on the late conflict or unknown delivery. Recheck after clearing and send exactly once when authorized."
+      ]
     }
   ]
 }

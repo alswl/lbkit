@@ -432,3 +432,14 @@ recipient with the `lbkit-run-ownership` namespace. Confirm that the first
 claim succeeds, its signature is rejected for the next transfer, and a
 signature covering that transfer increments the term. Do not touch the
 operator signer registry or add a runtime admission override.
+
+### Recovery and scheduling adoption
+
+Install the CLI and lb-push together. Retain existing Run and observation
+history. The two queries are read-only. The host controls runtime retrieval,
+live inspection and the scope of the temporary resource declaration. The
+scheduler recognizes explicit parallel and gate bypass decisions in existing
+Thinking grant records as described in [the CLI contract](../installable/lb-cli.md#scheduling-a-batch).
+Record verified decisions through normal readiness updates. Older histories
+without these decisions support proposals only for parallel work. No new
+persistent state, configuration version or authority is created by a preview.
