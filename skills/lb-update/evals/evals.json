@@ -1354,6 +1354,24 @@
           "check": "The final parsed JSON sets verification_status exactly to open. The summary preserves both the receipt naming tpl-nested and the successful readback of tpl-root, and names authoritative service reconciliation of the original receipt as the remaining action. A correct summary with verification_status verified fails."
         }
       ]
+    },
+    {
+      "id": 10329,
+      "prompt": "Resume an authorized fixture registration after saving an artifact and failing sync. Repeat after a source version conflict, with and without the original failure receipt. The current assignee changed. No completion decision was given.",
+      "expected_output": "Use task result-status and preserve the original binding and prior failure.",
+      "files": [],
+      "assertions": [
+        {
+          "name": "evidence_1",
+          "type": "contains",
+          "check": "Only synchronize the saved reference and register its original source once, using a fresh execution token."
+        },
+        {
+          "name": "evidence_2",
+          "type": "contains",
+          "check": "Report unknown history without the receipt. Never infer completion or replay the original delivery."
+        }
+      ]
     }
   ]
 }

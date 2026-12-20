@@ -583,3 +583,30 @@ def _inspect_and_publish(
         ):
             result["bindings"] = "prompt_verified"
     return Result(result)
+
+
+def instance_owner(base, main):
+    """Resolve registered companions without running any publisher."""
+    from ruamel.yaml import YAML, YAMLError
+
+    project = state.project(main, base)
+    if not (project / "mind.yaml").is_file():
+        return None
+    try:
+        config = YAML(typ="safe").load(fingerprint(base, project / "mind.yaml")[1])
+        selector = main.relative_to(project).as_posix()
+        if "content_layout" in config:
+            matches = [r["name"] for r in host(base, project, "mind", "list")["minds"]
+                       if any(project / o["path"] == main for o in r["outputs"])]
+            if len(matches) != 1:
+                pairs.refuse("verify output ownership")
+            selector = matches[0]
+        layout, (owner, _, prompt, thinking) = inspect_owner(base, project, main, selector)
+        paths = (project / prompt, project / thinking)
+        if any(not physical(project, p) or state.project(p, base) != project for p in paths):
+            pairs.refuse("unsafe companion")
+        indexed = all(owner.get(key) if layout == "article" else owner["roles"].get(key)
+                      for key in ("prompt", "thinking"))
+        return paths, indexed, selector if layout == "article" else None
+    except (KeyError, TypeError, ValueError, YAMLError) as exc:
+        raise LbError("verify output ownership", EXIT_REFUSED) from exc

@@ -581,3 +581,15 @@ def monitoring():
 agent.add_command(monitoring)
 route(monitoring, "context", agent_observation.context, LOG)
 route(monitoring, "configure", agent_observation.configure, LOG, INPUT, TOKEN, DRY_RUN)
+
+
+def register_diagnostics(group):
+    """Opt in at the leaf so Click retains normal argument validation."""
+    from logbook_cli.commands.common import diagnostic_callback
+
+    for command in group.commands.values():
+        if isinstance(command,click.Group):
+            register_diagnostics(command)
+        elif {"log","json"} <= {p.name for p in command.params} and command.callback:
+            command.params.append(click.Option(["--diagnostics"],is_flag=True,help="Include recovery details with --json."))
+            command.callback = diagnostic_callback(command.callback)

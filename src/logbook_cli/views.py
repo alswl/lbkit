@@ -135,3 +135,83 @@ def task_rows(
         for task in section.tasks
         if (state is None or task.state == state) and (not human or task.human)
     ]
+
+
+def query_tasks(doc: Document, *, preview: bool = False) -> list[dict]:
+    """Locate delivery rows from this Markdown image, without opening links."""
+    from logbook_cli.document import LbError
+    from logbook_cli.task_identity import bindings, criteria
+
+    path = doc.path.relative_to(doc.root).as_posix()
+    try:
+        identities = {task.line: key for key, (task, _, _) in bindings(doc).items()}
+    except LbError as exc:
+        # Never guess which occurrence owns a record after a failed join.
+        identities = {}
+        gap = (
+            "duplicate_identity"
+            if exc.message == "duplicate task identity"
+            else "invalid_identity"
+        )
+    else:
+        gap = "missing_identity"
+    return [
+        {
+            "id": identities.get(task.line),
+            "identity_gap": None if task.line in identities else gap,
+            "locator": {
+                "path": path,
+                "line": task.line,
+                "kind": "preview" if preview else "current",
+            },
+            "stage": stage.title,
+            "state": task.state,
+            "status": task.effective_state,
+            "human": task.human,
+            "criteria_digest": criteria(task),
+        }
+        for stage in doc.stages
+        if stage.is_delivery
+        for task in stage.tasks
+    ]
+
+
+def query_sources(doc: Document) -> list[dict]:
+    """The projection can lag independently of the selected Markdown."""
+    scope = {"log_path": doc.path.relative_to(doc.root).as_posix()}
+    common = {"scope": scope, "observed_at": None}
+    sources = [dict(common, source="markdown", freshness="current", reason=None)]
+    if doc.markdown_authority:
+        sources.append(
+            dict(
+                common,
+                source="projection",
+                freshness={"synced": "current", "stale": "stale"}.get(
+                    doc.sync_status, "unknown"
+                ),
+                reason=None if doc.sync_status == "synced" else doc.sync_status,
+            )
+        )
+    return sources
+
+
+def briefing_counts(doc: Document) -> tuple[dict, list[dict]]:
+    """Use the delivery checklist denominator, with mutually exclusive states."""
+    from collections import Counter
+
+    def counts(tasks, incomplete):
+        value = _checklist(tasks)
+        if incomplete:
+            value["completion_percent"] = None
+        return {
+            **value,
+            "states": dict(Counter(t.effective_state for t in tasks)),
+            "coverage": "partial" if incomplete else "complete",
+        }
+
+    stages = [s for s in doc.stages if s.is_delivery]
+    totals = counts([t for s in stages for t in s.tasks], any(s.unknown_task_lines for s in stages))
+    return totals, [
+        {"stage": s.title, "line": s.line, "counts": counts(s.tasks, bool(s.unknown_task_lines))}
+        for s in stages
+    ]

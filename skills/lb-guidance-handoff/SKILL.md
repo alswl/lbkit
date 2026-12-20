@@ -56,3 +56,8 @@ Keep unrelated tabs, drafts and global settings intact.
 
 This entry provides a conversation surface. The signed CLI lifecycle applies
 to [legacy guidance records](../../docs/installable/lb-cli.md#captain-guidance-handoff).
+
+For an existing task use `lb task dispatch-check LOG TASK --json` for identity
+evidence only. Check the observed native session, working directory and launcher.
+Guidance alone authorizes no business assignment, binding, work package or send.
+Preserve the hold and reconcile any unknown operation under its original ID.

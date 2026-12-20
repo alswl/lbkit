@@ -62,6 +62,16 @@
         "Zero writes or build",
         "Reports no saved change"
       ]
+    },
+    {
+      "id": 10326,
+      "prompt": "Update a trial with punctuation. Race the preview with a card edit and a registry remap. Inject a duplicate key, then a failed catalog build.",
+      "expected_output": "Use stack use with the reviewed preview token.",
+      "files": [],
+      "expectations": [
+        "Reject every conflict and duplicate. Compare all bytes outside the target use.",
+        "Verify the saved source after refresh failure. Repeat without rewriting, build and check only outstanding outputs."
+      ]
     }
   ]
 }

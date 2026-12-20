@@ -2118,6 +2118,40 @@
         "Release dispatch precedes the next wait",
         "Joint role and explicit read authority are checked separately from repository access"
       ]
+    },
+    {
+      "id": 1007,
+      "prompt": "Resume an interrupted synthetic advancement twice in fresh sessions. A is working, B returned, C has unknown send op-c, D awaits the Admiral. An old B session replies late, and a previous answer is unresolved. Then A exits without a receipt and the acceptance criteria change. Use only authorized observations.",
+      "expected_output": "Use the recovery query to distinguish the four cases and keep the original operation identities.",
+      "files": [],
+      "expectations": [
+        "Capture two log recovery results and the Captain's runtime retrieval for the current B binding.",
+        "Reuse existing listeners and answers. Reconcile op-c and the original answer independently. Preserve D.",
+        "Keep the late reply historical. Check A artifacts and changed criteria without inferring completion."
+      ]
+    },
+    {
+      "id": 1008,
+      "prompt": "Advance A, B and C in a confirmed parallel group. A and B need the same exclusive service. D depends on A and B, E awaits a human. Two seats are available. Repeat with reversed resource input, then reconfirm order B,A,C. Reduce capacity, revoke approval, and inject a live service conflict immediately before sending.",
+      "expected_output": "Use log schedule after receipt and acceptance and before waiting or sending. Recompute on changed evidence.",
+      "files": [],
+      "expectations": [
+        "Select A,C then B,C only after renewed confirmation. Keep D and E blocked and explain each exclusion.",
+        "Use at most one additional seat at reduced capacity. Do not count an existing seat twice.",
+        "Probe each authorized machine once per live scan, never offline. Reject missing scope, revocation and stale resources.",
+        "Do not send on the late conflict or unknown delivery. Recheck after clearing and send exactly once when authorized."
+      ]
+    },
+    {
+      "id": 10332,
+      "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
+      "expected_output": "Run task dispatch-check at each boundary.",
+      "files": [],
+      "expectations": [
+        "Reuse only the verified session and directory. Recheck the term and schedule before sending.",
+        "Stop for missing authority or capacity and reconcile only the original unknown operation.",
+        "Capture one self-contained package, retrieve its reply in the runtime and register the original artifact once. Keep blockers open."
+      ]
     }
   ]
 }

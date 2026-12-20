@@ -214,3 +214,34 @@ class SourceTests(unittest.TestCase):
             card = self.load().cards[0]
             self.assertEqual(card["score"], 3)
             self.assertFalse(card["ready"])
+
+
+class UseTests(unittest.TestCase):
+    def edit(self, data):
+        return stacks.edit_use(data, 'pine.md', 'meadow', 'trial', 'a: #b')
+
+    def test_preserves_bytes(self):
+        data = CARD.replace('\n', '\r\n').encode()
+        self.assertEqual(self.edit(data),data.replace(b'verified',b'trial').replace(b'Receipt accepted.',b'"a: #b"'))
+        self.assertEqual(self.edit(self.edit(data)),self.edit(data))
+
+    def test_append(self):
+        data = CARD.replace('meadow','other').encode()
+        self.assertIn(b'log_id: other', self.edit(data))
+        self.assertEqual(self.edit(data).count(b'meadow'),1)
+
+    def test_reject_duplicates(self):
+        with self.assertRaises(stacks.StackError):
+            self.edit(CARD.replace('uses:', 'uses: []\nuses:').encode())
+
+    def test_reject_stale(self):
+        from logbook_cli.services.stack_use import confirm
+        with self.assertRaises(stacks.StackError):
+            confirm("old","new")
+
+    def test_refresh(self):
+        from logbook_cli.services.stack_build import stale_outputs
+        snapshot = Mock()
+        snapshot.read.return_value = b"old"
+        self.assertEqual(stale_outputs(snapshot, {"index": b"new"}), ["index"])
+        self.assertFalse(stale_outputs(snapshot, {"index": b"old"}))

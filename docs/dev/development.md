@@ -432,3 +432,30 @@ recipient with the `lbkit-run-ownership` namespace. Confirm that the first
 claim succeeds, its signature is rejected for the next transfer, and a
 signature covering that transfer increments the term. Do not touch the
 operator signer registry or add a runtime admission override.
+
+### Recovery and scheduling adoption
+
+Install the CLI and lb-push together. Retain existing Run and observation
+history. The two queries are read-only. The host controls runtime retrieval,
+live inspection and the scope of the temporary resource declaration. The
+scheduler recognizes explicit parallel and gate bypass decisions in existing
+Thinking grant records as described in [the CLI contract](../installable/lb-cli.md#scheduling-a-batch).
+Record verified decisions through normal readiness updates. Older histories
+without these decisions support proposals only for parallel work. No new
+persistent state, configuration version or authority is created by a preview.
+
+### Coordination compatibility checks
+
+Keep the [command index](../installable/lb-cli.md#coordination-command-index),
+Click help and [version sources](../installable/domain-commands.md#coordination-and-write-versions)
+aligned. Verify installed relative links through the installer manifest and
+exercise both layouts with synthetic inputs outside the unit suite. Preserve
+the default Task list and grouped execution views. Keep external acceptance
+receipts outside the package.
+
+Install the updated Skills with their matching CLI. The optional overview
+renderer uses an operator-approved local runtime selected by
+`LB_OVERVIEW_RUNTIME`. The CLI performs no package installation. Check the
+original presenter entry point and per-Stage fallback when changing shared
+presentation code. Verify the Stacks writer and catalog builder against the
+same lock and recheck workflow provenance before any continuation.

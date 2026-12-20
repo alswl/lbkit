@@ -195,3 +195,14 @@ def migration(root, name, dry_run, json):
         ),
         json,
     )
+
+
+@workflow.command("instance-status")
+@options(ROOT, click.argument("name"), click.option("--log", required=True),
+         click.option("--input-file", required=True), click.option("--receipt-file"), JSON)
+def instance_status(root, name, log, input_file, receipt_file, json):
+    """Report evidence and missing steps without creating an instance."""
+    from logbook_cli.commands.common import run_query
+    from logbook_cli.services.instance_status import instance_status as service
+
+    run_query(service, root, log, json, name=name, input_file=input_file, receipt_file=receipt_file)

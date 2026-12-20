@@ -215,3 +215,41 @@ supply no earlier authority. The recorded result assessment concerns Task
 authority. Existing sources without sufficient evidence remain unknown.
 Existing execution, delivery, readiness, hold and repository admission remain
 in effect. Repository tool enforcement is outside this interface.
+
+## Coordination and write versions
+
+Start with the [coordination command index](lb-cli.md#coordination-command-index).
+Captain chooses the authorized next action. Reports never advance work, retrieve
+runtime messages or authorize a later write. Reread the affected context after
+each effect, conflict or change of coordinator term.
+
+| Operation | Source for the next write |
+| --- | --- |
+| Unified Markdown edit | Current body. Inspect `sync_required` and explicitly run `log sync-state LOG` |
+| Legacy document edit | `version_token` from `log context LOG --no-link-content --json` via `--expect-version` |
+| Task assignment, binding, send or result source | `execution.version_token` from the main Logbook context via `--expect-execution-version` |
+| Execution fact | `version_token` from `log execution context LOG --json` via `--expect-version` |
+| Monitoring | `version_token` from `agent monitoring context` for unified Runs or `agent observation context` for legacy state |
+| Workflow pair | Pair `version_token` from `workflow show NAME --pair --json` and the individual write's reviewed preview token |
+| Card use | `preview` from the same `stack use` request with `--dry-run` |
+
+For either layout, inspect the Task before choosing an operation.
+
+```sh
+lb log capabilities docs/example.md --task-id A --json
+lb task show docs/example.md A --diagnostics --json
+lb task result-status docs/example.md A --ref report.md --json
+```
+
+For an active legacy Task, preview a candidate submission with the current
+document token and a reviewed result file. A pending Task refuses submission.
+The legacy option is accepted even when omitted from unified command help.
+
+```sh
+lb task record-result docs/example.md A --input-file result.json --basis "Reviewed return" --expect-version "$DOCUMENT_TOKEN" --dry-run --json
+```
+
+After an authorized save, refresh the token before a separate `task accept`
+decision. On a unified Run use `task artifact`, explicit synchronization,
+`task result-source`, independent `task complete` and a final sync. Reconcile
+unknown delivery against the original operation regardless of layout.

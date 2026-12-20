@@ -55,10 +55,20 @@ def validate_handoff_operation(fact, release, execution):
     """Validate a current Task handoff against its persisted transport and binding."""
     if release["scope"] != "task":
         return
+    op = handoff_send(fact.get("operation_id"), release, execution)
+    if op["outcome"] != "submitted" and (
+        fact["receipt"]["status"] == "accepted"
+        or fact["ownership"]["status"] == "recipient"
+    ):
+        refuse("reconcile unknown handoff delivery before recording acceptance or ownership")
+
+
+def handoff_send(operation_id, release, execution):
+    """Require one effective delivery for this release and recipient binding."""
     from logbook_cli.unified import digest
 
     task_id = release["task_id"]
-    op = execution["operations"].get(fact.get("operation_id"))
+    op = execution["operations"].get(operation_id)
     request = op["request"] if op else {}
     runtime = execution["tasks"].get(task_id, {})
     binding_id = runtime.get("current_binding_id")
@@ -82,11 +92,7 @@ def validate_handoff_operation(fact, release, execution):
         )
     ):
         refuse("handoff must match the effective release, send and current recipient binding")
-    if op["outcome"] != "submitted" and (
-        fact["receipt"]["status"] == "accepted"
-        or fact["ownership"]["status"] == "recipient"
-    ):
-        refuse("reconcile unknown handoff delivery before recording acceptance or ownership")
+    return op
 
 
 def validate_fact(fact, prior):
@@ -263,12 +269,7 @@ def project(facts, execution=None, *, task_id=None, dispatch_id=None):
         and all(
             handoff[k]["status"] == status
             and handoff[k]["source"]["kind"] == "runtime_observation"
-            for k, status in {
-                "receipt": "accepted",
-                "execution_ready": "ready",
-                "monitor_ready": "ready",
-                "ownership": "recipient",
-            }.items()
+            for k, status in HANDOFF_TARGETS.items()
         )
     )
     safe = bool(
@@ -298,4 +299,118 @@ def project(facts, execution=None, *, task_id=None, dispatch_id=None):
             takeover
             and not (release and release["scope"] == "advancement" and complete)
         ),
+    }
+
+
+HANDOFF_TARGETS = {
+    "receipt": "accepted",
+    "execution_ready": "ready",
+    "monitor_ready": "ready",
+    "ownership": "recipient",
+}
+
+
+def handoff_evidence(records, projection, *, run_id=None):
+    """Collect same-operation observations without changing writer admission."""
+    release = projection["release"]
+    excluded = []
+    observed = {}
+    operation_id = None
+    binding_id = None
+    delivery = None
+    if release and release["scope"] == "task":
+        runtime = records.get("tasks", {}).get(release["task_id"], {})
+        binding_id = runtime.get("current_binding_id")
+        binding = runtime.get("execution_bindings", {}).get(binding_id)
+        for op in records["operations"].values():
+            request = op["request"]
+            if request.get("release_id") != release["id"]:
+                continue
+            reason = None
+            if (
+                request.get("task_id") != release["task_id"]
+                or request.get("recipient") != release["recipient"]
+            ):
+                reason = "recipient_mismatch"
+            elif (
+                not binding
+                or request.get("binding_id") != binding_id
+                or request.get("session_id") != binding.get("session_id")
+                or binding.get("subject") != runtime.get("assignee")
+                or binding.get("subject", {}).get("subject_id") != release["recipient"]
+                or binding.get("assignment_revision")
+                != runtime.get("assignment_revision")
+            ):
+                reason = "old_binding"
+            elif (
+                request.get("run_id", run_id) != run_id
+                or request.get("action") == "self-check"
+                or op["outcome"] == "not_submitted"
+            ):
+                reason = "operation_mismatch"
+            else:
+                try:
+                    handoff_send(op["id"], release, records)
+                except LbError:
+                    reason = "operation_mismatch"
+            if reason:
+                excluded.append({"operation_id": op["id"], "reason": reason})
+            else:
+                operation_id = op["id"]
+                delivery = op["outcome"]
+
+    for fact in records["facts"]:
+        if fact["kind"] in {"ownership", "takeover"}:
+            observed.clear()
+            continue
+        if fact["kind"] != "handoff":
+            continue
+        if not release or fact["release_id"] != release["id"]:
+            excluded.append({"fact_id": fact["id"], "reason": "release_mismatch"})
+            continue
+        if release["scope"] == "task":
+            if (
+                not operation_id
+                or fact.get("operation_id") != operation_id
+                or delivery != "submitted"
+            ):
+                excluded.append(
+                    {
+                        "fact_id": fact["id"],
+                        "reason": "unknown_delivery"
+                        if delivery == "unknown"
+                        else "operation_mismatch",
+                    }
+                )
+                continue
+            validate_handoff_operation(fact, release, records)
+        for name, wanted in HANDOFF_TARGETS.items():
+            item = fact[name]
+            if item["status"] == "unknown":
+                continue
+            if (
+                item["status"] == wanted
+                and item["source"]["kind"] == "runtime_observation"
+            ):
+                observed[name] = {
+                    "fact_id": fact["id"],
+                    "status": wanted,
+                    "source": item["source"]["ref"],
+                }
+            else:
+                observed.pop(name, None)
+                excluded.append(
+                    {
+                        "fact_id": fact["id"],
+                        "field": name,
+                        "reason": "conflicting_or_unverified",
+                    }
+                )
+    return {
+        "operation_id": operation_id,
+        "binding_id": binding_id,
+        "delivery": delivery,
+        "evidence": observed,
+        "missing": [k for k in HANDOFF_TARGETS if k not in observed] if release else [],
+        "excluded": excluded,
     }

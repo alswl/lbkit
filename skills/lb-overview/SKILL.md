@@ -33,35 +33,22 @@ Before drawing, make a reviewable mapping with one row and a unique, stable key 
 
 ## Present the reviewed diagrams
 
-Prepare one shared mapping from the reviewed route, activities and Mermaid
-sources. Keep Activity IDs stable across each diagram, evidence, fallback and
-locator. Start labels with the Activity ID followed by ` · ` so the HTML
-preview can find the actual message or node. Include direct dependencies,
-actors, actions, visible status, evidence and the human gate in the text view.
+Review the [mapping](references/stage-presentation.md) against task IDs,
+Stage order, actions, status and evidence. Supply `from` and `to` only for known
+endpoints. Explain unresolved relations and preserve numbered notes. Omit
+`mermaid` for generated source or keep an approved diagram with visible
+`ID ·` labels. Never guess a participant.
 
-Identify what the user asked for at each destination. An HTML diagram request
-does not turn a terminal activity-only lookup into a terminal diagram request.
-
-- **Native Mermaid or source requested.** Deliver the Stage diagrams as
-  Mermaid fences.
-- **Controlled HTML requested.** Use the [Stage presentation workflow](references/stage-presentation.md)
-  for independent fit and actual size, width controls, keyboard panning,
-  and Activity lookup. Keep a readable Stage fallback in the page.
-- **Terminal diagrams or rendered text requested.** Follow the
-  [text output workflow](references/text-output.md) for every requested
-  Stage. Discover the installed beautiful-mermaid Skill or prepare the
-  approved public npm runtime in the worktree. Verify each render against
-  its source. Use the Stage presenter for readable fallback where rendering
-  fails or loses information. Keep each successful diagram as rendered.
-- **Terminal activity lookup requested.** Use the
-  [Stage presenter](references/stage-presentation.md#terminal) with
-  `--activity` and the requested width. When the terminal request only asks
-  for a lookup, deliver the matching record in activity lookup mode. State
-  explicitly that the renderer was not run because the terminal request was
-  for activity lookup only.
-- **Terminal diagrams and lookup both requested.** Run both paths using the
-  same mapping and deliver both results. A width constraint, Activity ID or
-  completed HTML preview does not replace a requested terminal diagram.
+Run `lb log overview LOG --input-file FILE --format json` and check the
+reported gaps. Reuse that exact input for each requested `--format mermaid`,
+`html` or `text`. For HTML and terminal diagrams set `LB_OVERVIEW_RUNTIME`
+to the approved absolute runtime directory described in the
+[HTML](references/stage-presentation.md) and [terminal](references/text-output.md)
+guides. Check browser results per Stage. Preserve successful diagrams and
+report each fallback independently. Use `--width N` for terminal columns.
+For a single lookup add `--activity ID` to text or JSON. Report the locator
+and that rendering was skipped. Run the diagram path separately if requested.
+The original presenter remains available for reviewed mappings.
 
 Report each requested target's actual tool outcome in the final response.
 For rendered text, report Skill discovery, runtime reuse or installation, and

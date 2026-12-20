@@ -706,3 +706,53 @@ def resources(cards: list[dict[str, Any]], identity: str | None,
             for card in cards if identity is None or identity == card["id"]
             for resource in card["resources"] if kind is None or kind == resource["kind"]]
     return sorted(hits, key=lambda hit: (hit["card_id"], hit["kind"], hit["target"]))
+
+
+def edit_use(data: bytes, path: str, log_id: str, status: str, evidence: str) -> bytes:
+    """Patch scalar ranges or insert one item. Never serialize unrelated YAML."""
+    import json
+
+    human(evidence, path)
+    if status not in ("trial", "verified"):
+        raise invalid("SCHEMA_INVALID", "Unknown use status.", path)
+    lines = decode(data, path).splitlines(keepends=True)
+    end = next(i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---")
+    front = "".join(lines[1:end])
+    card = yaml_mapping(front, path)
+    rows = card["uses"]
+    unique([item["log_id"] for item in rows], path)
+    entry = dict(log_id=log_id, status=status, evidence=evidence)
+    document = YAML(typ="safe", pure=True).compose(front)
+    sequence = next(v for k, v in document.value if k.value == "uses")
+    index = next((i for i, row in enumerate(rows) if row["log_id"] == log_id), None)
+    newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
+    if index is None:
+        item = json.dumps(entry, ensure_ascii=False)
+        if sequence.flow_style:
+            pos = sequence.start_mark.index + 1
+            # Insert after the last item, before any trailing comma or comment.
+            if rows:
+                pos = sequence.value[-1].end_mark.index
+                item = ", " + item
+        else:
+            pos = sequence.end_mark.index
+            pos = front.rfind("\n", 0, pos) + 1
+            item = " " * sequence.start_mark.column + "- " + item + newline
+        front = front[:pos] + item + front[pos:]
+        rows.append(entry)
+    else:
+        if rows[index] == entry:
+            return data
+        for key, node in reversed(sequence.value[index].value):
+            field = key.value
+            if field == "log_id" or rows[index][field] == entry[field]:
+                continue
+            start, stop = node.start_mark.index, node.end_mark.index
+            value = status if field == "status" else json.dumps(evidence, ensure_ascii=False)
+            if front[start:stop].endswith("\n"):
+                value += newline
+            front = front[:start] + value + front[stop:]
+        rows[index] = entry
+    if yaml_mapping(front, path) != card:
+        raise conflict(path, "Unexpected card changes.")
+    return (lines[0] + front + "".join(lines[end:])).encode()

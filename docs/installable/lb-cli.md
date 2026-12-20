@@ -1663,3 +1663,256 @@ actor and operation with `task execution-check LOG TASK --actor captain
 --operation read --json`. The [Task execution authority contract](domain-commands.md#task-execution-authority)
 defines stable decisions, signed event inputs, and the execution version token
 required for authority records.
+
+## Coordination command index
+
+Use `lb --root DIR` before each command. Resolve files inside that root.
+Use `--json` for structured output except for overview, which uses
+`--format json`. Only a confirmed `stack use` can write in this table.
+
+| Invocation | What to inspect |
+| --- | --- |
+| [`log recovery LOG [--live]`](#interrupted-work) | Original operations, listener, replies and next check |
+| [`log schedule LOG [--resources FILE] [--live]`](#scheduling-a-batch) | Proposals, eligible choices and jointly selected Tasks |
+| [`log capabilities LOG [--task-id TASK]`](#operation-support-and-task-locations) | Layout, current locator and write requirements |
+| [`log briefing LOG`](#offline-briefing) | Delivery counts, human subset, blockers and freshness |
+| [`task result-status LOG TASK --ref REF [--receipt-file FILE]`](#result-registration-recovery) | Recorded effects and first missing step |
+| [`log preflight-diff LOG --task-id TASK --actor ACTOR --action ACTION`](#incremental-preparation) | Reusable evidence for `dispatch` or `takeover` |
+| [`task ownership LOG TASK`](#task-handback-inspection) | Responsibility, term and handback evidence |
+| [`task dispatch-check LOG TASK [--live]`](#dispatch-preparation) | Assignment, binding, capacity and ordered steps |
+| [`stack use CARD --log-id ID --status STATUS --evidence TEXT`](#record-a-card-use) | Choose `trial` or `verified`. Require either `--dry-run` or `--expect-preview TOKEN` |
+| [`workflow instance-status NAME --log LOG --input-file FILE [--receipt-file FILE]`](#resume-an-instance) | Slots, original publication, companions and Run membership |
+| [`log overview LOG --input-file FILE [--format FORMAT] [--activity ID] [--width N]`](#activity-overview) | `text` by default, or `json`, `mermaid`, `html`. Minimum width 24 |
+
+Exit 0 means the report was produced. Check `decision`, `gaps`, `sources`
+and `scope` before acting. A blocked Task can have a successful report.
+Usage errors exit 2, missing or ambiguous targets exit 3 and refused operations
+exit 4. Click reports argument errors as text. For JSON failures inspect
+`error` and `effects` before retrying. Existing checks such as `stack check`
+retain exit 1 for stale output. Execution permission checks retain exit 5
+for denial. See [version sources and legacy examples](domain-commands.md#coordination-and-write-versions).
+
+## Interrupted work
+
+`lb log recovery LOG [--live] [--json]` reports Task locations, current and
+historical bindings, send outcomes, pending events, answer attempts, listener
+evidence, handoff status and the next check. Unmatched evidence stays in
+`unassigned`. The query does not consume events, read pane content, send,
+start listeners or synchronize state. Only use live mode for authorized targets.
+It checks the existing listener lock and reads metadata for uniquely matching
+current configured sessions. A missing profile or identity mismatch never
+falls back to another machine. Offline cursors are historical.
+
+A missing pane leaves the session unknown. An explicit `exited` observation
+for a unique current monitored binding can yield `check_artifacts` when no
+reply or unresolved delivery takes precedence. To reproduce offline, use a
+fresh synthetic binding and configure its first monitoring target with
+`baseline` set to `{"state":"exited","observed_at":"2026-01-01T00:00:00Z"}`.
+Read `log recovery LOG --json` without `--live`. Expect `historical` as the
+session source. Never reset a known baseline or infer exit from a failed probe.
+Changed acceptance criteria require a separate `verify_criteria` check.
+
+An unknown dispatch blocks new sends across the Run. Inspect the original
+operation in `log execution context` and its runtime evidence before acting.
+Use `agent answer reconcile` for the original answer ID. Captain must retrieve
+messages in the runtime, verify authorship and current acceptance criteria,
+and review any changed authorization. A recovery result grants no authority.
+
+## Scheduling a batch
+
+`lb log schedule LOG [--resources FILE] [--live] [--json]` follows the
+confirmed Markdown order. Adjacent 🔀 Tasks within a Stage can form a batch.
+Unmarked items are serial gates. Only accepted prerequisites count as done.
+`candidates` lists dependency state, conflicts, reasons and how to clear them.
+`proposed_batch` models resource compatibility. `dispatchable` lists individually
+eligible choices. Only `selected` fits together within the available seats.
+Neither a proposal nor a selection authorizes a write.
+
+Supply a UTF-8 JSON file inside the effective root, at most 1 MiB. Use the
+current `route_ref` from `log route`. Include every candidate and in-flight
+Task with a complete inventory and a traceable source. For example,
+
+```json
+{
+  "route_ref": "<current route digest>",
+  "tasks": [
+    {"task_id":"A","machine":"local","reads":["lib"],"writes":["app/a"],
+     "exclusive":["service:preview"],"complete":true,"source":"reviewed scope A"}
+  ]
+}
+```
+
+Use canonical paths relative to the verified working directory. Resolve aliases
+and shared mounts before declaration. Use the same exclusive identifier for a
+shared service or mount across machines. If the scope cannot be verified, set
+`complete` to false. Directory overlap includes descendants. Concurrent reads
+are allowed. The CLI checks the route and scope, but cannot observe undeclared
+external jobs. Refresh this input before every send.
+
+Keep decisions in bound Thinking. In addition to normal readiness and dispatch
+authorization, a marked Task needs a current `grants` record with
+`action: parallel`, the assigned actor, task_id, route_ref, status granted and
+source. A revocation remains effective until explicitly superseded. For a
+human gate, require the documented bypass annotation and explicit current
+`action: bypass` approval for actor `captain` on that gate. Never infer approval
+from free text. Only record actual human decisions. A new seat needs an assigned
+agent and a dispatch grant specifying machine and working_directory within the
+reviewed directories. Use the exact bound machine and directory for reuse.
+
+Offline mode does not probe and leaves selection empty. Use live checks only
+on authorized machines. Capacity is sampled once per resolved machine per
+preview. Known reservations and in-flight seats count once. Reuse requires a
+matching idle native session and working directory. New seats require verified
+remaining capacity and normal guarded allocation. Recompute after binding,
+after receipt, after acceptance, before waiting and before each send. Existing
+identity, version, readiness, transport and delivery protections still apply.
+
+## Operation support and Task locations
+
+`lb log capabilities LOG [--task-id TASK] [--json]` describes the current
+layout, projection and version source for each operation. Availability describes
+layout and synchronization only. Actual writes still enforce authorization.
+An unresolved Task ID exits 3. A location contains the stable ID, relative
+path, one-based Markdown line and kind.
+
+On existing Task commands use `--diagnostics --json` to include the current
+location and, for an edit preview, the candidate location. A saved edit rereads
+the document. Missing identity is a gap, never a guessed line. Diagnostic
+refusals preserve the original status and distinguish version refresh,
+authorization review and original-operation reconciliation. Do not replay
+an unknown delivery. Without the option the command keeps its normal output.
+
+## Offline briefing
+
+`lb log briefing LOG [--json]` groups current delivery Tasks by Stage. It
+counts each Task once, keeps skipped items in the denominator and reports
+unfinished human items separately as a subset. Empty or incomplete coverage
+has no percentage. Delivery references and recorded versions do not prove
+acceptance. A null owner means no verified assignment. The next item follows
+document order and gives a check to perform, never authorization to dispatch.
+The command does not follow artifact links, synchronize, or query live seats.
+
+## Result registration recovery
+
+`lb task result-status LOG TASK --ref REF [--receipt-file FILE] [--json]`
+checks the exact artifact reference, projection, original source and completion
+separately. Review the first unsatisfied step. After saving, explicitly sync,
+register the verified original binding or attributed subject with a fresh
+execution version and decide completion independently. Sync again after
+completion. Legacy submissions retain record-result and accept. A conflict
+requires review and a distinct versioned reference, never source replacement.
+
+For a caller-retained failure, pass a redacted JSON object inside the root
+(up to 64 KiB). For example,
+
+```json
+{"scope":{"log_path":"docs/example.md","task_id":"A","run_id":"<run-id>","ref":"report.md"},
+ "step":"log sync-state","failure":"sync_failed","source":"lb"}
+```
+
+Use null for a legacy Run ID. Scope can include binding_id, version_ref and
+criteria_digest for comparison. Use the failed command name for step and a
+diagnostic code such as version_conflict for failure. Raw error text is refused.
+The record explains a prior failure only. It grants no permission and proves
+no successful effect. Absent history stays unknown.
+
+## Incremental preparation
+
+`lb log preflight-diff LOG --task-id TASK --actor ACTOR --action dispatch|takeover [--json]`
+compares the selected executor and action with the confirmed route, current
+evidence and approved self-check plan. It keeps shared observations and only the
+requested action's observations. History retains superseded references and
+external attribution. It hashes declared project inputs locally without reading
+external report pointers. Changes to a dispatch-only input leave takeover
+evidence unchanged.
+
+Use checks to distinguish reusable, stale, missing and unverified records.
+Recheck lists affected local reviews and approved recipients to verify. It never
+starts a check. Confirm current live scope and identity through the original
+guards. A cached pass still needs live verification before business execution.
+Reconcile unresolved attempts first. Preserve history when recording corrected
+evidence, explicitly sync Thinking, then repeat the comparison.
+
+For a first business send, a failed launcher comparison exits 4 before
+intent or transport. With `--diagnostics --json`, inspect
+`diagnostics.refusal`. Its `sender` and `recipient` each carry `version` and
+`implementation`. A known difference gives `build_mismatch` even when versions
+match. Missing build evidence gives `build_unknown` with null unknown fields.
+Both require `verify_launcher_builds` and set `retry_safe` to false. Keep the
+finding scoped to dispatch. Assess takeover separately under its own grant.
+
+## Task handback inspection
+
+`lb task ownership LOG TASK [--json]` separates execution responsibility from
+the Run coordinator, current term and operation permissions. It reads the
+takeover checkpoint, release and original delivery. Only matching runtime
+evidence for receipt, execution readiness, monitoring readiness and recipient
+ownership counts. The report lists missing fields and excluded records.
+
+Separate observations can arrive in any order. When all are available but
+the authoritative handoff is incomplete, `record_consolidated_handoff`
+means verify and record the existing observations together through the
+execution writer. Never resend to assemble evidence. Unknown delivery requires
+reconciliation. A replacement binding invalidates the old transfer. Captain
+retains coordination after handback and other Task restrictions remain in force.
+Use `task execution-check` and the actual host gate for every operation.
+Release ends the protected Captain edit lane. Revocation or grant expiry
+alone never transfers work.
+
+## Dispatch preparation
+
+`lb task dispatch-check LOG TASK [--live] [--json]` reports assignment revision,
+binding, matching seats, launcher builds, coordinator term, monitoring and ordered
+steps. Offline records cannot establish live identity. Explicit live checks are
+limited to authorized targets. A missing build, unresolved capacity or identity
+requires verification. Seatbelt availability alone proves neither wrapper use
+nor a neutral Codex turn or host identity. Keep host requests within their
+existing allowlist. Reconcile original unknown operations before any new action.
+No result grants execution, reserves capacity or substitutes for a fresh schedule.
+
+To check guidance isolation, use an independent active Run with a synchronized
+Task, confirmed route, ready observations and a verified assigned session.
+Keep guidance approval separate and omit the applicable `dispatch` grant.
+Expect `dispatch_authorization` in the preparation steps and exit 4 on the
+first business send with otherwise current inputs. Verify the operation
+journal is unchanged. A legacy signed hold is a separate gate and would
+obscure this check.
+
+## Record a card use
+
+`lb stack use CARD --log-id ID --status trial|verified --evidence TEXT --dry-run --json`
+previews a single registered use. Check the line diff and repeat with
+`--expect-preview TOKEN` instead of `--dry-run`. A changed preimage or busy
+writer refuses the operation. A fresh preview of identical evidence requires
+no write. Check `saved` and `sync_required` independently. Refresh stale outputs
+with `stack build`, then verify with `stack check`. After failure inspect the
+source and retry only the missing step.
+
+## Resume an instance
+
+`lb workflow instance-status NAME --log LOG --input-file FILE [--receipt-file FILE] --json`
+checks the workflow pair and the original publication against the requested
+date, working directories and rulings. Existing files are read only. Proposed
+paths alone cannot establish ownership. Confirm missing host evidence with the
+original adapter. Resolve edited companions and incomplete or conflicting Run
+membership before continuation. Use the original create and startup commands,
+then initialize once with both companions, identify missing tasks and explicitly
+sync changed documents. Repeat the query after each authorized action.
+
+## Activity overview
+
+`lb log overview LOG --input-file FILE --format json|mermaid|html|text`
+reads one reviewed JSON mapping with title, lang and ordered stages. Each
+stage supplies title, dependencies, activities and optional reviewed mermaid
+source. Each activity needs a globally unique case-insensitive ID, task ID,
+status, lane, action and evidence. Supply known endpoints as `from` and `to`.
+Missing endpoints get numbered notes. Preserve delivery Stage and task order.
+Use `--activity ID` for a direct lookup without invoking a renderer and
+`--width N` for terminal display columns.
+
+For diagrams set `LB_OVERVIEW_RUNTIME` to an approved absolute local directory
+containing the pinned dependencies described by the overview Skill.
+The CLI never installs packages. HTML reads the local Mermaid bundle in
+strict mode. Terminal rendering checks each Stage separately. Inspect JSON
+`stage_outcomes`, terminal labels or browser Stage outcomes for fallback.
+The original evidence remains readable if a renderer is unavailable.

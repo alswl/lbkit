@@ -6,6 +6,14 @@ description: "Return execution to Sailor when the human permits delegation or a 
 
 ## Read handback state safely
 
+Use `lb task ownership LOG TASK --json` before resuming. Match the effective
+release, operation and current recipient binding. Reuse matching runtime
+evidence in any arrival order. For record_consolidated_handoff, verify and
+record the four existing observations together through the normal guarded
+execution writer. Do not repeat the send. Keep Captain responsible until
+the record confirms transfer. Check each operation with `task execution-check`.
+A Task handback cannot change the Run coordinator or other Tasks.
+
 For local status and Logbook or Thinking structure, use
 `lb log context DOC --no-link-content --json` and
 `lb log check DOC --no-link-content --json` as applicable. Keep the option on

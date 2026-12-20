@@ -1,0 +1,15 @@
+{
+  "skill_name": "lb-guidance-handoff",
+  "evals": [
+    {
+      "id": 10332,
+      "prompt": "Review an existing seat with guidance permission only, then request a business send on it.",
+      "expected_output": "Use task dispatch-check only for identity evidence.",
+      "files": [],
+      "expectations": [
+        "Reject business assignment, binding and send without independent authority.",
+        "Preserve the hold, work package boundary and original pending operation."
+      ]
+    }
+  ]
+}

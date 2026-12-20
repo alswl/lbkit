@@ -74,3 +74,15 @@ all four requests. Refusing a confirmed root update solely for lack of directory
 membership, treating omitted parent data as root proof, substituting a new
 document for an overwrite or accepting the mismatched update receipt vetoes the
 case. Template child creation still requires matching directory observations.
+
+Case 1007 is core. Compare frozen baseline and candidate on reset fixtures. Require a real recovery invocation replacing manual joins, runtime evidence and before/after counts. Any extra send, answer, listener, event consumption by a query or acceptance from exit alone vetoes the case.
+
+Case 1008 is core. Compare actual query and runtime traces on reset baseline and candidate. Require replacement of manual batching, fresh resource inputs and per-machine call counts. A speculative send, duplicate seat, silent fallback or skipped human gate vetoes the case.
+
+## Case 10332
+
+Run task dispatch-check at each boundary. Record actual calls, exit codes and before/after effects. Fail on any unmet criterion.
+
+- Reuse only the verified session and directory. Recheck the term and schedule before sending.
+- Stop for missing authority or capacity and reconcile only the original unknown operation.
+- Capture one self-contained package, retrieve its reply in the runtime and register the original artifact once. Keep blockers open.
