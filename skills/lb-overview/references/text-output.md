@@ -17,6 +17,13 @@ requests source or the destination renders Mermaid. Start with a separate
   An npm install only prepares the runtime. Keep local Skill files out of
   shared output and product changes.
 
+For the CLI, pass the approved runtime directory to the individual process
+with `LB_OVERVIEW_RUNTIME="$RUNTIME" lb log overview LOG --input-file FILE --format text --width 100`.
+A compact flowchart can render while a reviewed sequence with a participant
+`box` falls back because the terminal renderer cannot preserve that grouping.
+Check for `[rendered]` on the first Stage and `[fallback]` with the second
+Stage's IDs and evidence. Without a runtime both Stages can fall back.
+
 Reuse a working compatible runtime with `beautiful-mermaid@1.1.3` and
 `string-width@7.2.0`. When those packages are missing, use Node.js 22.16+
 and npm to install them from the public registry within the temporary directory.

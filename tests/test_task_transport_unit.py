@@ -15,7 +15,12 @@ from logbook_cli.services import self_check
 from logbook_cli.services.readiness import unresolved_operation
 from logbook_cli.services.self_check import _live, check_recipient
 from logbook_cli.services.task_coordination import recipient_launcher_version
-from logbook_cli.services.transport import send, send_task, task_send_guard
+from logbook_cli.services.transport import (
+    BuildRefusal,
+    send,
+    send_task,
+    task_send_guard,
+)
 
 
 class TaskTransportTests(unittest.TestCase):
@@ -695,7 +700,7 @@ class TaskTransportTests(unittest.TestCase):
                 elif versions:
                     sender, recipient = versions
                     with self.assertRaisesRegex(
-                        LbError,
+                        BuildRefusal,
                         f"sender CLI {sender or 'unknown'}.*recipient CLI {recipient or 'unknown'}",
                     ):
                         send()

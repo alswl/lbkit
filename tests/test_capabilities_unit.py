@@ -61,3 +61,26 @@ class CapabilitiesTests(unittest.TestCase):
         value = diagnostic_result(ctx, Result({"locator": locator})).value
         self.assertEqual(value["locator"], locator)
         self.assertEqual(value["diagnostics"]["current"], locator)
+
+    def test_build_refusal_preserves_only_build_evidence(self):
+        from types import SimpleNamespace
+
+        from logbook_cli.bootstrap import CliIdentity
+        from logbook_cli.commands.common import diagnostic_result
+        from logbook_cli.services.common import Result
+        from logbook_cli.services.transport import BuildRefusal
+
+        sender = CliIdentity("1.2.3", "a" * 64)
+        ctx = SimpleNamespace(params={}, meta={})
+        for digest, expected in (("b" * 64, "build_mismatch"), (None, "build_unknown")):
+            with self.subTest(digest=digest):
+                recipient = CliIdentity(sender.version, digest)
+                error = BuildRefusal(sender, recipient)
+                result = diagnostic_result(ctx, Result({"error": "refused"}, error.code), error)
+                gap = result.value["diagnostics"]["refusal"]
+                self.assertEqual(result.code, 4)
+                self.assertEqual(gap["code"], expected)
+                self.assertEqual(gap["sender"], sender._asdict())
+                self.assertEqual(gap["recipient"], recipient._asdict())
+                self.assertFalse(gap["retry_safe"])
+                self.assertEqual(gap["next_action"], "verify_launcher_builds")

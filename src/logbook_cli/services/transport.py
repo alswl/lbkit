@@ -38,6 +38,23 @@ def legacy_binding_digest(binding):
     return legacy_digest(binding, fields)
 
 
+class BuildRefusal(LbError):
+    """Carry both inspected CLI identities across the diagnostic boundary."""
+
+    def __init__(self, sender, recipient):
+        self.sender = sender
+        self.recipient = recipient
+
+        def describe(identity):
+            return f"{identity.version or 'unknown'} (implementation {identity.implementation or 'unknown'})"
+
+        super().__init__(
+            f"Delegation blocked: sender CLI {describe(sender)}, "
+            f"recipient CLI {describe(recipient)}. Verify the bound launcher and CLI build.",
+            EXIT_REFUSED,
+        )
+
+
 def require_matching_versions(
     binding,
     expected_observation,
@@ -56,15 +73,7 @@ def require_matching_versions(
         ssh_target=ssh_target,
     )
     if not sender.version or not sender.implementation or sender != recipient:
-
-        def describe(identity):
-            return f"{identity.version or 'unknown'} (implementation {identity.implementation or 'unknown'})"
-
-        raise LbError(
-            f"Delegation blocked: sender CLI {describe(sender)}, "
-            f"recipient CLI {describe(recipient)}. Verify the bound launcher and CLI build.",
-            EXIT_REFUSED,
-        )
+        raise BuildRefusal(sender, recipient)
 
 
 def execution_skill_scope(doc, task, binding):

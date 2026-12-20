@@ -172,7 +172,24 @@ def query_error(error, *, scope=None, effects=None, unknown_delivery=False):
 
 def refusal(message, code):
     """Classify the refusal without forwarding private transport text."""
-    reason = message.lower().replace("_", " ")
+    from logbook_cli.services.transport import BuildRefusal
+
+    if isinstance(message, BuildRefusal):
+        sender, recipient = message.sender, message.recipient
+        known = all(v.version and v.implementation for v in (sender, recipient))
+        return {
+            **query_gap(
+                "build_mismatch" if known else "build_unknown",
+                "dispatch",
+                owner="Captain",
+                clear_when="Verify matching versions and implementations on both launchers.",
+                retry_safe=False,
+                next_action="verify_launcher_builds",
+            ),
+            "sender": sender._asdict(),
+            "recipient": recipient._asdict(),
+        }
+    reason = str(message).lower().replace("_", " ")
     if any(
         x in reason
         for x in (
@@ -328,7 +345,7 @@ def diagnostic_callback(callback):
         except (LbError, OSError) as exc:
             code = exc.code if isinstance(exc, LbError) else EXIT_PATH
             result = diagnostic_result(
-                ctx, Result({"error": "refused"}, code), str(exc)
+                ctx, Result({"error": "refused"}, code), exc
             )
             render(result, True)
             raise click.exceptions.Exit(code) from exc

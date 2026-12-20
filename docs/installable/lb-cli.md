@@ -1703,6 +1703,15 @@ It checks the existing listener lock and reads metadata for uniquely matching
 current configured sessions. A missing profile or identity mismatch never
 falls back to another machine. Offline cursors are historical.
 
+A missing pane leaves the session unknown. An explicit `exited` observation
+for a unique current monitored binding can yield `check_artifacts` when no
+reply or unresolved delivery takes precedence. To reproduce offline, use a
+fresh synthetic binding and configure its first monitoring target with
+`baseline` set to `{"state":"exited","observed_at":"2026-01-01T00:00:00Z"}`.
+Read `log recovery LOG --json` without `--live`. Expect `historical` as the
+session source. Never reset a known baseline or infer exit from a failed probe.
+Changed acceptance criteria require a separate `verify_criteria` check.
+
 An unknown dispatch blocks new sends across the Run. Inspect the original
 operation in `log execution context` and its runtime evidence before acting.
 Use `agent answer reconcile` for the original answer ID. Captain must retrieve
@@ -1824,6 +1833,14 @@ guards. A cached pass still needs live verification before business execution.
 Reconcile unresolved attempts first. Preserve history when recording corrected
 evidence, explicitly sync Thinking, then repeat the comparison.
 
+For a first business send, a failed launcher comparison exits 4 before
+intent or transport. With `--diagnostics --json`, inspect
+`diagnostics.refusal`. Its `sender` and `recipient` each carry `version` and
+`implementation`. A known difference gives `build_mismatch` even when versions
+match. Missing build evidence gives `build_unknown` with null unknown fields.
+Both require `verify_launcher_builds` and set `retry_safe` to false. Keep the
+finding scoped to dispatch. Assess takeover separately under its own grant.
+
 ## Task handback inspection
 
 `lb task ownership LOG TASK [--json]` separates execution responsibility from
@@ -1852,6 +1869,14 @@ requires verification. Seatbelt availability alone proves neither wrapper use
 nor a neutral Codex turn or host identity. Keep host requests within their
 existing allowlist. Reconcile original unknown operations before any new action.
 No result grants execution, reserves capacity or substitutes for a fresh schedule.
+
+To check guidance isolation, use an independent active Run with a synchronized
+Task, confirmed route, ready observations and a verified assigned session.
+Keep guidance approval separate and omit the applicable `dispatch` grant.
+Expect `dispatch_authorization` in the preparation steps and exit 4 on the
+first business send with otherwise current inputs. Verify the operation
+journal is unchanged. A legacy signed hold is a separate gate and would
+obscure this check.
 
 ## Record a card use
 

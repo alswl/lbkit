@@ -214,6 +214,11 @@ the test rerun command and any actual first action as distinct evidence. If
 delegation is blocked and Captain execution is authorized, check takeover
 readiness with the actual Captain identity and its own execution conditions.
 
+For `build_mismatch` or `build_unknown` in `diagnostics.refusal`, compare
+the sender and recipient version and implementation with each actual
+launcher. Report a dispatch gap and verify the builds before retrying.
+Do not request broader authority to resolve a build difference.
+
 Record task readiness in the bound Thinking document with
 `lb log record-readiness LOG --thinking PATH --input-file FILE --dry-run --json`.
 Review the proposed update before applying. Carry forward the recorded history
