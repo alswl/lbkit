@@ -344,6 +344,10 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
 def show(root, log, task_id):
     doc = read_document(root, log)
     _, value = unified.locate(doc.root, doc.path, required=True)
+    return show_snapshot(doc, value, task_id)
+
+
+def show_snapshot(doc, value, task_id):
     runtime = value["execution"]["tasks"].get(task_id, initial_runtime())
     try:
         task, _, item = lookup(doc, task_id)

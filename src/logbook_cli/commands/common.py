@@ -334,3 +334,17 @@ def diagnostic_callback(callback):
             raise click.exceptions.Exit(code) from exc
 
     return wrapped
+
+
+def run_query(service, root, log, json, **options):
+    from logbook_cli.document import EXIT_REFUSED, LbError
+
+    try:
+        value = service(resolve_root(root), log, **options)
+    except LbError as exc:
+        result = query_error(exc)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        result = query_error(LbError("read failed", EXIT_REFUSED))
+    else:
+        result = query_result(**value)
+    finish(result, json)

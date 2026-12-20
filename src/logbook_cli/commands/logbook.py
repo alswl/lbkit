@@ -14,6 +14,7 @@ from logbook_cli.commands.common import (
     finish,
     options,
     resolve_root,
+    run_query,
 )
 from logbook_cli.services import logbook
 
@@ -332,27 +333,12 @@ def takeover_start(
     )
 
 
-def _query(service, root, log, json, **options):
-    from logbook_cli.commands.common import query_error, query_result
-    from logbook_cli.document import EXIT_REFUSED, LbError
-
-    try:
-        value = service(resolve_root(root), log, **options)
-    except LbError as exc:
-        result = query_error(exc)
-    except (OSError, KeyError, TypeError, ValueError, AttributeError):
-        result = query_error(LbError("read failed", EXIT_REFUSED))
-    else:
-        result = query_result(**value)
-    finish(result, json)
-
-
 @click.command("recovery", help="Review interrupted work without consuming messages.")
 @options(ROOT, LOG, JSON, click.option("--live", is_flag=True, help="Check configured current sessions and the listener lock."))
 def recovery(root, log, json, live):
     from logbook_cli.services.recovery import recover_view
 
-    _query(recover_view, root, log, json, live=live)
+    run_query(recover_view, root, log, json, live=live)
 
 
 @click.command("schedule", help="Preview a route-ordered batch without reserving seats.")
@@ -361,7 +347,7 @@ def recovery(root, log, json, live):
 def schedule(root, log, json, resources, live):
     from logbook_cli.services.schedule import schedule_view
 
-    _query(schedule_view, root, log, json, resources=resources, live=live)
+    run_query(schedule_view, root, log, json, resources=resources, live=live)
 
 
 @click.command("capabilities", help="Describe layout support and version requirements.")
@@ -369,7 +355,7 @@ def schedule(root, log, json, resources, live):
 def capabilities(root, log, json, task_id):
     from logbook_cli.services.capabilities import capabilities as inspect_layout
 
-    _query(inspect_layout, root, log, json, task_id=task_id)
+    run_query(inspect_layout, root, log, json, task_id=task_id)
 
 
 @click.command("briefing", help="Summarize current delivery and recorded blockers offline.")
@@ -377,4 +363,4 @@ def capabilities(root, log, json, task_id):
 def briefing(root, log, json):
     from logbook_cli.services.briefing import briefing as summarize
 
-    _query(summarize, root, log, json)
+    run_query(summarize, root, log, json)

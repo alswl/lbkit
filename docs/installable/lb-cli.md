@@ -1754,3 +1754,27 @@ has no percentage. Delivery references and recorded versions do not prove
 acceptance. A null owner means no verified assignment. The next item follows
 document order and gives a check to perform, never authorization to dispatch.
 The command does not follow artifact links, synchronize, or query live seats.
+
+## Result registration recovery
+
+`lb task result-status LOG TASK --ref REF [--receipt-file FILE] [--json]`
+checks the exact artifact reference, projection, original source and completion
+separately. Review the first unsatisfied step. After saving, explicitly sync,
+register the verified original binding or attributed subject with a fresh
+execution version and decide completion independently. Sync again after
+completion. Legacy submissions retain record-result and accept. A conflict
+requires review and a distinct versioned reference, never source replacement.
+
+For a caller-retained failure, pass a redacted JSON object inside the root
+(up to 64 KiB). For example,
+
+```json
+{"scope":{"log_path":"docs/example.md","task_id":"A","run_id":"<run-id>","ref":"report.md"},
+ "step":"log sync-state","failure":"sync_failed","source":"lb"}
+```
+
+Use null for a legacy Run ID. Scope can include binding_id, version_ref and
+criteria_digest for comparison. Use the failed command name for step and a
+diagnostic code such as version_conflict for failure. Raw error text is refused.
+The record explains a prior failure only. It grants no permission and proves
+no successful effect. Absent history stays unknown.

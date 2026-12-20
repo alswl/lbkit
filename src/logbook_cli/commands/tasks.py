@@ -16,6 +16,7 @@ from logbook_cli.commands.common import (
     finish,
     options,
     resolve_root,
+    run_query,
 )
 from logbook_cli.commands.common import (
     DOCUMENT_TOKEN as TOKEN,
@@ -381,3 +382,12 @@ def selected_id(params):
         return next((k for k,(t,_,_) in bindings(doc).items() if t.line==item.line),None)
     except (LbError,OSError,ValueError):
         return None
+
+
+@task.command("result-status", help="Inspect remaining result registration steps.")
+@options(ROOT, LOG, click.argument("task_id"), click.option("--ref", required=True),
+         click.option("--receipt-file", metavar="FILE"), JSON)
+def result_status(root, log, task_id, ref, receipt_file, json):
+    from logbook_cli.services.result_status import result_status as inspect_result
+
+    run_query(inspect_result, root, log, json, task_id=task_id, ref=ref, receipt_file=receipt_file)
