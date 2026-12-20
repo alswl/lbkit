@@ -46,3 +46,18 @@ class CapabilitiesTests(unittest.TestCase):
             self.assertEqual(gap["code"], code)
             self.assertFalse(gap["retry_safe"])
             self.assertTrue(gap["clear_when"])
+
+    def test_diagnostics_keep_query_locator(self):
+        from types import SimpleNamespace
+
+        from logbook_cli.commands.common import diagnostic_result
+        from logbook_cli.services.common import Result
+
+        locator, _ = locate(self.doc(), "A")
+        ctx = SimpleNamespace(
+            command_path="lb log capabilities",
+            params={"log": "test.md", "task_id": "A"},
+        )
+        value = diagnostic_result(ctx, Result({"locator": locator})).value
+        self.assertEqual(value["locator"], locator)
+        self.assertEqual(value["diagnostics"]["current"], locator)

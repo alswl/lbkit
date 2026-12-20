@@ -261,7 +261,7 @@ def diagnostic_result(ctx, result, message=""):
         if isinstance(result.value, dict)
         else {"result": result.value}
     )
-    details = {"current": None, "preview": None}
+    details = {"current": value.get("locator"), "preview": None}
     args = ctx.params
     task_id = value.get("task_id") or args.get("task_id") or ctx.meta.get("target_id")
     if result.code:

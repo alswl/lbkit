@@ -123,7 +123,7 @@ def render_text(runtime, source):
         return None
     try:
         result = subprocess.run(
-            ["node", str(SCRIPTS / "render-text.mjs"), runtime, "/dev/stdin"],
+            ["node", str(SCRIPTS / "render-text.mjs"), runtime, "-"],
             input=source,
             capture_output=True,
             text=True,

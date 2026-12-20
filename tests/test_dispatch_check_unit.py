@@ -26,3 +26,15 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(
             preparation([], ["coordinator"], "reuse", True, True), ["coordinator"]
         )
+
+    def test_unknown_capacity_never_suggests_a_new_seat(self):
+        from logbook_cli.services.dispatch_check import capacity_gap
+
+        capacity = {"remaining": None, "unresolved": [], "occupied": {("server", "p")}}
+        self.assertEqual(capacity_gap(capacity, None), "verify_capacity")
+        self.assertIsNone(capacity_gap(capacity, ("server", "p")))
+        self.assertEqual(capacity_gap(capacity, ("server", "other")), "verify_binding")
+        capacity["remaining"] = 0
+        self.assertEqual(capacity_gap(capacity, None), "wait_for_capacity")
+        capacity["remaining"] = 1
+        self.assertIsNone(capacity_gap(capacity, None))

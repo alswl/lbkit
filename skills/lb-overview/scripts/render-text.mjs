@@ -50,7 +50,7 @@ try {
   if (!runtime || !input || extra.length) {
     throw new Error('Usage: node render-text.mjs RUNTIME DIAGRAM.mmd');
   }
-  const source = readFileSync(input, 'utf8');
+  const source = readFileSync(input === '-' ? 0 : input, 'utf8');
   const header = source.trimStart().split('\n', 1)[0].trim();
   if (!/^(?:(?:flowchart|graph)\s+(?:LR|TD|TB)\b|sequenceDiagram$)/.test(header)) {
     throw new Error('Expected a supported flowchart direction or sequence diagram');

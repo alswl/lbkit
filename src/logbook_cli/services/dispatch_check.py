@@ -27,6 +27,16 @@ def preparation(pending, blockers, seat, bound, monitored):
     ]
 
 
+def capacity_gap(capacity, existing):
+    if not capacity or capacity["unresolved"]:
+        return "verify_capacity"
+    if existing:
+        return None if existing in capacity["occupied"] else "verify_binding"
+    if capacity["remaining"] is None:
+        return "verify_capacity"
+    return "wait_for_capacity" if capacity["remaining"] <= 0 else None
+
+
 def dispatch_check(root, log, *, task_id, live=False):
     snapshot = query_snapshot(
         root, log, with_execution=True, with_monitoring=True, load_dependencies=True
@@ -94,14 +104,10 @@ def dispatch_check(root, log, *, task_id, live=False):
         capacity = herdr_capacity.schedule_capacity(
             doc.root, {place[:2]}, set(), live=True
         ).get(place[:2], {})
-        if not capacity or capacity["unresolved"]:
-            blockers.append("verify_capacity")
-        elif native:
-            if (place[1], native["pane_id"]) not in capacity["occupied"]:
-                blockers.append("verify_binding")
-        elif capacity["remaining"] == 0:
-            blockers.append("wait_for_capacity")
-        else:
+        gap = capacity_gap(capacity, (place[1], native["pane_id"]) if native else None)
+        if gap:
+            blockers.append(gap)
+        elif not native:
             seat = "new"
     checks = coordination.dispatch_launcher(
         binding, live=live and not pending and not blockers
