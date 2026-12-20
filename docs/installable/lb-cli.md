@@ -1663,3 +1663,20 @@ actor and operation with `task execution-check LOG TASK --actor captain
 --operation read --json`. The [Task execution authority contract](domain-commands.md#task-execution-authority)
 defines stable decisions, signed event inputs, and the execution version token
 required for authority records.
+
+## Interrupted work
+
+`lb log recovery LOG [--live] [--json]` reports Task locations, current and
+historical bindings, send outcomes, pending events, answer attempts, listener
+evidence, handoff status and the next check. Unmatched evidence stays in
+`unassigned`. The query does not consume events, read pane content, send,
+start listeners or synchronize state. Only use live mode for authorized targets.
+It checks the existing listener lock and reads metadata for uniquely matching
+current configured sessions. A missing profile or identity mismatch never
+falls back to another machine. Offline cursors are historical.
+
+An unknown dispatch blocks new sends across the Run. Inspect the original
+operation in `log execution context` and its runtime evidence before acting.
+Use `agent answer reconcile` for the original answer ID. Captain must retrieve
+messages in the runtime, verify authorship and current acceptance criteria,
+and review any changed authorization. A recovery result grants no authority.

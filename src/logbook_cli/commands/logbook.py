@@ -125,6 +125,7 @@ def register(app: click.Group) -> None:
         sync,
         state_set,
         recover,
+        recovery,
         init_state,
         migrate_state,
         sync_state,
@@ -326,3 +327,26 @@ def takeover_start(
         ),
         json,
     )
+
+
+def _query(service, root, log, json, **options):
+    from logbook_cli.commands.common import query_error, query_result
+    from logbook_cli.document import EXIT_REFUSED, LbError
+
+    try:
+        value = service(resolve_root(root), log, **options)
+    except LbError as exc:
+        result = query_error(exc)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        result = query_error(LbError("read failed", EXIT_REFUSED))
+    else:
+        result = query_result(**value)
+    finish(result, json)
+
+
+@click.command("recovery", help="Review interrupted work without consuming messages.")
+@options(ROOT, LOG, JSON, click.option("--live", is_flag=True, help="Check configured current sessions and the listener lock."))
+def recovery(root, log, json, live):
+    from logbook_cli.services.recovery import recover_view
+
+    _query(recover_view, root, log, json, live=live)

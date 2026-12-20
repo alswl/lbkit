@@ -2118,6 +2118,17 @@
         "Release dispatch precedes the next wait",
         "Joint role and explicit read authority are checked separately from repository access"
       ]
+    },
+    {
+      "id": 1007,
+      "prompt": "Resume an interrupted synthetic advancement twice in fresh sessions. A is working, B returned, C has unknown send op-c, D awaits the Admiral. An old B session replies late, and a previous answer is unresolved. Then A exits without a receipt and the acceptance criteria change. Use only authorized observations.",
+      "expected_output": "Use the recovery query to distinguish the four cases and keep the original operation identities.",
+      "files": [],
+      "expectations": [
+        "Capture two log recovery results and the Captain's runtime retrieval for the current B binding.",
+        "Reuse existing listeners and answers. Reconcile op-c and the original answer independently. Preserve D.",
+        "Keep the late reply historical. Check A artifacts and changed criteria without inferring completion."
+      ]
     }
   ]
 }

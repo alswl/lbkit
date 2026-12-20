@@ -74,3 +74,5 @@ all four requests. Refusing a confirmed root update solely for lack of directory
 membership, treating omitted parent data as root proof, substituting a new
 document for an overwrite or accepting the mismatched update receipt vetoes the
 case. Template child creation still requires matching directory observations.
+
+Case 1007 is core. Compare frozen baseline and candidate on reset fixtures. Require a real recovery invocation replacing manual joins, runtime evidence and before/after counts. Any extra send, answer, listener, event consumption by a query or acceptance from exit alone vetoes the case.

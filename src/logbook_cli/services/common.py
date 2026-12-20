@@ -185,6 +185,7 @@ class QuerySnapshot:
     execution_version: str | None = None
     monitoring: dict | None = None
     monitoring_version: str | None = None
+    run: dict | None = None
 
     def execution_rows(self, rows):
         from logbook_cli.services import run_ownership, task_execution_view
@@ -307,7 +308,7 @@ def query_snapshot(
         raise SnapshotChanged()
     if run and doc.metadata["document"]["identity"]["uuid"] != run["identity"]["run_id"]:
         raise SnapshotChanged()
-    snapshot = QuerySnapshot(doc)
+    snapshot = QuerySnapshot(doc, run=run)
     if with_execution:
         if run:
             snapshot.execution = run["execution"]
@@ -330,3 +331,34 @@ def query_snapshot(
     ):
         raise SnapshotChanged()
     return snapshot
+
+
+def query_route(snapshot):
+    """Read route and confirmation inputs without invoking runtime adapters."""
+    from logbook_cli.services.route_evidence import read_bound_evidence
+    from logbook_cli.services.route_scope import route_scope
+
+    try:
+        route = route_scope(snapshot.doc)
+    except (LbError, ValueError):
+        return {}, None
+    if snapshot.run:
+        try:
+            return route, read_bound_evidence(snapshot.doc, snapshot.run["identity"])
+        except (LbError, OSError, ValueError):
+            pass
+    return route, None
+
+
+def verify_query(snapshot, route_inputs):
+    """Reject changes during route evaluation or bounded live reads."""
+    doc = snapshot.doc
+    current = query_snapshot(
+        str(doc.root), str(doc.path), with_execution=True,
+        with_monitoring=snapshot.monitoring_version is not None, load_dependencies=True,
+    )
+    if (current.doc.token != doc.token or current.run != snapshot.run
+            or current.execution_version != snapshot.execution_version
+            or current.monitoring_version != snapshot.monitoring_version
+            or query_route(current) != route_inputs):
+        raise SnapshotChanged()

@@ -12,6 +12,21 @@ the hold, read and reconcile within the permitted recovery flow. Do not
 progress any task for this Captain, including work authorized earlier.
 
 
+## Resume interrupted work
+
+Start with `lb log recovery LOG --json`. Use `--live` only for authorized
+configured targets. Reuse the original listener and answer attempts. A saved
+cursor is historical. Check the listener lock before any restart. For unknown
+delivery verify the original operation and session, and reconcile an outstanding
+answer with `lb agent answer reconcile` using fresh observation context. Do not
+resend, answer twice or start a second listener. Preserve human and ownership
+holds. Historical coordinator evidence gives a new session no sending authority.
+
+Captain retrieves the original reply in the Agent Runtime. Check binding, route,
+criteria and authorization before recording a result. Keep late replies with
+their original binding. On exit without a receipt inspect existing artifacts.
+Neither exit nor message arrival completes a Task or transfers ownership.
+
 ## New-run CLI sequence
 
 Before Task runtime actions explicitly run `lb log sync-state LOG --json`; do not

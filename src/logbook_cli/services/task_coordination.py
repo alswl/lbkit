@@ -388,3 +388,36 @@ def inspect(root, log, task_id, binding_id):
         "observation": herdr.inspect(native),
         "sync_status": view["sync_status"],
     }
+
+
+def probe_session(native):
+    """Inspect metadata for a caller-admitted binding, never pane contents."""
+    from logbook_cli.adapters import herdr
+    from logbook_cli.wait_state import normalized
+
+    try:
+        pinned, _ = herdr.resolve_binding_scope(native)
+        machine, pane = pinned["machine"], pinned["pane_id"]
+        options = herdr.binding_server(pinned)
+        window = herdr.invoke(machine, "pane", "get", pane, **options)["result"]["pane"]
+        agent = herdr.invoke(machine, "agent", "get", pane, **options)["result"]["agent"]
+        observed = herdr.binding_observation(pinned, window, agent)
+        if observed["binding"] != pinned:
+            return "identity_changed"
+        return normalized(observed["state"])
+    except (LbError, OSError, KeyError, TypeError, AttributeError, ValueError):
+        return "unknown"
+
+
+def listener_status(doc):
+    from logbook_cli import observation
+
+    try:
+        with observation.listener_lock(doc, create=False):
+            return "free"
+    except LbError as exc:
+        if exc.message == "listener_busy: observation already has a listener":
+            return "held"
+    except OSError:
+        pass
+    return "unknown"
