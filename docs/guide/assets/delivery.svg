@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="649" viewBox="0 0 1000 649" role="img" aria-labelledby="title desc" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
-  <title id="title">Delivery and learning</title><desc id="desc">Create a logbook from a workflow, prepare, execute and verify. Rework failed checks. Approved lessons can improve future templates without changing existing projects.</desc>
+  <title id="title">Delivery and learning</title><desc id="desc">Create a logbook from a workflow, prepare, execute and verify. Rework failed checks or proceed to authorized rollout and verify service health. Approved lessons can improve future templates without changing existing projects.</desc>
   <defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1" fill="#dbe2e5"/></pattern></defs>
   <rect x="0" y="0" width="1000" height="649" rx="18" fill="#f8f8f5" stroke="none"/>
   <rect x="0" y="0" width="1000" height="649" rx="18" fill="url(#dots)" stroke="none"/>
@@ -41,11 +41,11 @@
   <text x="440" y="333" font-size="20" font-weight="700" text-anchor="start" fill="#185fc2">Verify</text>
   <text x="406" y="368" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Check the test evidence</text>
   <text x="406" y="399" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-push · lb-update</text>
-  <rect x="52" y="298" width="246" height="118" rx="14" fill="#fff4df" stroke="#cedbe5"/>
-  <path transform="translate(68 313) scale(1.000)" d="M4 22V3 M4 4h16l-4 5 4 5H4" fill="none" stroke="#995010" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-  <text x="102" y="333" font-size="20" font-weight="700" text-anchor="start" fill="#995010">Decision</text>
-  <text x="68" y="368" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Admiral decides on rollout</text>
-  <text x="68" y="399" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">Human approval</text>
+  <rect x="52" y="298" width="246" height="118" rx="14" fill="#e1f6ef" stroke="#cedbe5"/>
+  <path transform="translate(68 313) scale(1.000)" d="M4 22V3 M4 4h16l-4 5 4 5H4" fill="none" stroke="#00765f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="102" y="333" font-size="20" font-weight="700" text-anchor="start" fill="#00765f">Rollout</text>
+  <text x="68" y="368" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Deploy and verify health</text>
+  <text x="68" y="399" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-push · lb-update</text>
   <path d="M728 357H641" fill="none" stroke="#53718b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
   <path transform="translate(637 357) rotate(180)" d="M-9-5 0 0-9 5Z" fill="#53718b"/>
   <text x="682" y="342" font-size="16" font-weight="700" text-anchor="middle" fill="#465e74">Results</text>

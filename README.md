@@ -12,13 +12,13 @@ Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for h
 - **Captain (coordination agent)** — maintains goals/routes, dependencies, dispatch and progress; personally executes scoped difficult work through takeover
 - **Sailors (execution agents)** — accept self-contained instructions, perform implementation, investigation, testing or review, and return observations without Logbook access
 
-![A release workflow creates a project logbook. The Captain coordinates API, web and QA work across repositories. The Admiral owns rollout.](docs/guide/assets/overview.svg)
+![A release workflow creates a project logbook. The Captain coordinates API, web and QA work across repositories. Agents can roll out within their authorization. The Admiral intervenes only when needed.](docs/guide/assets/overview.svg)
 
 Captain checks completion against the agreed result and applicable executor evidence. Authorization boundaries and human checkpoints remain explicit: plans do not authorize execution, and agents cannot complete human-owned items. They can record when human review starts.
 
 Tasks support direct completion, visible pause/resume and blockers without a compulsory Run or result form. Replacing a Task archives its history and updates explicitly mapped dependencies atomically. Herdr provides verified session open/close and bounded multi-target waiting; runtime idle, exit or message delivery never completes a Task.
 
-**Example — releasing a service and its client.** The Admiral reserves the production rollout for human approval. The Captain records a compatibility check in the logbook and, once authorized, asks a Sailor to test the old client against the new service. If the check fails, the Captain records the blocker. After a fix, the Captain verifies the new results and leaves the rollout to the Admiral.
+**Example — releasing a service and its client.** With testing and rollout already authorized, the Captain coordinates the release across repositories. Sailors test the old client against the new service, fix any incompatibilities and rerun the checks. Once the Captain verifies the results, a Sailor deploys and reports service health. The Admiral steps in only when needed, for example if a fix would break compatibility beyond the agreed scope.
 
 ## Install
 
@@ -34,7 +34,7 @@ git submodule add https://github.com/alswl/lbkit.git .lbkit
 
 ## Skills
 
-![Create a logbook from a workflow, prepare, execute and verify. Rework failed checks. Approved lessons can improve future templates without changing existing projects.](docs/guide/assets/delivery.svg)
+![Create a logbook from a workflow, prepare, execute and verify. Rework failed checks or proceed to authorized rollout and verify service health. Approved lessons can improve future templates without changing existing projects.](docs/guide/assets/delivery.svg)
 
 | Skill | Role |
 |---|---|
