@@ -12,7 +12,7 @@ lbkit 提供可复用的 Logbook 协作技能、Markdown 契约和 `lb` 命令�
 - **Captain（协调智能体）** 维护目标、路线和依赖，分派任务、跟踪进度，必要时接管范围明确的难题。
 - **Sailors（执行智能体）** 根据完整的任务说明开展实现、调研、测试或评审，返回观察结果，无需访问 Logbook。
 
-![Admiral 确定目标，Captain 维护 Logbook 并向 Sailors 分派任务，Sailors 向 Captain 返回结果和证据。](docs/guide/assets/overview.svg)
+![用发布工作流创建项目日志。Captain 协调三个仓库中的接口、网页和测试任务，Admiral 负责生产发布。](docs/guide/assets/overview.zh-CN.svg)
 
 Captain 根据约定的验收标准和执行证据判断任务是否完成。制定计划不会自动授予执行权限。智能体可以记录人工评审已开始，但不能代替人完成归人负责的事项。
 
@@ -34,7 +34,7 @@ git submodule add https://github.com/alswl/lbkit.git .lbkit
 
 ## 技能
 
-![用旧客户端测试新服务。失败时记录阻塞，修复后复测。核验通过后由人决定是否上线。](docs/guide/assets/delivery.zh-CN.svg)
+![从工作流创建项目日志，准备、执行并验收。检查失败则返工。复盘经验经确认后可用于后续模板，不改写现有项目。](docs/guide/assets/delivery.zh-CN.svg)
 
 | 技能 | 用途 |
 |---|---|

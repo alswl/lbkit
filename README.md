@@ -12,7 +12,7 @@ Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for h
 - **Captain (coordination agent)** — maintains goals/routes, dependencies, dispatch and progress; personally executes scoped difficult work through takeover
 - **Sailors (execution agents)** — accept self-contained instructions, perform implementation, investigation, testing or review, and return observations without Logbook access
 
-![The Admiral sets goals, the Captain maintains the logbook, and Sailors return evidence to the Captain.](docs/guide/assets/overview.svg)
+![A release workflow creates a project logbook. The Captain coordinates API, web and QA work across repositories. The Admiral owns rollout.](docs/guide/assets/overview.svg)
 
 Captain checks completion against the agreed result and applicable executor evidence. Authorization boundaries and human checkpoints remain explicit: plans do not authorize execution, and agents cannot complete human-owned items. They can record when human review starts.
 
@@ -34,7 +34,7 @@ git submodule add https://github.com/alswl/lbkit.git .lbkit
 
 ## Skills
 
-![Check the old client against the new service. Record failures and retest after a fix. Verified results go to the human owner.](docs/guide/assets/delivery.svg)
+![Create a logbook from a workflow, prepare, execute and verify. Rework failed checks. Approved lessons can improve future templates without changing existing projects.](docs/guide/assets/delivery.svg)
 
 | Skill | Role |
 |---|---|

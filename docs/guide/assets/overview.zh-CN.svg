@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="568" viewBox="0 0 1000 568" role="img" aria-labelledby="title desc" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <title id="title">项目指挥台</title><desc id="desc">用发布工作流创建项目日志。Captain 协调三个仓库中的接口、网页和测试任务，Admiral 负责生产发布。</desc>
+  <defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1" fill="#dbe2e5"/></pattern></defs>
+  <rect x="0" y="0" width="1000" height="568" rx="18" fill="#f8f8f5" stroke="none"/>
+  <rect x="0" y="0" width="1000" height="568" rx="18" fill="url(#dots)" stroke="none"/>
+  <path fill="#122e48" d="M0 66V18Q0 0 18 0H982Q1000 0 1000 18V66Z"/>
+  <path transform="translate(26 17) scale(1.333)" d="M12 2a10 10 0 1 0 .01 0 M16.5 7.5l-3 6-6 3 3-6z M12 0v3 M12 21v3 M0 12h3 M21 12h3" fill="none" stroke="#70e3cf" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="73" y="43" font-size="26" font-weight="700" text-anchor="start" fill="#ffffff">项目指挥台</text>
+  <text x="970" y="41" font-size="17" font-weight="400" text-anchor="end" fill="#cce2f5">示例  /  服务端与客户端联合发布</text>
+  <rect x="26" y="91" width="310" height="96" rx="14" fill="#f2edff" stroke="#d1bff1"/>
+  <path transform="translate(46 108) scale(1.000)" d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5" fill="none" stroke="#6940ab" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="82" y="128" font-size="21" font-weight="700" text-anchor="start" fill="#6940ab">Workflow 工作流模板</text>
+  <text x="46" y="164" font-size="18" font-weight="400" text-anchor="start" fill="#122e48">联合发布 · 可复用的阶段定义</text>
+  <path d="M336 140H471" fill="none" stroke="#6940ab" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(475 140) rotate(0)" d="M-9-5 0 0-9 5Z" fill="#6940ab"/>
+  <text x="404" y="124" font-size="16" font-weight="400" text-anchor="middle" fill="#6940ab" font-family="Menlo, Consolas, monospace">lb-scaffold</text>
+  <rect x="478" y="91" width="496" height="96" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path transform="translate(498 108) scale(1.000)" d="M5 21V5Q5 2 8 2H20V18H8Q5 18 5 21Q5 23 8 23H20 M10 2V12l3-2 3 2V2" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="533" y="128" font-size="21" font-weight="700" text-anchor="start" fill="#122e48">Logbook 项目日志</text>
+  <text x="498" y="164" font-size="18" font-weight="400" text-anchor="start" fill="#122e48">发布 2.0   /   记录任务、依赖关系和验收证据</text>
+  <rect x="26" y="210" width="948" height="100" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path d="M108 248H500" fill="none" stroke="#00765f" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M500 248H892" fill="none" stroke="#99afc2" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6"/>
+  <rect x="92" y="232" width="32" height="32" rx="16" fill="#00765f" stroke="#00765f"/>
+  <path transform="translate(98 238) scale(0.833)" d="M3 12l6 6L21 6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="108" y="294" font-size="18" font-weight="700" text-anchor="middle" fill="#00765f">设计</text>
+  <rect x="288" y="232" width="32" height="32" rx="16" fill="#00765f" stroke="#00765f"/>
+  <path transform="translate(294 238) scale(0.833)" d="M3 12l6 6L21 6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="304" y="294" font-size="18" font-weight="700" text-anchor="middle" fill="#00765f">规划</text>
+  <rect x="477" y="225" width="46" height="46" rx="23" fill="#d6e8ff" stroke="none"/>
+  <rect x="484" y="232" width="32" height="32" rx="16" fill="#185fc2" stroke="#185fc2"/>
+  <rect x="494" y="242" width="12" height="12" rx="6" fill="#ffffff" stroke="none"/>
+  <text x="500" y="294" font-size="18" font-weight="700" text-anchor="middle" fill="#185fc2">开发 · 进行中</text>
+  <rect x="680" y="232" width="32" height="32" rx="16" fill="#ffffff" stroke="#465e74"/>
+  <path transform="translate(686 238) scale(0.833)" d="M12 2a10 10 0 1 0 .01 0 M12 6v6l4 2" fill="none" stroke="#465e74" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="696" y="294" font-size="18" font-weight="700" text-anchor="middle" fill="#465e74">验证</text>
+  <rect x="876" y="232" width="32" height="32" rx="16" fill="#ffedcd" stroke="#995010"/>
+  <path transform="translate(882 238) scale(0.833)" d="M4 22V3 M4 4h16l-4 5 4 5H4" fill="none" stroke="#995010" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="892" y="294" font-size="18" font-weight="700" text-anchor="middle" fill="#995010">上线 · Admiral</text>
+  <path d="M500 310V332" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(500 336) rotate(90)" d="M-9-5 0 0-9 5Z" fill="#185fc2"/>
+  <rect x="279" y="337" width="442" height="52" rx="26" fill="#122e48" stroke="none"/>
+  <path transform="translate(299 351) scale(1.000)" d="M12 2a10 10 0 1 0 .01 0 M16.5 7.5l-3 6-6 3 3-6z M12 0v3 M12 21v3 M0 12h3 M21 12h3" fill="none" stroke="#70e3cf" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="335" y="370" font-size="19" font-weight="700" text-anchor="start" fill="#ffffff">Captain   /   分派任务，核对结果</text>
+  <path d="M500 389V414M178 430V424Q178 414 188 414H812Q822 414 822 424V430" fill="none" stroke="#53718b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M178 414v23" fill="none" stroke="#53718b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(178 441) rotate(90)" d="M-9-5 0 0-9 5Z" fill="#53718b"/>
+  <rect x="26" y="442" width="304" height="106" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path transform="translate(42 457) scale(1.000)" d="M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18" fill="none" stroke="#00765f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="76" y="476" font-size="18" font-weight="700" text-anchor="start" fill="#122e48">Sailor 1 · 接口</text>
+  <rect x="230" y="455" width="84" height="28" rx="14" fill="#dbf5ec" stroke="none"/>
+  <text x="272" y="475" font-size="16" font-weight="700" text-anchor="middle" fill="#00765f">完成</text>
+  <text x="44" y="506" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">repo/api</text>
+  <text x="44" y="533" font-size="18" font-weight="400" text-anchor="start" fill="#122e48">服务端已更新</text>
+  <path d="M500 414v23" fill="none" stroke="#53718b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(500 441) rotate(90)" d="M-9-5 0 0-9 5Z" fill="#53718b"/>
+  <rect x="348" y="442" width="304" height="106" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path transform="translate(364 457) scale(1.000)" d="M2 4h20v16H2z M2 9h20 M6 6.5h.2 M9 6.5h.2" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="398" y="476" font-size="18" font-weight="700" text-anchor="start" fill="#122e48">Sailor 2 · 网页</text>
+  <rect x="552" y="455" width="84" height="28" rx="14" fill="#e2efff" stroke="none"/>
+  <text x="594" y="475" font-size="16" font-weight="700" text-anchor="middle" fill="#185fc2">执行中</text>
+  <text x="366" y="506" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">repo/web</text>
+  <text x="366" y="533" font-size="18" font-weight="400" text-anchor="start" fill="#122e48">正在适配客户端</text>
+  <path d="M822 414v23" fill="none" stroke="#53718b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(822 441) rotate(90)" d="M-9-5 0 0-9 5Z" fill="#53718b"/>
+  <rect x="670" y="442" width="304" height="106" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path transform="translate(686 457) scale(1.000)" d="M8 3h8 M10 3v7L3 20q-1 2 2 2h14q3 0 2-2l-7-10V3 M7 15h10" fill="none" stroke="#465e74" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="720" y="476" font-size="18" font-weight="700" text-anchor="start" fill="#122e48">Sailor 3 · 测试</text>
+  <rect x="874" y="455" width="84" height="28" rx="14" fill="#e8eef4" stroke="none"/>
+  <text x="916" y="475" font-size="16" font-weight="700" text-anchor="middle" fill="#465e74">等待中</text>
+  <text x="688" y="506" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">repo/qa</text>
+  <text x="688" y="533" font-size="18" font-weight="400" text-anchor="start" fill="#122e48">等待客户端构建完成</text>
+</svg>
