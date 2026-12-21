@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 462" width="960" height="462" role="img" aria-labelledby="title desc">
+  <title id="title">从发布计划到上线决策</title>
+  <desc id="desc">用旧客户端测试新服务。失败时记录阻塞，修复后复测。核验通过后由人决定是否上线。</desc>
+  <style>
+    text { font: 16px Arial, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #344960 }
+    .heading { font-size: 24px; font-weight: bold; fill: #152d43 }
+    .name { font-size: 20px; font-weight: bold; fill: #152d43 }
+    .skill { font: 15px Menlo, Consolas, monospace; fill: #23598b }
+    .edge { font-size: 15px; font-weight: bold }
+    .fail { fill: #9a4319 }
+    .pass { fill: #096854 }
+  </style>
+  <rect width="960" height="462" rx="16" fill="#f4f7fb"/>
+  <text class="heading" x="24" y="40">从发布计划到上线决策</text>
+  <text x="936" y="39" text-anchor="end">发布示例  /  已有技能</text>
+  <g fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#43658a" d="M273 156H348m-7-6 7 6-7 6 M607 156H682m-7-6 7 6-7 6"/>
+    <path stroke="#ad521e" d="M724 226v22q0 12-12 12H570q-12 0-12 12v19m-6-7 6 7 6-7 M386 296v-64m-6 7 6-7 6 7"/>
+    <path stroke="#087665" d="M810 226v65m-6-7 6 7 6-7"/>
+  </g>
+  <g text-anchor="middle">
+    <text class="edge" x="310" y="143">授权</text>
+    <text class="edge" x="644" y="143">结果</text>
+    <text class="edge fail" x="636" y="251">检查失败</text>
+    <text class="edge fail" x="467" y="264">修复后复测</text>
+    <text class="edge pass" x="868" y="263">核验通过</text>
+  </g>
+  <g transform="translate(24 64)">
+    <rect width="244" height="162" rx="12" fill="#ffffff" stroke="#ccdaea" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M6 3h13v19H3V3h3 M8 2h6v4H8z M7 11h8 M7 16h6" fill="none" stroke="#226198" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">制定计划</text>
+    <text x="18" y="66">明确兼容性验收标准。</text>
+    <text x="18" y="89">将生产发布指定给</text>
+    <text x="18" y="112">人类负责人。</text>
+    <text class="skill" x="18" y="143">lb-plan</text>
+  </g>
+  <g transform="translate(358 64)">
+    <rect width="244" height="162" rx="12" fill="#ffffff" stroke="#ccdaea" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M2 4h21v17H2z M6 9l4 4-4 4 M13 17h5" fill="none" stroke="#226198" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">准备与执行</text>
+    <text x="18" y="66">检查执行前提。</text>
+    <text x="18" y="89">请 Sailor 用旧版客户端</text>
+    <text x="18" y="112">测试新版服务端。</text>
+    <text class="skill" x="18" y="143">lb-preflight · lb-push</text>
+  </g>
+  <g transform="translate(692 64)">
+    <rect width="244" height="162" rx="12" fill="#ffffff" stroke="#ccdaea" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M16 16l6 6 M6 10l3 3 5-6" fill="none" stroke="#226198" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">核验结果</text>
+    <text x="18" y="66">Captain 对照验收标准，</text>
+    <text x="18" y="89">核对 Sailor 返回的</text>
+    <text x="18" y="112">测试证据。</text>
+    <text class="skill" x="18" y="143">lb-push · lb-update</text>
+  </g>
+  <g transform="translate(24 296)">
+    <rect width="578" height="144" rx="12" fill="#fff4e8" stroke="#eac29e" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M12 2L1 22h22z M12 9v5 M12 18v.3" fill="none" stroke="#ad521e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">记录阻塞并恢复执行</text>
+    <text x="18" y="66">将失败的检查记录在原任务中。修复就绪且获准继续后，</text>
+    <text x="18" y="89">重新验证兼容性，再决定是否推进。</text>
+    <text class="skill" x="18" y="125">lb-update · lb-status · lb-push</text>
+  </g>
+  <g transform="translate(692 296)">
+    <rect width="244" height="144" rx="12" fill="#e1f6ef" stroke="#9acfc3" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M5 22V2 M5 3h15l-4 5 4 5H5" fill="none" stroke="#087665" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">人工决策</text>
+    <text x="18" y="66">Admiral 查看验收证据，</text>
+    <text x="18" y="89">决定是否发布到</text>
+    <text x="18" y="112">生产环境。</text>
+  </g>
+</svg>

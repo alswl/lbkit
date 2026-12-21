@@ -34,6 +34,8 @@ git submodule add https://github.com/alswl/lbkit.git .lbkit
 
 ## 技能
 
+![用旧客户端测试新服务。失败时记录阻塞，修复后复测。核验通过后由人决定是否上线。](docs/guide/assets/delivery.zh-CN.svg)
+
 | 技能 | 用途 |
 |---|---|
 | [lb-init](skills/lb-init/SKILL.md) | 安装或刷新 lbkit，维护宿主仓库配置和可复用的技能组合 |

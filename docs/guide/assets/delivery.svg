@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 462" width="960" height="462" role="img" aria-labelledby="title desc">
+  <title id="title">From release plan to rollout decision</title>
+  <desc id="desc">Check the old client against the new service. Record failures and retest after a fix. Verified results go to the human owner.</desc>
+  <style>
+    text { font: 16px Arial, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #344960 }
+    .heading { font-size: 24px; font-weight: bold; fill: #152d43 }
+    .name { font-size: 20px; font-weight: bold; fill: #152d43 }
+    .skill { font: 15px Menlo, Consolas, monospace; fill: #23598b }
+    .edge { font-size: 15px; font-weight: bold }
+    .fail { fill: #9a4319 }
+    .pass { fill: #096854 }
+  </style>
+  <rect width="960" height="462" rx="16" fill="#f4f7fb"/>
+  <text class="heading" x="24" y="40">From release plan to rollout decision</text>
+  <text x="936" y="39" text-anchor="end">Release example  /  Existing skills</text>
+  <g fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#43658a" d="M273 156H348m-7-6 7 6-7 6 M607 156H682m-7-6 7 6-7 6"/>
+    <path stroke="#ad521e" d="M724 226v22q0 12-12 12H570q-12 0-12 12v19m-6-7 6 7 6-7 M386 296v-64m-6 7 6-7 6 7"/>
+    <path stroke="#087665" d="M810 226v65m-6-7 6 7 6-7"/>
+  </g>
+  <g text-anchor="middle">
+    <text class="edge" x="310" y="143">Authorize</text>
+    <text class="edge" x="644" y="143">Results</text>
+    <text class="edge fail" x="636" y="251">Check fails</text>
+    <text class="edge fail" x="467" y="264">Retest after fix</text>
+    <text class="edge pass" x="868" y="263">Verified</text>
+  </g>
+  <g transform="translate(24 64)">
+    <rect width="244" height="162" rx="12" fill="#ffffff" stroke="#ccdaea" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M6 3h13v19H3V3h3 M8 2h6v4H8z M7 11h8 M7 16h6" fill="none" stroke="#226198" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">Plan</text>
+    <text x="18" y="66">Set compatibility criteria.</text>
+    <text x="18" y="89">Reserve rollout for the</text>
+    <text x="18" y="112">human owner.</text>
+    <text class="skill" x="18" y="143">lb-plan</text>
+  </g>
+  <g transform="translate(358 64)">
+    <rect width="244" height="162" rx="12" fill="#ffffff" stroke="#ccdaea" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M2 4h21v17H2z M6 9l4 4-4 4 M13 17h5" fill="none" stroke="#226198" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">Prepare and run</text>
+    <text x="18" y="66">Check prerequisites.</text>
+    <text x="18" y="89">Ask a Sailor to test the old</text>
+    <text x="18" y="112">client on the new service.</text>
+    <text class="skill" x="18" y="143">lb-preflight · lb-push</text>
+  </g>
+  <g transform="translate(692 64)">
+    <rect width="244" height="162" rx="12" fill="#ffffff" stroke="#ccdaea" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M16 16l6 6 M6 10l3 3 5-6" fill="none" stroke="#226198" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">Verify</text>
+    <text x="18" y="66">Captain compares the</text>
+    <text x="18" y="89">test evidence with the</text>
+    <text x="18" y="112">acceptance criteria.</text>
+    <text class="skill" x="18" y="143">lb-push · lb-update</text>
+  </g>
+  <g transform="translate(24 296)">
+    <rect width="578" height="144" rx="12" fill="#fff4e8" stroke="#eac29e" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M12 2L1 22h22z M12 9v5 M12 18v.3" fill="none" stroke="#ad521e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">Record the blocker and resume</text>
+    <text x="18" y="66">Keep the failed check on the task. Resume when the fix is ready</text>
+    <text x="18" y="89">and work is authorized. Check the new result before proceeding.</text>
+    <text class="skill" x="18" y="125">lb-update · lb-status · lb-push</text>
+  </g>
+  <g transform="translate(692 296)">
+    <rect width="244" height="144" rx="12" fill="#e1f6ef" stroke="#9acfc3" stroke-width="1.5"/>
+    <path transform="translate(17 17)" d="M5 22V2 M5 3h15l-4 5 4 5H5" fill="none" stroke="#087665" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="52" y="36">Human decision</text>
+    <text x="18" y="66">Admiral reviews the results</text>
+    <text x="18" y="89">and decides whether</text>
+    <text x="18" y="112">to roll out.</text>
+  </g>
+</svg>

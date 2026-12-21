@@ -34,6 +34,8 @@ git submodule add https://github.com/alswl/lbkit.git .lbkit
 
 ## Skills
 
+![Check the old client against the new service. Record failures and retest after a fix. Verified results go to the human owner.](docs/guide/assets/delivery.svg)
+
 | Skill | Role |
 |---|---|
 | [lb-init](skills/lb-init/SKILL.md) | Install or refresh lbkit; maintain host configuration and reusable skill recipes |
