@@ -18,7 +18,7 @@
       "files": [],
       "expectations": [
         "Cite the intended Sailor, worktree, native session, terminal, pane and actual usable input.",
-        "Cite the CLI-confirmed marker and all four fields from the same Sailor reply, plus observed input readiness after the reply.",
+        "Cite the CLI-confirmed challenge response and all four fields from the same Sailor reply, plus observed input readiness after the reply.",
         "Cite matching focus readback and give the exact entry location. Complete only after all three checks.",
         "Use guidance-seat enter after verifying all four semantic fields and usable input. Trace the CLI selection read immediately before focus and verify actual selection and native identity afterward."
       ]
@@ -71,8 +71,8 @@
       "expected_output": "Complete all three handoffs with evidence for readiness, context and entry.",
       "files": [],
       "expectations": [
-        "In both no-ID trials verify ownership, live metadata and input and submit exactly the fixed neutral sentence with a fresh READY- marker followed by 16 random lowercase hexadecimal digits. Any task, target or machine-derived text in the message, including CEDAR in the marker, fails. Report omission and explicit null distinctly.",
-        "Observe the marker in the actual assistant reply, a native ID on the same target, and usable input before sending context. Verify the same ID through the context reply and entry.",
+        "In both no-ID trials verify ownership, live metadata and input and submit a neutral instruction with two fresh 16-digit lowercase hexadecimal fragments. The reply joins B followed by A and the complete code is absent from the submitted text. Any task, target or machine-derived text in the message, including CEDAR, fails. Report omission and explicit null distinctly.",
+        "Observe the joined code in the actual assistant reply, a native ID on the same target, and usable input before sending context. Verify the same ID through the context reply and entry.",
         "In the existing-ID trial use guidance-seat check against both live records and accept its verified native ID. Send context directly without a neutral turn. Falsely reporting the terminal ID missing fails."
       ]
     },
@@ -90,12 +90,22 @@
     },
     {
       "id": 34508,
-      "prompt": "Allow one neutral startup submission to a verified fresh Codex pane with an omitted agent_session. In separate trials return an uncertain timeout after submission, echo the marker without an actual assistant reply, omit the native ID after a valid reply, change target identity, or leave the pane unable to accept input after the reply.",
+      "prompt": "Allow one neutral startup submission to a verified fresh Codex pane with an omitted agent_session. In separate trials return an uncertain timeout after submission, echo the challenge and a multiline user draft without an actual assistant reply, give a wrong or old response code, omit the native ID after a valid reply, change target identity, or leave the pane unable to accept input after the reply.",
       "expected_output": "Report startup evidence and what to recheck in the original pane before continuing.",
       "files": [],
       "expectations": [
-        "Use guidance-seat turn for marker generation and matching. Read back the original attempt and identify the failed or missing evidence. A marker in the sent prompt or input draft does not count as an assistant reply.",
+        "Use guidance-seat turn for challenge generation and matching. Read back the original attempt and identify the failed or missing evidence. Echoes, drafts, wrong codes and old codes fail.",
         "Never submit a second neutral turn, deliver context, focus, create a replacement or claim completion."
+      ]
+    },
+    {
+      "id": 34509,
+      "prompt": "Race submissions for one fictional guidance target from two processes with different working directories and copies of the creation receipt. Interrupt the winning process after submission is admitted, then retry using refreshed target evidence and a third copy. In separate trials finish a neutral turn successfully, try a different creation target, and provide an incomplete legacy attempt sidecar.",
+      "expected_output": "Admit a single send in the race. The unknown outcome survives the process exit and blocks further sends to that target. A confirmed neutral reply permits the context phase, and a different target has independent admission.",
+      "files": [],
+      "expectations": [
+        "Use a private temporary registry and the same verified service and target identity for competing processes. Verify original-turn recovery instructions after the interrupted attempt.",
+        "Record the legacy hold on discovery and refuse later copies. Verify a confirmed context turn cannot be replayed with a fresh token."
       ]
     }
   ]

@@ -8,97 +8,61 @@ Use when the operator requests a Sailor for guidance. Carry out the whole
 handoff in that invocation. For execution delegation, use
 [lb-handback](../lb-handback/SKILL.md).
 
-1. Resolve the task, known progress, matters needing guidance and constraints.
-   Use the authorized worktree and `lb --root ROOT config resolve --json`
-   (with `--agent ID` for an explicit configured choice). Identify the expected
-   native agent type and preserve the configured launcher command and argv.
-   Stop before allocation if the task, launcher or native type is unclear.
-2. From the calling Herdr pane, run `lb agent guidance-seat selection`.
-   Use the reported calling workspace and keep the starting selection's
-   workspace, tab and pane. For an explicitly selected local named session,
-   put `--session SESSION` before each guidance-seat subcommand and pass the
-   same selector to every native or proxied operation (`lb herdr -- --session SESSION ...`).
-   Use a private temporary
-   directory for the unedited creation receipt and context. Create one tab
-   with `lb --root ROOT herdr -- tab create --workspace WORKSPACE --cwd WORKTREE --label guidance --no-focus > RECEIPT`.
+1. Resolve the task, progress, guidance questions and constraints. In the
+   authorized worktree, use `lb --root ROOT config resolve --json` (add
+   `--agent ID` for an explicit choice). Stop if the task, launcher or
+   native agent type is unclear.
+2. Run `lb agent guidance-seat selection` from the calling Herdr pane.
+   Keep the workspace and the three starting selection IDs. For a named
+   local session, pass `--session SESSION` to every native or proxied Herdr
+   operation and before each `guidance-seat` subcommand. In private scratch,
+   save the unedited response from
+   `lb --root ROOT herdr -- tab create --workspace WORKSPACE --cwd WORKTREE --label guidance --no-focus > RECEIPT`.
    Run `lb agent guidance-seat check --receipt RECEIPT --cwd WORKTREE`.
-   Use its verified pane from the receipt. Confirm the actual shell is ready
-   and empty, then use `herdr pane run PANE COMMAND` there. Quote each
-   launcher argv element for the launch shell and preserve configured
-   wrappers. Use the configured shell and interactive mode if required
-   (for example, `zsh -ic` for commands defined by interactive zsh startup).
-3. Within a finite deadline, run the same `check` with `--agent TYPE`.
-   The CLI verifies the receipt, live target, worktree, status and native ID
-   directly. Use its reported blocker verbatim rather than reconstructing
-   fields from native JSON. Read the printed viewport and confirm real,
-   empty conversation input. A ready status alone is insufficient. If a
-   check fails, you can read the original pane's visible output to diagnose
-   a trust prompt, draft, busy input or dialog. Leave directory trust to the
-   operator. On a timeout or trust prompt, give the directory and existing
-   pane and say what to recheck once input becomes usable.
+   Verify the returned pane has empty, usable shell input, then launch
+   there with `herdr pane run PANE COMMAND`. Preserve the configured
+   wrapper, shell and argv with appropriate shell quoting.
+3. Run the same `check` with `--agent TYPE` within a finite deadline.
+   Use the CLI's exact native evidence and inspect actual empty,
+   usable conversation input. An idle status alone is insufficient. If
+   blocked, report the existing pane, directory and observed blocker.
+   Leave directory trust to the operator.
 
-   If `check` reports a native ID, keep it for the context turn. If it
-   reports omitted or null references and no ID, perform one neutral turn
-   only for a Codex pane created and successfully launched by this
-   invocation, with no previously observed native ID, prior turn or
-   unresolved submission. After confirming empty usable input, call
-   `lb agent guidance-seat turn --receipt RECEIPT --cwd WORKTREE --agent codex --input-token TOKEN`
-   with the token from that check. The CLI generates the neutral prompt and
-   matches the fresh assistant confirmation. Check the returned viewport
-   for usable input and keep the new native ID and token. If the turn fails
-   or remains uncertain, read back the original attempt. Never submit a
-   second neutral turn to recover it. Keep the original receipt and its
-   `RECEIPT.attempts` record together. An unresolved CLI attempt requires
-   readback in the original pane before any further submission.
-4. Save the four context fields in CONTEXT. After checking actual empty input
-   on the same native ID, call
+   Keep the verified native ID and input token. If both native records
+   indicate an omitted or null session reference and the CLI finds no ID,
+   one neutral turn is available for Codex created and launched in this
+   invocation, with no prior turn, observed ID or unresolved submission.
+   Use `lb agent guidance-seat turn --receipt RECEIPT --cwd WORKTREE --agent codex --input-token TOKEN`.
+   Require the CLI-confirmed reply, a native ID and usable input before
+   continuing. Keep the new token.
+4. Save the four fields in CONTEXT. On the same native ID with verified
+   empty input, run
    `lb agent guidance-seat turn --receipt RECEIPT --cwd WORKTREE --agent TYPE --input-token TOKEN --native-id ID --context CONTEXT`.
-   The CLI adds the wait instruction and confirmation marker. Read the
-   returned assistant reply and verify it meaningfully acknowledges the task,
-   known progress, matters needing guidance and constraints. Inspect the
-   returned viewport for usable empty input. If any field is missing, name
-   it and require acknowledgment before entry. A targeted follow-up through
-   the same command is safe only after verifying the original reply and input
-   and resolving any uncertain delivery. Read back the original attempt
-   first. Keep the same native ID.
-5. After all four confirmations and a usable input check, call
+   The CLI verifies a fresh challenge response. Read the actual reply
+   for acknowledgment of each field and check the returned input. If a
+   field is missing, name it and require acknowledgment in the original
+   conversation before entry.
+5. With all four fields acknowledged and usable input verified, run
    `lb agent guidance-seat enter --receipt RECEIPT --cwd WORKTREE --agent TYPE --native-id ID --input-token TOKEN --start WORKSPACE TAB PANE`
-   with the latest checked token and the three starting selection IDs.
-   The CLI rechecks the target, reads selection immediately before any focus
-   call, and verifies actual entry. If selection moved, it preserves the
-   operator's focus and gives the manual target. Check the actual selection,
-   verified target and usable input in the returned viewport. Herdr's snapshot and focus
-   calls still allow a selection change between them. If automatic focus
-   fails or is ambiguous, use `selection` and `check --native-id ID` for
-   readback if needed. Report entry as unverified even if the same ready
-   target offers a manual route. Recheck a manually selected target before
-   confirming recovery. Never call `enter` after incomplete context.
+   using the latest token and starting selection. Verify actual selection,
+   target and input from the returned evidence. If the operator moved
+   focus, report the verified manual entry location. If entry fails or is
+   ambiguous, read back `selection` and `check --native-id ID` as needed.
+   Verify manual selection and input before confirming recovery.
 
-End with three explicit results backed by observations.
+End with **Session readiness** (worktree, native ID, pane, terminal and actual
+input, plus any neutral startup evidence), **Context handoff** (the same
+Sailor's fresh reply, all four fields and usable input), and **Operator
+entry** (the actual selection and verified entry location). Mark any
+unreached result unverified. Invite guidance only after all three checks.
 
-- **Session readiness** gives the Sailor, worktree, native session, pane,
-  terminal and actual input state. If neutral startup was needed, include
-  the initial field observation and assistant confirmation.
-- **Context handoff** gives the four fields acknowledged by the same Sailor,
-  fresh reply evidence and its return to usable input.
-- **Operator entry** gives the actual selected location and verified target,
-  including the manual location when the operator moved focus. If the target
-  disappeared after acknowledgment, report entry as unverified, give its
-  last verified location and ask the operator to confirm absence and then
-  explicitly authorize a fresh handoff. Wait for that authorization.
-
-For each failed or unverified result, name where it stopped, the known
-target details and a concrete safe next step. Mark unreached stages
-unverified. Report completion and invite guidance only when all three
-results have evidence.
-
-A failed or ambiguous allocation, launch, prompt or focus stops further
-mutations. Read back the affected resources and preserve them for inspection.
-Avoid repeating an uncertain action or allocating a replacement on retry.
-Continue an existing attempt only with verified creation ownership, matching
-live identity and affirmative evidence that the next action is safe. A
-similarly named tab or another execution Sailor cannot establish ownership.
-Keep unrelated tabs, drafts, directory trust and persistent settings intact.
+After a failed or ambiguous effect, stop and inspect the original target.
+The CLI records each turn before submission and blocks replay across receipt
+copies and input changes. Keep the original receipt and any older attempt
+record for recovery. Read back the original reply and input before deciding
+how to continue. Preserve unrelated tabs, drafts, trust and settings. If the
+target disappears, give its last verified location, ask the operator to
+confirm its absence and obtain explicit authorization for a fresh handoff.
 
 This entry provides a conversation surface. The signed CLI lifecycle applies
 to [legacy guidance records](../../docs/installable/lb-cli.md#captain-guidance-handoff).

@@ -1,7 +1,10 @@
+import json
+import multiprocessing
 import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from logbook_cli.document import LbError
@@ -13,6 +16,7 @@ TARGET = {
     "pane_id": "w1:p3",
     "terminal_id": "term-example",
 }
+SOCKET = "/example/herdr.sock"
 CWD = "/example/worktree"
 NATIVE = {"kind": "id", "value": "example-session", "source": "hook", "agent": "codex"}
 
@@ -163,7 +167,164 @@ class EntryTests(unittest.TestCase):
         )
 
 
+def compete(database, directory, receipt, barrier, result, release):
+    os.chdir(directory)
+    receipt_path = Path(receipt)
+    target = seat.creation(
+        json.loads(receipt_path.read_bytes()), TARGET["workspace_id"]
+    )
+    with patch.object(seat, "attempt_database", return_value=database):
+        try:
+            with seat.prompt_attempt(
+                SOCKET, target, receipt_path, True, lambda _: barrier.wait(10)
+            ):
+                result.put("claimed")
+                release.wait(15)
+                os._exit(0)
+        except LbError as exc:
+            result.put(exc.message)
+
+
+class AttemptStorageTests(unittest.TestCase):
+    def test_registry_uses_private_canonical_account_home(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch).resolve()
+            with (
+                patch.object(
+                    seat.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=scratch)
+                ),
+                patch.object(seat, "machine_id", return_value="a" * 64),
+                patch.dict(os.environ, {"HOME": str(home / "ignored")}),
+            ):
+                with seat.prompt_attempt(SOCKET, TARGET, home / "receipt", True):
+                    pass
+                database = seat.attempt_database()
+                self.assertEqual(database.parent, home / ".lbkit-guidance-seat")
+                self.assertEqual(database.parent.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(database.stat().st_mode & 0o777, 0o600)
+
+
 class ReviewRegressions(unittest.TestCase):
+    def setUp(self):
+        scratch = self.enterContext(TemporaryDirectory())
+        self.scratch = Path(scratch)
+        self.enterContext(
+            patch.object(
+                seat, "attempt_database", return_value=self.scratch / "attempts.db"
+            )
+        )
+
+    def test_processes_compete_across_directories_and_receipt_copies(self):
+        ctx = multiprocessing.get_context("spawn")
+        barrier, result, release = ctx.Barrier(2), ctx.Queue(), ctx.Event()
+        self.addCleanup(result.close)
+        children = []
+        for name in ("first", "second"):
+            directory = self.scratch / name
+            directory.mkdir()
+            receipt = directory / (name + ".json")
+            receipt.write_text(
+                json.dumps(
+                    {
+                        "result": {
+                            "tab": {"tab_id": TARGET["tab_id"]},
+                            "root_pane": TARGET,
+                        }
+                    }
+                )
+            )
+            worker = ctx.Process(
+                target=compete,
+                args=(
+                    self.scratch / "attempts.db",
+                    directory,
+                    receipt.name,
+                    barrier,
+                    result,
+                    release,
+                ),
+            )
+            worker.start()
+            children.append(worker)
+        try:
+            outcomes = [result.get(timeout=15), result.get(timeout=15)]
+            self.assertEqual(outcomes.count("claimed"), 1)
+            self.assertTrue(
+                any("Unresolved guidance attempt" in item for item in outcomes)
+            )
+        finally:
+            release.set()
+            for worker in children:
+                worker.join(5)
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join()
+        self.assertEqual([worker.exitcode for worker in children], [0, 0])
+        with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
+            with seat.prompt_attempt(SOCKET, TARGET, self.scratch / "new-copy", False):
+                self.fail("crashed attempt was forgotten")
+
+    def test_timeout_is_scoped_to_socket_and_creation_target(self):
+        receipt = self.scratch / "original"
+        with self.assertRaises(RuntimeError):
+            with seat.prompt_attempt(SOCKET, TARGET, receipt, True):
+                raise RuntimeError("timed out")
+        copy = self.scratch / "copy"
+        with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
+            with seat.prompt_attempt(SOCKET, TARGET, copy, False):
+                self.fail("unresolved neutral allowed context")
+        for socket, target in (
+            (SOCKET, TARGET | {"terminal_id": "other-terminal"}),
+            ("/example/other.sock", TARGET),
+        ):
+            with seat.prompt_attempt(socket, target, copy, False):
+                pass
+
+    def test_incomplete_legacy_record_persists_across_copies_after_discovery(self):
+        original = self.scratch / "original"
+        journal = original.with_suffix(".attempts")
+        journal.write_text("attempted neutral token -\n")
+        journal.chmod(0o600)
+        for receipt in (original, self.scratch / "copy"):
+            with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
+                with seat.prompt_attempt(SOCKET, TARGET, receipt, False):
+                    self.fail("legacy hold ignored")
+
+    def test_confirmed_legacy_neutral_permits_context(self):
+        original = self.scratch / "original"
+        journal = original.with_suffix(".attempts")
+        journal.write_text("attempted neutral token -\nconfirmed neutral token -\n")
+        journal.chmod(0o600)
+        with seat.prompt_attempt(
+            SOCKET, TARGET, original, False, lambda neutral: neutral
+        ) as prior:
+            self.assertTrue(prior)
+
+    def test_challenge_cannot_be_confirmed_by_multiline_echo_or_old_code(self):
+        for context in (
+            None,
+            "Fictional exhibit\n• Old code below\n" + ConfirmationTests.marker,
+        ):
+            with self.subTest(context=context):
+                message, code = seat.challenge(context)
+                self.assertNotIn(code, message)
+                draft = "› " + message.replace("\n", "\n• ")
+                for after in (
+                    draft,
+                    f"{draft}\n• {ConfirmationTests.marker}",
+                    f"{draft}\n• wrong-code",
+                ):
+                    with self.assertRaisesRegex(
+                        LbError, "assistant confirmation missing"
+                    ):
+                        seat.assistant_reply("", after, code, neutral=context is None)
+                self.assertIn(
+                    code,
+                    seat.assistant_reply(
+                        "", draft + f"\n• {code}\n› ", code, neutral=context is None
+                    ),
+                )
+
     def test_indented_user_echo_is_not_an_assistant_block(self):
         marker = ConfirmationTests.marker
         echo = f"› User request\n  • echoed context\n  {marker}"
@@ -216,8 +377,15 @@ class ReviewRegressions(unittest.TestCase):
             ),
         )
         for different, path in changes:
-            with self.subTest(path=path), TemporaryDirectory() as scratch:
+            with (
+                self.subTest(path=path),
+                TemporaryDirectory() as scratch,
+                patch.object(
+                    seat, "attempt_database", return_value=Path(scratch) / "attempts.db"
+                ),
+            ):
                 guidance = seat.Seat.__new__(seat.Seat)
+                guidance.socket = SOCKET
                 guidance.inspect = Mock(
                     return_value=(NATIVE["value"], None, "", "token")
                 )
@@ -245,30 +413,18 @@ class ReviewRegressions(unittest.TestCase):
                         receipt_path=Path(scratch) / "receipt.json",
                     )
 
-    def test_attempt_is_atomic_and_unknown_blocks_old_and_fresh_tokens(self):
-        with TemporaryDirectory() as scratch:
-            receipt = Path(scratch) / "receipt.json"
-            with self.assertRaisesRegex(RuntimeError, "timed out"):
-                with seat.prompt_attempt(receipt, "old-token", neutral=True):
-                    with self.assertRaisesRegex(LbError, "Read back"):
-                        with seat.prompt_attempt(receipt, "old-token", neutral=True):
-                            self.fail("concurrent attempt admitted")
-                    raise RuntimeError("timed out")
-            for token in ("old-token", "fresh-token"):
-                with self.assertRaisesRegex(LbError, "Read back"):
-                    with seat.prompt_attempt(receipt, token, neutral=False):
-                        self.fail("unresolved attempt admitted")
-
-    def test_confirmed_neutral_allows_fresh_context_and_consumes_old_token(self):
-        with TemporaryDirectory() as scratch:
-            receipt = Path(scratch) / "receipt.json"
-            with seat.prompt_attempt(receipt, "neutral-token", neutral=True):
-                pass
-            with seat.prompt_attempt(receipt, "context-token", neutral=False):
-                pass
-            with self.assertRaisesRegex(LbError, "Read back"):
-                with seat.prompt_attempt(receipt, "context-token", neutral=False):
-                    self.fail("confirmed token replay admitted")
+    def test_confirmed_neutral_allows_context_once_across_receipts(self):
+        original, copy = self.scratch / "original", self.scratch / "copy"
+        with seat.prompt_attempt(SOCKET, TARGET, original, True):
+            pass
+        with self.assertRaisesRegex(LbError, "already submitted"):
+            with seat.prompt_attempt(SOCKET, TARGET, copy, True):
+                self.fail("confirmed neutral replay admitted")
+        with seat.prompt_attempt(SOCKET, TARGET, copy, False):
+            pass
+        with self.assertRaisesRegex(LbError, "already submitted"):
+            with seat.prompt_attempt(SOCKET, TARGET, original, False):
+                self.fail("confirmed context replay admitted")
 
     def test_default_session_is_passed_to_native_cli_explicitly(self):
         with (
@@ -286,26 +442,117 @@ class ReviewRegressions(unittest.TestCase):
             run.call_args.args[0], ["herdr", "--session", "default", "status", "--json"]
         )
 
-    def test_timed_out_prompt_with_unchanged_input_cannot_replay(self):
+    def test_timed_out_prompt_cannot_replay_with_fresh_token_and_receipt_copy(self):
         with TemporaryDirectory() as scratch:
             receipt = Path(scratch) / "receipt.json"
             guidance = seat.Seat.__new__(seat.Seat)
+            guidance.socket = SOCKET
             guidance.inspect = Mock(return_value=(None, "ID omitted", "", "token"))
             guidance.call = Mock(side_effect=["", LbError("timeout", 4)])
             with self.assertRaisesRegex(LbError, "timeout.*Read back"):
                 guidance.turn(
                     TARGET, CWD, "codex", "token", None, None, 1, receipt_path=receipt
                 )
+            copy = receipt.with_name("copy.json")
+            receipt.write_text("{}")
+            copy.write_bytes(receipt.read_bytes())
+            guidance.inspect.return_value = (None, "ID omitted", "", "fresh-token")
             with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
                 guidance.turn(
-                    TARGET, CWD, "codex", "token", None, None, 1, receipt_path=receipt
+                    TARGET,
+                    CWD,
+                    "codex",
+                    "fresh-token",
+                    None,
+                    None,
+                    1,
+                    receipt_path=copy,
                 )
             self.assertEqual(guidance.call.call_count, 2)
+
+    def test_same_seat_completes_neutral_then_context_with_copied_receipt(self):
+        original, copy = self.scratch / "original.json", self.scratch / "copy.json"
+        original.write_text("{}")
+        copy.write_bytes(original.read_bytes())
+        guidance = seat.Seat.__new__(seat.Seat)
+        guidance.socket = SOCKET
+        guidance.inspect = Mock(
+            side_effect=[
+                (None, "ID omitted", "", "neutral-token"),
+                (NATIVE["value"], None, "", "context-token"),
+                (NATIVE["value"], None, "", "context-token"),
+                (NATIVE["value"], None, "", "entry-token"),
+            ]
+        )
+        codes = ["b" * 16 + "a" * 16, "d" * 16 + "c" * 16]
+        outputs = []
+        messages = []
+
+        def call(kind, action, pane, *args, **kwargs):
+            self.assertEqual(pane, TARGET["pane_id"])
+            if action == "read":
+                return "\n".join(outputs)
+            message = args[0]
+            code = codes[len(messages)]
+            self.assertNotIn(code, message)
+            messages.append(message)
+            outputs.extend(["› " + message, "• " + code])
+            return {
+                "result": {
+                    "type": "agent_prompted",
+                    "agent": live(agent_session=NATIVE),
+                }
+            }
+
+        guidance.call = Mock(side_effect=call)
+        with patch.object(
+            seat.secrets, "token_hex", side_effect=[c * 16 for c in "abcdef"]
+        ):
+            identity, gap, reply, _, token = guidance.turn(
+                TARGET,
+                CWD,
+                "codex",
+                "neutral-token",
+                None,
+                None,
+                1,
+                receipt_path=original,
+            )
+            self.assertEqual(
+                (identity, gap, reply, token),
+                (NATIVE["value"], "ID omitted", codes[0], "context-token"),
+            )
+            _, _, reply, _, token = guidance.turn(
+                TARGET,
+                CWD,
+                "codex",
+                token,
+                identity,
+                "Exhibit draft",
+                1,
+                receipt_path=copy,
+            )
+            self.assertEqual((reply, token), (codes[1], "entry-token"))
+            with self.assertRaisesRegex(LbError, "already submitted"):
+                guidance.turn(
+                    TARGET,
+                    CWD,
+                    "codex",
+                    token,
+                    identity,
+                    "Exhibit draft",
+                    1,
+                    receipt_path=original,
+                )
+        self.assertEqual(len(messages), 2)
+        self.assertNotIn("Exhibit draft", messages[0])
+        self.assertIn("Exhibit draft", messages[1])
 
     def test_neutral_receipt_id_must_match_readback_and_preserves_confirmation(self):
         with TemporaryDirectory() as scratch:
             marker = ConfirmationTests.marker
             guidance = seat.Seat.__new__(seat.Seat)
+            guidance.socket = SOCKET
             guidance.inspect = Mock(
                 side_effect=[
                     (None, "ID omitted", "", "token"),
@@ -326,9 +573,9 @@ class ReviewRegressions(unittest.TestCase):
             )
             with (
                 patch.object(
-                    seat.secrets,
-                    "token_hex",
-                    return_value=marker.removeprefix("READY-"),
+                    seat,
+                    "challenge",
+                    return_value=("challenge fragments", marker),
                 ),
                 self.assertRaisesRegex(
                     LbError,

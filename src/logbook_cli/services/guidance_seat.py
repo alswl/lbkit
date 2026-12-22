@@ -1,17 +1,20 @@
 """Native evidence for the local guidance conversation."""
 
-import fcntl
 import hashlib
 import json
 import os
+import pwd
 import re
 import secrets
-from contextlib import contextmanager
+import sqlite3
+import stat
+from contextlib import closing, contextmanager
 from itertools import takewhile
 from pathlib import Path
 
 from logbook_cli.adapters import herdr
 from logbook_cli.document import EXIT_REFUSED, LbError
+from logbook_cli.services.run_ownership import machine_id
 
 LOCATION = ("workspace_id", "tab_id", "pane_id")
 TARGET = (*LOCATION, "terminal_id")
@@ -136,58 +139,137 @@ def effect_receipt(receipt, types, target, cwd, runtime, expected):
     return agent, ids
 
 
-@contextmanager
-def prompt_attempt(receipt, token, neutral, marker=None, prepare=None):
-    """Hold one receipt-local lock and persist the attempt before submission."""
-    receipt = receipt.resolve()
-    journal = receipt.with_name(receipt.name + ".attempts")
-    recovery = "Read back the original turn before any further submission."
+RECOVERY = "Read back the original turn in its pane before any further submission."
+
+
+def attempt_database():
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    if not home.is_absolute():
+        refuse(f"Guidance attempts require an absolute account home. {RECOVERY}")
+    directory = home.resolve(strict=True) / ".lbkit-guidance-seat"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    require_private(directory.lstat(), stat.S_ISDIR)
+    return directory / f"{machine_id()}.sqlite3"
+
+
+def require_private(info, expected_type):
+    if (
+        not expected_type(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+    ):
+        refuse(f"Guidance attempt storage must be owner-private. {RECOVERY}")
+
+
+def legacy_attempts(receipt):
+    resolved = receipt.resolve()
+    journal = resolved.with_name(resolved.name + ".attempts")
     try:
-        fd = os.open(journal, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "r+", encoding="utf-8") as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                refuse(f"Another turn holds this receipt. {recovery}")
-            lines = stream.readlines()
-            used_tokens = set()
-            neutral_used = False
-            for index in range(0, len(lines), 2):
-                line = lines[index]
-                parts = line.split()
-                if (
-                    len(parts) != 4
-                    or parts[0] != "attempted"
-                    or parts[1] not in ("neutral", "context")
-                    or lines[index + 1 : index + 2]
-                    != ["confirmed " + line.removeprefix("attempted ")]
-                    or not line.endswith("\n")
-                ):
-                    refuse(f"Unresolved or invalid attempt record. {recovery}")
-                neutral_used |= parts[1] == "neutral"
-                used_tokens.add(parts[2])
-            if token in used_tokens or (neutral and neutral_used):
-                refuse(
-                    f"Prompt attempt already recorded for this input or neutral startup. {recovery}"
+        descriptor = os.open(journal, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return {"legacy": False}
+    try:
+        with os.fdopen(descriptor, "rb") as stream:
+            require_private(os.fstat(stream.fileno()), stat.S_ISREG)
+            lines = stream.read().decode("utf-8").splitlines(keepends=True)
+    except (LbError, OSError, UnicodeError):
+        return {"legacy": False}
+    attempts = {}
+    for index in range(0, len(lines), 2):
+        line = lines[index]
+        parts = line.split()
+        if (
+            len(parts) != 4
+            or parts[0] != "attempted"
+            or parts[1] not in ("neutral", "context")
+            or not line.endswith("\n")
+            or lines[index + 1 : index + 2]
+            != ["confirmed " + line.removeprefix("attempted ")]
+        ):
+            return {"legacy": False}
+        attempts[parts[1]] = True
+    return attempts
+
+
+def check_attempt(db, key, phase):
+    stages = dict(
+        db.execute("SELECT phase, confirmed FROM attempts WHERE target = ?", (key,))
+    )
+    if 0 in stages.values():
+        refuse(f"Unresolved guidance attempt for this target. {RECOVERY}")
+    if phase in stages or "context" in stages:
+        refuse(f"Guidance phase already submitted for this target. {RECOVERY}")
+    return "neutral" in stages
+
+
+@contextmanager
+def prompt_attempt(socket, target, receipt, neutral, prepare=None):
+    """Persist one claim per target and phase before sending to Herdr."""
+    key = json.dumps([socket, *(target[name] for name in TARGET)])
+    phase = "neutral" if neutral else "context"
+    try:
+        path = attempt_database()
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            require_private(os.fstat(descriptor), stat.S_ISREG)
+        finally:
+            os.close(descriptor)
+        legacy = legacy_attempts(receipt)
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA synchronous = EXTRA")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS attempts ("
+                    "target TEXT NOT NULL, phase TEXT NOT NULL, "
+                    "confirmed INTEGER NOT NULL CHECK (confirmed IN (0, 1)), "
+                    "PRIMARY KEY (target, phase))"
                 )
+                db.executemany(
+                    "INSERT OR IGNORE INTO attempts VALUES (?, ?, ?)",
+                    ((key, stage, confirmed) for stage, confirmed in legacy.items()),
+                )
+            neutral_confirmed = check_attempt(db, key, phase)
+            evidence = prepare(neutral_confirmed) if prepare is not None else None
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                if check_attempt(db, key, phase) != neutral_confirmed:
+                    refuse("Startup evidence changed. Recheck the existing pane.")
+                db.execute("INSERT INTO attempts VALUES (?, ?, 0)", (key, phase))
 
-            evidence = prepare() if prepare is not None else None
-            directory = os.open(journal.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-
-            entry = f"{'neutral' if neutral else 'context'} {token} {marker or '-'}\n"
-            stream.write("attempted " + entry)
-            stream.flush()
-            os.fsync(stream.fileno())
             yield evidence
-            stream.write("confirmed " + entry)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except (OSError, UnicodeError) as exc:
-        refuse(f"Prompt attempt record unavailable ({type(exc).__name__}). {recovery}")
+
+            with db:
+                db.execute(
+                    "UPDATE attempts SET confirmed = 1 WHERE target = ? AND phase = ?",
+                    (key, phase),
+                )
+    except (OSError, KeyError, sqlite3.Error) as exc:
+        refuse(
+            f"Guidance attempt record unavailable ({type(exc).__name__}). {RECOVERY}"
+        )
+
+
+def challenge(context):
+    first, second = secrets.token_hex(8), secrets.token_hex(8)
+    code = second + first
+    instruction = (
+        f"Fragment A: [{first}]. Fragment B: [{second}]. "
+        "Join B followed by A, without brackets or spaces."
+    )
+    if context is None:
+        message = f"{instruction} Reply with only the joined code, then wait."
+    else:
+        message = (
+            f"{context}\n\nWait for the operator before doing work. Briefly restate "
+            "the task, progress, matters for guidance, and constraints. "
+            f"{instruction} Put the joined code on its own final line."
+        )
+    if code in message:
+        refuse("Challenge response appears in the outbound text. Recheck the input.")
+    return message, code
 
 
 def assistant_reply(before, after, marker, neutral=False):
@@ -228,7 +310,7 @@ def assistant_reply(before, after, marker, neutral=False):
         if reply and reply[-1] == marker:
             if not neutral:
                 return "\n".join(reply)
-            if rendered.rstrip() == f"• {marker}" and column == assistant_column:
+            if reply == [marker]:
                 return marker
     refuse(
         "fresh assistant confirmation missing. Read the original turn before retrying."
@@ -323,26 +405,21 @@ class Seat:
         pane = target["pane_id"]
         if context is None and runtime != "codex":
             refuse("neutral startup requires a newly launched Codex pane")
-        marker = "READY-" + secrets.token_hex(8)
-        if context is None:
-            message = f"Reply with only {marker} on its own line, then wait."
-        else:
-            message = (
-                f"{context}\n\nWait for the operator before doing work. Briefly restate "
-                "the task, progress, matters for guidance, and constraints. "
-                f"Print {marker} on its own line."
-            )
+        message, marker = challenge(context)
 
-        def prepare():
+        def prepare(neutral_confirmed):
             before = self.call(
                 "agent", "read", pane, "--source", "recent-unwrapped", raw=True
             )
-            if context is None and re.search(
-                r"Reply with only READY-[0-9a-f]{16} on its own line", before
+            if re.search(r"Print READY-[0-9a-f]{16} on its own line", before) or (
+                not neutral_confirmed
+                and re.search(
+                    r"Reply with only READY-[0-9a-f]{16} on its own line", before
+                )
             ):
-                refuse("prior neutral startup visible. Reconcile the original turn.")
-            if marker in before or (context is not None and marker in context):
-                refuse("confirmation marker already present")
+                refuse(f"Prior guidance attempt visible. {RECOVERY}")
+            if marker in before:
+                refuse(f"Confirmation code already present. {RECOVERY}")
             identity, gap, _, current = self.inspect(target, cwd, runtime, session_id)
             if current != token:
                 refuse("input observation changed. Recheck the existing pane.")
@@ -352,7 +429,9 @@ class Seat:
                 )
             return before, gap
 
-        with prompt_attempt(receipt_path, token, context is None, marker, prepare) as (
+        with prompt_attempt(
+            self.socket, target, receipt_path, context is None, prepare
+        ) as (
             before,
             gap,
         ):

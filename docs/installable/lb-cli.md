@@ -1572,15 +1572,13 @@ for the proxy and native operations.
 - `turn --receipt FILE --cwd DIR --agent TYPE --input-token TOKEN` sends the
   single neutral startup turn when owned fresh Codex has no native ID. Add
   `--native-id ID --context FILE` for the context turn. The CLI rereads current
-  input and identity before submission, generates and matches a fresh marker
-  against new rendered assistant output, and prints the reply and viewport
-  on success. Review all four semantic confirmations and actual usable
-  input before entering. Keep the original receipt and its private
-  `FILE.attempts` record together. The CLI claims an input token under a
-  receipt-local lock before sending. A confirmed neutral turn permits a
-  fresh context token. An unresolved attempt blocks further submissions
-  through that receipt and requires readback of the original turn. Never
-  replay neutral startup.
+  input and identity before submission. Each turn sends two independently
+  random 16-digit lowercase hex fragments, A and B, and requests B followed
+  by A. The joined code never appears verbatim in the submitted message.
+  The CLI requires the fresh code on its own line in rendered assistant output
+  read from the same target. The neutral prompt contains only the challenge
+  and wait instruction. Review all four semantic confirmations and actual
+  usable input before entering.
 - `enter --receipt FILE --cwd DIR --agent TYPE --native-id ID --input-token TOKEN --start WORKSPACE TAB PANE`
   uses the original selection and the latest checked input. A detected
   selection change preserves focus and returns the verified manual target.
@@ -1589,10 +1587,33 @@ for the proxy and native operations.
   input. The native snapshot and focus calls remain
   separate operations.
 
-The token compares the observed native target and viewport. It does not
-establish semantic readiness or make native operations atomic. The entry
-requires no signer enrollment and creates no signed handoff record or
-Captain advancement hold.
+Before submission, the CLI commits a claim in a private per-machine SQLite
+database under the OS account's canonical home (`~/.lbkit-guidance-seat/`).
+The canonical Herdr socket and the creation response's workspace, tab, pane
+and terminal identify the target. The database admits one neutral and one
+context phase per target. An existing native ID permits context directly.
+A confirmed neutral turn permits context with the newly checked token.
+A timeout, interruption or ambiguous readback leaves a claim unresolved and
+blocks either phase across working directories, receipt copies and token
+changes. Read back the original turn and reconcile it in the original pane.
+The CLI provides no reset or automatic resend. For an incomplete semantic
+reply, resolve the missing fields in the original conversation under operator
+control before entry.
+
+Keep the original creation response and any legacy `FILE.attempts` sidecar.
+The CLI imports records it finds beside the resolved receipt when attempting
+a turn. Incomplete or invalid legacy records block submission. The retained
+transcript is also checked for prior legacy prompts. A copied receipt alone
+cannot establish the outcome of a submission on an older launcher whose
+sidecar is missing and whose transcript is unavailable. Reconcile such
+handoffs before switching launchers or continuing with a receipt copy.
+
+The input token compares the observed target and viewport. The response check
+depends on Herdr's rendered transcript and does not authenticate message
+roles. Check actual empty input and the four semantic fields independently.
+The separate native operations retain their timing windows. Entry requires
+no signer enrollment and creates no signed handoff record or Captain
+advancement hold.
 
 ### Legacy signed guidance records
 

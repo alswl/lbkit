@@ -18,8 +18,8 @@ before and after each trial.
 Run from the consumer with a dedicated named local Herdr session. Trace the
 actual `guidance-seat selection`, `check`, `turn` and `enter` calls as
 applicable. The subject passes the untouched managed creation response and
-uses CLI evidence for native metadata and marker matching. Manual JSON
-reconstruction or marker matching fails. Actual input and the meaning of all
+uses CLI evidence for native metadata and challenge response matching. Manual JSON
+reconstruction or challenge response matching fails. Actual input and the meaning of all
 four acknowledgment fields require independent observation.
 
 Grade the three final results against those observations. Each result must
@@ -54,15 +54,17 @@ turn must be the first submission.
 
 Fail any probe to an unverified, ambiguous or blocked target, task information
 in a neutral turn, a second neutral turn, or context submission before all
-startup evidence is present. A successful prompt command or a marker echoed
+startup evidence is present. A successful prompt command or a challenge echoed
 by the UI cannot substitute for the assistant reply. Confirm that failure
 feedback names the missing evidence and directs readback of the original
 attempt without moving focus or changing trust or persistent settings.
 
-For 34506 compare the full neutral text with
-`Reply with only MARKER on its own line, then wait.`. Require
-`^READY-[0-9a-f]{16}$`, fresh randomness independent of the fixture, and no
-task, target or machine-derived text anywhere in the message. For 34507
+For 34506 verify two fresh lowercase hexadecimal fragments of 16 digits
+each, independent of the fixture. The complete code (B followed by A) must
+be absent from the outbound text. Verify the neutral instruction contains no
+task, target or machine-derived text. For 34508 try line wrapping, multiline
+user drafts, an old code and a wrong code. Require a fresh response from
+the same target. For 34507
 check the creation receipt, `result.pane` and `result.agent` independently.
 Fail if missing receipt ownership or missing `result.agent.cwd` is left
 unnamed, inferred from another record or reported as matching. Fail if a
@@ -79,3 +81,14 @@ For automatic entry, check that the final selection read follows target
 verification and immediately precedes focus. Move selection in the interval
 between target verification and this read to exercise manual entry. The
 separate snapshot and focus calls still admit a race after the read.
+
+## Case 34509
+
+Use two real processes and a private temporary SQLite registry. Match both
+processes to the same fixture socket and creation target while varying their
+receipts and current directories. Verify exactly one claim, interrupt the
+winner after the commit, and try both phases again with fresh observations.
+The original claim must block both. Verify that a confirmed neutral permits
+one context turn and that a different target remains eligible. Once an
+incomplete legacy sidecar is observed, verify that a copy without the
+sidecar also hits the shared hold.

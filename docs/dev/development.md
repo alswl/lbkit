@@ -355,6 +355,13 @@ local operator profile while servicing
 [legacy signed handoff records](../installable/lb-cli.md#legacy-signed-guidance-records).
 Older launchers and separate operator profiles may not share those holds.
 
+For guidance-seat turn deduplication, use aligned launchers under the same OS
+account and machine. Before switching from the receipt-local journal, quiesce
+older launchers and reconcile uncertain submissions using the original
+receipts, sidecars and pane readbacks. Keep the private per-machine SQLite
+database with the account's local state. Unit tests inject a temporary database
+and use mocked transport or isolated SQLite workers.
+
 Use the operating system account's canonical home for the shared guidance
 registry. Before upgrading an active profile from a candidate that used
 the process `HOME`, finish its existing handoffs with that candidate and
