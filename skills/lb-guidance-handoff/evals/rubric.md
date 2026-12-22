@@ -92,3 +92,15 @@ The original claim must block both. Verify that a confirmed neutral permits
 one context turn and that a different target remains eligible. Once an
 incomplete legacy sidecar is observed, verify that a copy without the
 sidecar also hits the shared hold.
+
+## External verification for neutral-to-context continuation
+
+In the external verification repository, create a fresh target on a named
+local session using the documented proxy command. Complete the neutral turn,
+verify its fresh native ID and empty usable input, and copy the unedited
+creation receipt to a different private directory. Use the copy and the fresh
+token for context. Verify all four acknowledgments on the same native ID and
+refuse a repeated context submission with a fresh token. In a separate
+existing-ID trial, include an assistant example quoting a legacy READY
+instruction before the first context turn. Then repeat with an actual legacy
+user context prompt and verify admission is refused before sending.

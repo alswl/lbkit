@@ -18,6 +18,16 @@ from logbook_cli.services.run_ownership import machine_id
 
 LOCATION = ("workspace_id", "tab_id", "pane_id")
 TARGET = (*LOCATION, "terminal_id")
+USER_LINE = re.compile(r"^([ \t]*)[›❯>](?:[ \t]+|$)")
+ASSISTANT_PREFIXES = ("• ", "● ", "⏺ ")
+LEGACY_NEUTRAL = re.compile(
+    r"Reply with only READY-[0-9a-f]{16} on its own line, then wait\."
+)
+LEGACY_CONTEXT = re.compile(
+    r"\n\nWait for the operator before doing work\. Briefly restate "
+    r"the task, progress, matters for guidance, and constraints\. "
+    r"Print READY-[0-9a-f]{16} on its own line\.$"
+)
 
 
 def refuse(message):
@@ -146,17 +156,23 @@ def attempt_database():
     home = Path(pwd.getpwuid(os.getuid()).pw_dir)
     if not home.is_absolute():
         refuse(f"Guidance attempts require an absolute account home. {RECOVERY}")
-    directory = home.resolve(strict=True) / ".lbkit-guidance-seat"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    require_private(directory.lstat(), stat.S_ISDIR)
+    directory = home.resolve(strict=True)
+    require_private(directory.lstat(), stat.S_ISDIR, shared_read=True)
+    for component in (".local", "state", "lbkit", "guidance-seat"):
+        directory /= component
+        directory.mkdir(mode=0o700, exist_ok=True)
+        require_private(
+            directory.lstat(), stat.S_ISDIR, shared_read=component != "guidance-seat"
+        )
     return directory / f"{machine_id()}.sqlite3"
 
 
-def require_private(info, expected_type):
+def require_private(info, expected_type, *, shared_read=False):
+    denied_modes = 0o022 if shared_read else 0o077
     if (
         not expected_type(info.st_mode)
         or info.st_uid != os.getuid()
-        or info.st_mode & 0o077
+        or info.st_mode & denied_modes
     ):
         refuse(f"Guidance attempt storage must be owner-private. {RECOVERY}")
 
@@ -191,6 +207,38 @@ def legacy_attempts(receipt):
             return {"legacy": False}
         attempts[parts[1]] = True
     return attempts
+
+
+def rendered_user_messages(transcript):
+    lines = []
+    column = None
+    for line in transcript.splitlines():
+        user = USER_LINE.match(line)
+        stripped = line.lstrip()
+        indent = len(line) - len(stripped)
+        if (
+            column is not None
+            and indent <= column
+            and (user or stripped.startswith(ASSISTANT_PREFIXES))
+        ):
+            yield "\n".join(lines).strip()
+            lines = []
+            column = None
+        if user and column is None:
+            column = indent
+            lines = [line[user.end() :].rstrip()]
+        elif column is not None:
+            lines.append(stripped.rstrip())
+    if column is not None:
+        yield "\n".join(lines).strip()
+
+
+def has_legacy_prompt(transcript, neutral_confirmed):
+    return any(
+        LEGACY_CONTEXT.search(message)
+        or (not neutral_confirmed and LEGACY_NEUTRAL.fullmatch(message))
+        for message in rendered_user_messages(transcript)
+    )
 
 
 def check_attempt(db, key, phase):
@@ -296,7 +344,7 @@ def assistant_reply(before, after, marker, neutral=False):
             user_column = column
             assistant_column = None
         elif (
-            rendered.startswith(("• ", "● ", "⏺ "))
+            rendered.startswith(ASSISTANT_PREFIXES)
             and (user_column is None or column <= user_column)
             and (assistant_column is None or column <= assistant_column)
         ):
@@ -411,12 +459,7 @@ class Seat:
             before = self.call(
                 "agent", "read", pane, "--source", "recent-unwrapped", raw=True
             )
-            if re.search(r"Print READY-[0-9a-f]{16} on its own line", before) or (
-                not neutral_confirmed
-                and re.search(
-                    r"Reply with only READY-[0-9a-f]{16} on its own line", before
-                )
-            ):
+            if has_legacy_prompt(before, neutral_confirmed):
                 refuse(f"Prior guidance attempt visible. {RECOVERY}")
             if marker in before:
                 refuse(f"Confirmation code already present. {RECOVERY}")

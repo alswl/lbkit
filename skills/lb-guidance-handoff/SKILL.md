@@ -15,9 +15,10 @@ handoff in that invocation. For execution delegation, use
 2. Run `lb agent guidance-seat selection` from the calling Herdr pane.
    Keep the workspace and the three starting selection IDs. For a named
    local session, pass `--session SESSION` to every native or proxied Herdr
-   operation and before each `guidance-seat` subcommand. In private scratch,
-   save the unedited response from
-   `lb --root ROOT herdr -- tab create --workspace WORKSPACE --cwd WORKTREE --label guidance --no-focus > RECEIPT`.
+   operation and before each `guidance-seat` subcommand. Save the unedited
+   creation response in private scratch. For a named session, run
+   `lb --root ROOT herdr -- --session SESSION tab create --workspace WORKSPACE --cwd WORKTREE --label guidance --no-focus > RECEIPT`.
+   For the default invocation, omit the session option.
    Run `lb agent guidance-seat check --receipt RECEIPT --cwd WORKTREE`.
    Verify the returned pane has empty, usable shell input, then launch
    there with `herdr pane run PANE COMMAND`. Preserve the configured

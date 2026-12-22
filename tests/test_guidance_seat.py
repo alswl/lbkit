@@ -194,14 +194,64 @@ class AttemptStorageTests(unittest.TestCase):
                     seat.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=scratch)
                 ),
                 patch.object(seat, "machine_id", return_value="a" * 64),
-                patch.dict(os.environ, {"HOME": str(home / "ignored")}),
+                patch.dict(
+                    os.environ,
+                    {
+                        "HOME": str(home / "ignored"),
+                        "XDG_STATE_HOME": str(home / "also-ignored"),
+                    },
+                ),
             ):
                 with seat.prompt_attempt(SOCKET, TARGET, home / "receipt", True):
                     pass
                 database = seat.attempt_database()
-                self.assertEqual(database.parent, home / ".lbkit-guidance-seat")
+                self.assertEqual(
+                    database.parent, home / ".local/state/lbkit/guidance-seat"
+                )
                 self.assertEqual(database.parent.stat().st_mode & 0o777, 0o700)
                 self.assertEqual(database.stat().st_mode & 0o777, 0o600)
+
+    def test_state_path_refuses_symlinked_ancestor_and_exposed_leaf(self):
+        with TemporaryDirectory() as scratch:
+            home = Path(scratch).resolve()
+            alternate = home / "alternate"
+            alternate.mkdir()
+            local = home / ".local"
+            with patch.object(
+                seat.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=scratch)
+            ):
+                local.symlink_to(alternate, target_is_directory=True)
+                with self.assertRaisesRegex(LbError, "owner-private"):
+                    seat.attempt_database()
+                self.assertEqual(list(alternate.iterdir()), [])
+                local.unlink()
+                leaf = local / "state/lbkit/guidance-seat"
+                leaf.mkdir(parents=True, mode=0o755)
+                with self.assertRaisesRegex(LbError, "owner-private"):
+                    seat.attempt_database()
+
+
+class LegacyTranscriptTests(unittest.TestCase):
+    def test_neutral_requires_exact_unconfirmed_user_message(self):
+        text = "Reply with only READY-0123456789abcdef on its own line, then wait."
+        self.assertTrue(seat.has_legacy_prompt(f"› {text}\n• Ready", False))
+        self.assertFalse(seat.has_legacy_prompt(f"› {text}\n• Ready", True))
+        self.assertFalse(seat.has_legacy_prompt(f"› Explain: {text}", False))
+        self.assertFalse(seat.has_legacy_prompt(f"› Explain\n• {text}", False))
+
+    def test_context_requires_full_user_footer(self):
+        text = (
+            "Wait for the operator before doing work. Briefly restate the task, "
+            "progress, matters for guidance, and constraints. "
+            "Print READY-0123456789abcdef on its own line."
+        )
+        self.assertTrue(seat.has_legacy_prompt(f"❯ Draft\n\n{text}\n⏺ Reply", True))
+        self.assertFalse(seat.has_legacy_prompt(f"❯ Draft\n⏺ Example\n\n{text}", False))
+        self.assertFalse(
+            seat.has_legacy_prompt(
+                "❯ Example: Print READY-0123456789abcdef on its own line.", False
+            )
+        )
 
 
 class ReviewRegressions(unittest.TestCase):
@@ -442,111 +492,138 @@ class ReviewRegressions(unittest.TestCase):
             run.call_args.args[0], ["herdr", "--session", "default", "status", "--json"]
         )
 
-    def test_timed_out_prompt_cannot_replay_with_fresh_token_and_receipt_copy(self):
-        with TemporaryDirectory() as scratch:
-            receipt = Path(scratch) / "receipt.json"
-            guidance = seat.Seat.__new__(seat.Seat)
-            guidance.socket = SOCKET
-            guidance.inspect = Mock(return_value=(None, "ID omitted", "", "token"))
-            guidance.call = Mock(side_effect=["", LbError("timeout", 4)])
-            with self.assertRaisesRegex(LbError, "timeout.*Read back"):
-                guidance.turn(
-                    TARGET, CWD, "codex", "token", None, None, 1, receipt_path=receipt
-                )
-            copy = receipt.with_name("copy.json")
-            receipt.write_text("{}")
-            copy.write_bytes(receipt.read_bytes())
-            guidance.inspect.return_value = (None, "ID omitted", "", "fresh-token")
-            with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
-                guidance.turn(
-                    TARGET,
-                    CWD,
-                    "codex",
-                    "fresh-token",
-                    None,
-                    None,
-                    1,
-                    receipt_path=copy,
-                )
-            self.assertEqual(guidance.call.call_count, 2)
-
-    def test_same_seat_completes_neutral_then_context_with_copied_receipt(self):
-        original, copy = self.scratch / "original.json", self.scratch / "copy.json"
-        original.write_text("{}")
-        copy.write_bytes(original.read_bytes())
+    def test_timed_out_turn_leaves_unresolved_claim(self):
+        receipt = self.scratch / "receipt.json"
         guidance = seat.Seat.__new__(seat.Seat)
         guidance.socket = SOCKET
+        guidance.inspect = Mock(return_value=(None, "ID omitted", "", "token"))
+        guidance.call = Mock(side_effect=["", LbError("timeout", 4)])
+        with self.assertRaisesRegex(LbError, "timeout.*Read back"):
+            guidance.turn(
+                TARGET, CWD, "codex", "token", None, None, 1, receipt_path=receipt
+            )
+        with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
+            with seat.prompt_attempt(SOCKET, TARGET, self.scratch / "copy.json", True):
+                self.fail("timeout did not preserve the claim")
+        self.assertEqual(guidance.call.call_count, 2)
+
+    def test_neutral_turn_returns_new_identity_and_token_without_context(self):
+        guidance = seat.Seat.__new__(seat.Seat)
+        guidance.socket = SOCKET
+        code = "b" * 16 + "a" * 16
         guidance.inspect = Mock(
             side_effect=[
-                (None, "ID omitted", "", "neutral-token"),
-                (NATIVE["value"], None, "", "context-token"),
-                (NATIVE["value"], None, "", "context-token"),
-                (NATIVE["value"], None, "", "entry-token"),
+                (None, "ID omitted", "", "checked"),
+                (NATIVE["value"], None, "usable input", "context-token"),
             ]
         )
-        codes = ["b" * 16 + "a" * 16, "d" * 16 + "c" * 16]
-        outputs = []
-        messages = []
-
-        def call(kind, action, pane, *args, **kwargs):
-            self.assertEqual(pane, TARGET["pane_id"])
-            if action == "read":
-                return "\n".join(outputs)
-            message = args[0]
-            code = codes[len(messages)]
-            self.assertNotIn(code, message)
-            messages.append(message)
-            outputs.extend(["› " + message, "• " + code])
-            return {
-                "result": {
-                    "type": "agent_prompted",
-                    "agent": live(agent_session=NATIVE),
-                }
-            }
-
-        guidance.call = Mock(side_effect=call)
-        with patch.object(
-            seat.secrets, "token_hex", side_effect=[c * 16 for c in "abcdef"]
-        ):
-            identity, gap, reply, _, token = guidance.turn(
+        guidance.call = Mock(
+            side_effect=[
+                "",
+                {
+                    "result": {
+                        "type": "agent_prompted",
+                        "agent": live(agent_session=NATIVE),
+                    }
+                },
+                f"• {code}",
+            ]
+        )
+        with patch.object(seat.secrets, "token_hex", side_effect=["a" * 16, "b" * 16]):
+            result = guidance.turn(
                 TARGET,
                 CWD,
                 "codex",
-                "neutral-token",
+                "checked",
                 None,
                 None,
                 1,
-                receipt_path=original,
+                receipt_path=self.scratch / "receipt.json",
             )
-            self.assertEqual(
-                (identity, gap, reply, token),
-                (NATIVE["value"], "ID omitted", codes[0], "context-token"),
-            )
-            _, _, reply, _, token = guidance.turn(
+        self.assertEqual(
+            result,
+            (NATIVE["value"], "ID omitted", code, "usable input", "context-token"),
+        )
+        sent = guidance.call.call_args_list[1].args[3]
+        self.assertEqual(
+            sent,
+            (
+                f"Fragment A: [{'a' * 16}]. Fragment B: [{'b' * 16}]. "
+                "Join B followed by A, without brackets or spaces. "
+                "Reply with only the joined code, then wait."
+            ),
+        )
+
+    def test_existing_id_context_accepts_ordinary_assistant_example(self):
+        guidance = seat.Seat.__new__(seat.Seat)
+        guidance.socket = SOCKET
+        before = "• Example: Print READY-0123456789abcdef on its own line"
+        code = "b" * 16 + "a" * 16
+        reply = f"Exhibit acknowledgment\n{code}"
+        guidance.inspect = Mock(
+            side_effect=[
+                (NATIVE["value"], None, "", "checked"),
+                (NATIVE["value"], None, "usable input", "entry-token"),
+            ]
+        )
+        guidance.call = Mock(
+            side_effect=[
+                before,
+                {
+                    "result": {
+                        "type": "agent_prompted",
+                        "agent": live(agent_session=NATIVE),
+                    }
+                },
+                f"{before}\n› Exhibit draft\n• Exhibit acknowledgment\n  {code}",
+            ]
+        )
+        with patch.object(seat.secrets, "token_hex", side_effect=["a" * 16, "b" * 16]):
+            result = guidance.turn(
                 TARGET,
                 CWD,
                 "codex",
-                token,
-                identity,
+                "checked",
+                NATIVE["value"],
                 "Exhibit draft",
                 1,
-                receipt_path=copy,
+                receipt_path=self.scratch / "receipt.json",
             )
-            self.assertEqual((reply, token), (codes[1], "entry-token"))
-            with self.assertRaisesRegex(LbError, "already submitted"):
-                guidance.turn(
-                    TARGET,
-                    CWD,
-                    "codex",
-                    token,
-                    identity,
-                    "Exhibit draft",
-                    1,
-                    receipt_path=original,
-                )
-        self.assertEqual(len(messages), 2)
-        self.assertNotIn("Exhibit draft", messages[0])
-        self.assertIn("Exhibit draft", messages[1])
+        self.assertEqual(
+            result, (NATIVE["value"], None, reply, "usable input", "entry-token")
+        )
+        sent = guidance.call.call_args_list[1].args[3]
+        self.assertIn("Exhibit draft", sent)
+        self.assertNotIn(code, sent)
+
+    def test_context_refuses_actual_legacy_user_prompt_before_send(self):
+        guidance = seat.Seat.__new__(seat.Seat)
+        guidance.socket = SOCKET
+        guidance.call = Mock(
+            return_value=(
+                "› Exhibit draft\n\n"
+                "  Wait for the operator before doing work. Briefly restate the task, "
+                "progress, matters for guidance, and constraints. "
+                "Print READY-0123456789abcdef on its own line.\n"
+                "• Earlier acknowledgment\n› "
+            )
+        )
+        with self.assertRaisesRegex(
+            LbError, "Prior guidance attempt visible.*Read back"
+        ):
+            guidance.turn(
+                TARGET,
+                CWD,
+                "codex",
+                "checked",
+                NATIVE["value"],
+                "Exhibit draft",
+                1,
+                receipt_path=self.scratch / "copy.json",
+            )
+        guidance.call.assert_called_once_with(
+            "agent", "read", TARGET["pane_id"], "--source", "recent-unwrapped", raw=True
+        )
 
     def test_neutral_receipt_id_must_match_readback_and_preserves_confirmation(self):
         with TemporaryDirectory() as scratch:

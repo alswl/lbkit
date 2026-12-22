@@ -1561,7 +1561,12 @@ local Herdr tab, launches the configured Sailor and reads back its
 initialization and focus. It uses the existing Herdr creation proxy and
 `lb agent guidance-seat [--session SESSION] COMMAND` from the calling pane.
 The server must match the inherited Herdr socket. Use the same named session
-for the proxy and native operations.
+for the proxy and native operations. For a named session, save the
+unedited creation response to a private receipt file.
+
+```sh
+lb --root ROOT herdr -- --session SESSION tab create --workspace WORKSPACE --cwd WORKTREE --label guidance --no-focus > RECEIPT
+```
 
 - `selection` returns the calling workspace and the actual starting selection.
 - `check --receipt FILE --cwd DIR` validates the unedited output of a successful
@@ -1588,7 +1593,12 @@ for the proxy and native operations.
   separate operations.
 
 Before submission, the CLI commits a claim in a private per-machine SQLite
-database under the OS account's canonical home (`~/.lbkit-guidance-seat/`).
+database at `.local/state/lbkit/guidance-seat/` under the OS account's
+canonical home. The registry path is independent of `HOME`,
+`XDG_STATE_HOME` and the working directory. The state path requires
+account-owned directories without symlink components below the canonical
+home, writable only by the owner. The registry directory and database are
+owner-private.
 The canonical Herdr socket and the creation response's workspace, tab, pane
 and terminal identify the target. The database admits one neutral and one
 context phase per target. An existing native ID permits context directly.
@@ -1603,7 +1613,8 @@ control before entry.
 Keep the original creation response and any legacy `FILE.attempts` sidecar.
 The CLI imports records it finds beside the resolved receipt when attempting
 a turn. Incomplete or invalid legacy records block submission. The retained
-transcript is also checked for prior legacy prompts. A copied receipt alone
+transcript is also checked for rendered user messages that match the legacy
+neutral prompt or full context footer. A copied receipt alone
 cannot establish the outcome of a submission on an older launcher whose
 sidecar is missing and whose transcript is unavailable. Reconcile such
 handoffs before switching launchers or continuing with a receipt copy.
