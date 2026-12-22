@@ -41,9 +41,14 @@ handoff in that invocation. For execution delegation, use
    against the verified launch target. Check `foreground_cwd` against the
    worktree when available and verify actual foreground input below. For
    each defect name the exact record and missing, invalid or mismatched
-   field. Never fill a creation, pane or agent field from another record,
-   query arguments or an expected value. Stop before the next mutation if
-   any required check fails.
+   field. Before reporting a field missing, recheck the exact key and
+   value at its full path in the same raw object. Distinguish an absent
+   key from a present null or invalid value. Check native references
+   independently of other fields. A path-only `result.agent.agent_session`
+   blocks startup on that reference. Check `result.agent.terminal_id`
+   directly regardless of reference kind. Never fill a creation, pane or
+   agent field from another record, query arguments or an expected value.
+   Stop before the next mutation if any required check fails.
    Use `herdr pane read PANE --source visible` to check actual usable
    conversation input within a finite deadline. An idle status alone is
    insufficient.
@@ -147,6 +152,11 @@ End with three explicit results, each with the observed evidence available:
   acknowledged, the reply evidence and whether it returned to input.
 - **Operator entry** reports the actual selected location and verified target,
   including the manual entry location when the operator moved focus.
+   If the target disappeared after acknowledgment, report entry as
+   unverified, give the last verified location, and tell the operator to
+   confirm the original target is gone. Explicitly request authorization
+   for a fresh handoff once absence is confirmed. Wait for that
+   authorization before creating a replacement.
 
 For each failed or unverified result, say where the handoff stopped, give the
 known target details and a concrete safe next step. Mark stages that were not

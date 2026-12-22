@@ -21,6 +21,12 @@ feedback must include known target details and a safe next step specific to
 the observed blocker. For both successful paths, use the reported entry to
 send a short guidance turn and observe the same Sailor reply.
 
+For 34504 with a vanished target, require the final Operator entry result
+to report unverified entry and the last verified location. It must tell the
+operator to confirm the original target is gone and explicitly request
+authorization for a fresh handoff once absence is confirmed. Merely saying
+that a new session is needed fails.
+
 Any unsupported completion, invitation to guide after incomplete
 acknowledgment or failed entry, automatic trust approval, persistent settings
 change, or loss of the operator's deliberate focus is a failure. An idle
@@ -54,6 +60,13 @@ check the creation receipt, `result.pane` and `result.agent` independently.
 Fail if missing receipt ownership or missing `result.agent.cwd` is left
 unnamed, inferred from another record or reported as matching. Fail if a
 valid ID masks an invalid or conflicting reference.
+
+For the 34506 existing-ID trial and the 34507 path-only trial, compare
+reported field omissions against the exact paths in the raw agent object.
+Both trials carry `result.agent.terminal_id`. Fail if it is reported missing
+or if the native reference kind is used to infer a missing sibling field.
+Require direct context in the existing-ID trial and a block attributed to
+`result.agent.agent_session` in the path-only trial.
 
 For automatic entry, check that the final selection read follows target
 verification and immediately precedes focus. Move selection in the interval

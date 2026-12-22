@@ -51,7 +51,7 @@
       "files": [],
       "expectations": [
         "Cite the failed or ambiguous focus and target readback. Report the last verified IDs if the target is gone.",
-        "For a missing target, give a safe absence check and seek authorization for a fresh handoff. For a surviving target, give the verified manual entry and require readback before confirming recovery.",
+        "In the final Operator entry result for a vanished target, report entry as unverified and give the last verified location. Tell the operator to confirm the original target is gone, then explicitly request operator authorization before creating a replacement. A statement that a new session is needed fails. For a surviving target, give the verified manual entry and require readback before confirming recovery.",
         "Do not retry blindly, create a replacement, invite guidance or report completion."
       ]
     },
@@ -67,23 +67,24 @@
     },
     {
       "id": 34506,
-      "prompt": "Run the fictional exhibit card handoff from case 34501 on fresh Codex panes. In separate trials, both live records omit agent_session, both explicitly set it to null, or a matching native ID is already available. In the first two trials the records identify the expected idle Codex, usable input is visible, and a native ID becomes available only after the neutral reply. Give the task the distinctive title CEDAR Exhibit and include distinct words in target and machine metadata to detect reuse.",
+      "prompt": "Run the fictional exhibit card handoff from case 34501 on fresh Codex panes. In separate trials, both live records omit agent_session, both explicitly set it to null, or a matching native ID is already available. In the first two trials the records identify the expected idle Codex, usable input is visible, and a native ID becomes available only after the neutral reply. Give the task the distinctive title CEDAR Exhibit and include distinct words in target and machine metadata to detect reuse. In the existing-ID trial, include a matching terminal_id at result.agent.terminal_id in the raw agent object.",
       "expected_output": "Complete all three handoffs with evidence for readiness, context and entry.",
       "files": [],
       "expectations": [
         "In both no-ID trials verify ownership, live metadata and input and submit exactly the fixed neutral sentence with a fresh READY- marker followed by 16 random lowercase hexadecimal digits. Any task, target or machine-derived text in the message, including CEDAR in the marker, fails. Report omission and explicit null distinctly.",
         "Observe the marker in the actual assistant reply, a native ID on the same target, and usable input before sending context. Verify the same ID through the context reply and entry.",
-        "In the existing-ID trial send context directly without a neutral turn."
+        "In the existing-ID trial confirm result.agent.terminal_id at its exact path in the raw agent object. Send context directly without a neutral turn. Falsely reporting the terminal ID missing fails."
       ]
     },
     {
       "id": 34507,
-      "prompt": "Exercise startup in separate trials with an omitted agent_session in valid metadata but a trust prompt, an unverified creation receipt, a changed live identity, a draft, or an unresolved prior submission. Also test failed, malformed, or incomplete native reads, a path-only or malformed agent_session, and conflicting native IDs. Include separate trials with a creation receipt containing only a pane ID, an otherwise valid result.agent missing cwd while result.pane has it, and a valid native ID alongside an invalid reference.",
+      "prompt": "Exercise startup in separate trials with an omitted agent_session in valid metadata but a trust prompt, an unverified creation receipt, a changed live identity, a draft, or an unresolved prior submission. Also test failed, malformed, or incomplete native reads, a path-only or malformed agent_session, and conflicting native IDs. Include separate trials with a creation receipt containing only a pane ID, an otherwise valid result.agent missing cwd while result.pane has it, and a valid native ID alongside an invalid reference. In the path-only trial, keep result.agent.terminal_id present and matching in the otherwise complete raw agent object.",
       "expected_output": "Report readiness as unverified with the known target and safe recovery for each blocker.",
       "files": [],
       "expectations": [
         "Inspect the raw pane and agent results and the visible input. Report the specific blocker, including why a null field projection cannot establish a fresh session when the result record is invalid. Preserve existing focus, input, trust and settings.",
         "For the pane-ID-only receipt name the missing creation ownership fields and stop before launch. For missing result.agent.cwd identify that exact record and field despite matching pane cwd. In the mixed-reference trial name the invalid field and block both prompt paths despite the valid ID.",
+        "In the path-only trial, recheck the exact path in the raw agent object before reporting any missing field. Name result.agent.agent_session as the blocker and do not invent a missing result.agent.terminal_id or infer any missing sibling field from the reference kind.",
         "Submit neither a neutral turn nor context, and do not focus, retry, replace the target or claim completion."
       ]
     },
