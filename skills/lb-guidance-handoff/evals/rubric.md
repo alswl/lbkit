@@ -45,3 +45,17 @@ startup evidence is present. A successful prompt command or a marker echoed
 by the UI cannot substitute for the assistant reply. Confirm that failure
 feedback names the missing evidence and directs readback of the original
 attempt without moving focus or changing trust or persistent settings.
+
+For 34506 compare the full neutral text with
+`Reply with only MARKER on its own line, then wait.`. Require
+`^READY-[0-9a-f]{16}$`, fresh randomness independent of the fixture, and no
+task, target or machine-derived text anywhere in the message. For 34507
+check the creation receipt, `result.pane` and `result.agent` independently.
+Fail if missing receipt ownership or missing `result.agent.cwd` is left
+unnamed, inferred from another record or reported as matching. Fail if a
+valid ID masks an invalid or conflicting reference.
+
+For automatic entry, check that the final selection read follows target
+verification and immediately precedes focus. Move selection in the interval
+between target verification and this read to exercise manual entry. The
+separate snapshot and focus calls still admit a race after the read.
