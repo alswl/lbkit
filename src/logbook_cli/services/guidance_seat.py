@@ -1,10 +1,12 @@
 """Native evidence for the local guidance conversation."""
 
+import fcntl
 import hashlib
 import json
 import os
 import re
 import secrets
+from contextlib import contextmanager
 from itertools import takewhile
 from pathlib import Path
 
@@ -70,6 +72,32 @@ def match_pane(record, path, target, cwd):
         field(record, "foreground_cwd", path, cwd)
 
 
+def session_ids(record, path, runtime):
+    ids = {}
+    ref_path = f"{path}.agent_session"
+    ref = record.get("agent_session")
+    if ref is not None:
+        if not isinstance(ref, dict) or ref.get("kind") != "id":
+            refuse(f"invalid {ref_path}: expected a native ID reference")
+        field(ref, "source", ref_path)
+        field(ref, "agent", ref_path, runtime)
+        ids[ref_path] = field(ref, "value", ref_path)
+    for key in ("session_id", "agent_session_id"):
+        if record.get(key) is not None:
+            ids[f"{path}.{key}"] = field(record, key, path)
+    return ids
+
+
+def consistent_id(ids, expected=None):
+    if expected is not None:
+        for path, identity in ids.items():
+            if identity != expected:
+                refuse(f"mismatched {path}: native session differs")
+    if len(set(ids.values())) > 1:
+        refuse(f"conflicting native IDs at {', '.join(ids)}")
+    return next(iter(ids.values()), None)
+
+
 def live_identity(pane, agent, target, cwd, runtime):
     ids = {}
     absent = []
@@ -83,24 +111,83 @@ def live_identity(pane, agent, target, cwd, runtime):
             refuse(f"{path}.launch_pending is true. Inspect the existing input.")
         if record.get("interactive_ready") is False:
             refuse(f"{path}.interactive_ready is false. Inspect the existing input.")
-        ref_path = f"{path}.agent_session"
-        ref = record.get("agent_session")
-        if ref is None:
+        if record.get("agent_session") is None:
             absent.append(
-                f"{ref_path} {'null' if 'agent_session' in record else 'omitted'}"
+                f"{path}.agent_session {'null' if 'agent_session' in record else 'omitted'}"
             )
-        else:
-            if not isinstance(ref, dict) or ref.get("kind") != "id":
-                refuse(f"invalid {ref_path}: expected a native ID reference")
-            field(ref, "source", ref_path)
-            field(ref, "agent", ref_path, runtime)
-            ids[ref_path] = field(ref, "value", ref_path)
-        for key in ("session_id", "agent_session_id"):
-            if record.get(key) is not None:
-                ids[f"{path}.{key}"] = field(record, key, path)
-    if len(set(ids.values())) > 1:
-        refuse(f"conflicting native IDs at {', '.join(ids)}")
-    return next(iter(ids.values()), None), None if ids else "; ".join(absent)
+        ids.update(session_ids(record, path, runtime))
+    identity = consistent_id(ids)
+    return identity, None if identity else "; ".join(absent)
+
+
+def effect_receipt(receipt, types, target, cwd, runtime, expected):
+    result = object_at(receipt, "result")
+    if field(result, "type", "result") not in types:
+        refuse("mismatched result.type")
+    path = "result.agent"
+    agent = object_at(receipt, "result", "agent")
+    for key, value in target.items():
+        field(agent, key, path, value)
+    for key, value in (("agent", runtime), ("cwd", cwd), ("foreground_cwd", cwd)):
+        if key in agent and (key != "foreground_cwd" or agent[key] is not None):
+            field(agent, key, path, value)
+    ids = session_ids(agent, path, runtime)
+    consistent_id(ids, expected)
+    return agent, ids
+
+
+@contextmanager
+def prompt_attempt(receipt, token, neutral, marker=None, prepare=None):
+    """Hold one receipt-local lock and persist the attempt before submission."""
+    receipt = receipt.resolve()
+    journal = receipt.with_name(receipt.name + ".attempts")
+    recovery = "Read back the original turn before any further submission."
+    try:
+        fd = os.open(journal, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "r+", encoding="utf-8") as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                refuse(f"Another turn holds this receipt. {recovery}")
+            lines = stream.readlines()
+            used_tokens = set()
+            neutral_used = False
+            for index in range(0, len(lines), 2):
+                line = lines[index]
+                parts = line.split()
+                if (
+                    len(parts) != 4
+                    or parts[0] != "attempted"
+                    or parts[1] not in ("neutral", "context")
+                    or lines[index + 1 : index + 2]
+                    != ["confirmed " + line.removeprefix("attempted ")]
+                    or not line.endswith("\n")
+                ):
+                    refuse(f"Unresolved or invalid attempt record. {recovery}")
+                neutral_used |= parts[1] == "neutral"
+                used_tokens.add(parts[2])
+            if token in used_tokens or (neutral and neutral_used):
+                refuse(
+                    f"Prompt attempt already recorded for this input or neutral startup. {recovery}"
+                )
+
+            evidence = prepare() if prepare is not None else None
+            directory = os.open(journal.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+
+            entry = f"{'neutral' if neutral else 'context'} {token} {marker or '-'}\n"
+            stream.write("attempted " + entry)
+            stream.flush()
+            os.fsync(stream.fileno())
+            yield evidence
+            stream.write("confirmed " + entry)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except (OSError, UnicodeError) as exc:
+        refuse(f"Prompt attempt record unavailable ({type(exc).__name__}). {recovery}")
 
 
 def assistant_reply(before, after, marker, neutral=False):
@@ -113,18 +200,35 @@ def assistant_reply(before, after, marker, neutral=False):
         1 for _ in takewhile(lambda pair: pair[0] == pair[1], zip(previous, lines))
     )
     reply = []
-    for line in lines[shared:]:
-        rendered = line.strip()
-        if rendered.startswith(("›", "❯", ">")):
+    user_column = None
+    assistant_column = None
+    for index, line in enumerate(lines):
+        rendered = line.lstrip()
+        column = len(line) - len(rendered)
+        if (
+            rendered.startswith(("›", "❯", ">"))
+            and (user_column is None or column <= user_column)
+            and (assistant_column is None or column <= assistant_column)
+        ):
             reply = []
-        elif rendered.startswith(("• ", "● ", "⏺ ")):
-            reply.append(rendered[2:])
+            user_column = column
+            assistant_column = None
+        elif (
+            rendered.startswith(("• ", "● ", "⏺ "))
+            and (user_column is None or column <= user_column)
+            and (assistant_column is None or column <= assistant_column)
+        ):
+            if index < shared:
+                continue
+            user_column = None
+            assistant_column = column
+            reply.append(rendered[2:].rstrip())
         elif reply:
-            reply.append(rendered)
+            reply.append(rendered.rstrip())
         if reply and reply[-1] == marker:
             if not neutral:
                 return "\n".join(reply)
-            if rendered == f"• {marker}":
+            if rendered.rstrip() == f"• {marker}" and column == assistant_column:
                 return marker
     refuse(
         "fresh assistant confirmation missing. Read the original turn before retrying."
@@ -138,10 +242,13 @@ class Seat:
         server = object_at(status, "server")
         socket = field(server, "socket", "server")
         inherited = os.environ.get("HERDR_SOCKET_PATH")
+        reported_session = server.get("session")
+        if reported_session is None:
+            reported_session = "default"
         if (
             server.get("running") is not True
             or server.get("compatible") is not True
-            or (self.session and server.get("session") != self.session)
+            or (self.session and reported_session != self.session)
             or not inherited
             or Path(socket).resolve() != Path(inherited).resolve()
         ):
@@ -163,7 +270,9 @@ class Seat:
 
     def call(self, *args, **kwargs):
         try:
-            return herdr.invoke("local", *args, server=self.session, **kwargs)
+            return herdr.invoke(
+                "local", *args, server=self.session, explicit_default=True, **kwargs
+            )
         except LbError as exc:
             refuse(f"Herdr {' '.join(args[:2])}: {exc.message}")
 
@@ -208,20 +317,13 @@ class Seat:
         ).hexdigest()
         return identity, gap, visible, token
 
-    def turn(self, target, cwd, runtime, token, session_id, context, timeout):
+    def turn(
+        self, target, cwd, runtime, token, session_id, context, timeout, *, receipt_path
+    ):
         pane = target["pane_id"]
         if context is None and runtime != "codex":
             refuse("neutral startup requires a newly launched Codex pane")
-        before = self.call(
-            "agent", "read", pane, "--source", "recent-unwrapped", raw=True
-        )
         marker = "READY-" + secrets.token_hex(8)
-        if context is None and re.search(
-            r"Reply with only READY-[0-9a-f]{16} on its own line", before
-        ):
-            refuse("prior neutral startup visible. Reconcile the original turn.")
-        if marker in before or (context is not None and marker in context):
-            refuse("confirmation marker already present")
         if context is None:
             message = f"Reply with only {marker} on its own line, then wait."
         else:
@@ -230,45 +332,65 @@ class Seat:
                 "the task, progress, matters for guidance, and constraints. "
                 f"Print {marker} on its own line."
             )
-        identity, gap, _, current = self.inspect(target, cwd, runtime, session_id)
-        if current != token:
-            refuse("input observation changed. Recheck the existing pane.")
-        if (context is None) != (identity is None):
-            refuse(
-                "native identity does not match the requested turn. Recheck the existing pane."
-            )
-        try:
-            receipt = self.call(
-                "agent",
-                "prompt",
-                pane,
-                message,
-                "--wait",
-                "--timeout",
-                str(timeout * 1000),
-                mutation=True,
-                process_timeout=timeout + 5,
-            )
-            result = object_at(receipt, "result")
-            field(result, "type", "result", "agent_prompted")
-            prompted = object_at(receipt, "result", "agent")
-            for key, value in target.items():
-                field(prompted, key, "result.agent", value)
-            after = self.call(
+
+        def prepare():
+            before = self.call(
                 "agent", "read", pane, "--source", "recent-unwrapped", raw=True
             )
-            reply = assistant_reply(before, after, marker, neutral=context is None)
-            identity, _, visible, current = self.inspect(
-                target, cwd, runtime, session_id
-            )
-            if identity is None:
-                refuse("native session ID still unavailable after the reply")
-        except LbError as exc:
-            initial = f" Initial evidence: {gap}." if gap else ""
-            refuse(
-                f"Turn attempted in {pane}.{initial} {exc.message} "
-                "Read back this turn before any further submission."
-            )
+            if context is None and re.search(
+                r"Reply with only READY-[0-9a-f]{16} on its own line", before
+            ):
+                refuse("prior neutral startup visible. Reconcile the original turn.")
+            if marker in before or (context is not None and marker in context):
+                refuse("confirmation marker already present")
+            identity, gap, _, current = self.inspect(target, cwd, runtime, session_id)
+            if current != token:
+                refuse("input observation changed. Recheck the existing pane.")
+            if (context is None) != (identity is None):
+                refuse(
+                    "native identity does not match the requested turn. Recheck the existing pane."
+                )
+            return before, gap
+
+        with prompt_attempt(receipt_path, token, context is None, marker, prepare) as (
+            before,
+            gap,
+        ):
+            reply = None
+            try:
+                receipt = self.call(
+                    "agent",
+                    "prompt",
+                    pane,
+                    message,
+                    "--wait",
+                    "--timeout",
+                    str(timeout * 1000),
+                    mutation=True,
+                    process_timeout=timeout + 5,
+                )
+                _, ids = effect_receipt(
+                    receipt, ("agent_prompted",), target, cwd, runtime, session_id
+                )
+                after = self.call(
+                    "agent", "read", pane, "--source", "recent-unwrapped", raw=True
+                )
+                reply = assistant_reply(before, after, marker, neutral=context is None)
+                identity, _, visible, current = self.inspect(
+                    target, cwd, runtime, session_id
+                )
+                if identity is None:
+                    refuse("native session ID still unavailable after the reply")
+                consistent_id(ids, identity)
+            except LbError as exc:
+                initial = f" Initial evidence: {gap}." if gap else ""
+                confirmed = (
+                    f" Assistant confirmation matched {marker}." if reply else ""
+                )
+                refuse(
+                    f"Turn attempted in {pane}.{initial}{confirmed} {exc.message} "
+                    "Read back this turn before any further submission."
+                )
         return identity, gap, reply, visible, current
 
     def enter(self, target, cwd, runtime, token, session_id, start):
@@ -287,7 +409,21 @@ class Seat:
             return "manual", self.selection(), visible
         try:
             receipt = self.call("agent", "focus", target["pane_id"], mutation=True)
-            object_at(receipt, "result")
+            # Herdr's agent.focus returns agent_info in protocol 22.
+            focused, _ = effect_receipt(
+                receipt,
+                ("agent_info", "agent_focused"),
+                target,
+                cwd,
+                runtime,
+                session_id,
+            )
+            if receipt["result"]["type"] == "agent_info":
+                field(receipt, "id", "response", "cli:agent:focus")
+                if focused.get("focused") is not True:
+                    refuse("mismatched result.agent.focused")
+            elif "focused" in focused and focused["focused"] is not True:
+                refuse("mismatched result.agent.focused")
             _, _, visible, _ = self.inspect(target, cwd, runtime, session_id)
             actual = self.selection()
             if any(actual[key] != target[key] for key in LOCATION):

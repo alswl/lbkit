@@ -1,5 +1,8 @@
+import os
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 from logbook_cli.document import LbError
 from logbook_cli.services import guidance_seat as seat
@@ -141,7 +144,15 @@ class EntryTests(unittest.TestCase):
         guidance.selection = evidence.selection
         guidance.selection.side_effect = [start, selected]
         guidance.call = evidence.call
-        guidance.call.return_value = {"result": {}}
+        guidance.call.return_value = {
+            "id": "cli:agent:focus",
+            "result": {
+                "type": "agent_info",
+                "agent": live(
+                    focused=True, agent_session=NATIVE | {"value": "session"}
+                ),
+            },
+        }
         self.assertEqual(
             guidance.enter(TARGET, CWD, "codex", "checked-token", "session", start),
             ("focused", selected, "focused viewport"),
@@ -150,3 +161,203 @@ class EntryTests(unittest.TestCase):
             [call[0] for call in evidence.mock_calls],
             ["inspect", "selection", "call", "inspect", "selection"],
         )
+
+
+class ReviewRegressions(unittest.TestCase):
+    def test_indented_user_echo_is_not_an_assistant_block(self):
+        marker = ConfirmationTests.marker
+        echo = f"› User request\n  • echoed context\n  {marker}"
+        with self.assertRaisesRegex(LbError, "assistant confirmation missing"):
+            seat.assistant_reply("", echo, marker)
+        self.assertEqual(
+            seat.assistant_reply("", f"{echo}\n\n• Actual reply\n  {marker}", marker),
+            f"Actual reply\n{marker}",
+        )
+
+    def test_empty_focus_receipt_is_not_success_even_when_selection_matches(self):
+        guidance = seat.Seat.__new__(seat.Seat)
+        start = {"workspace_id": "w1", "tab_id": "w1:t1", "pane_id": "w1:p1"}
+        selected = {key: TARGET[key] for key in seat.LOCATION}
+        guidance.inspect = Mock(return_value=("session", None, "viewport", "token"))
+        guidance.selection = Mock(side_effect=[start, selected])
+        guidance.call = Mock(return_value={"result": {}})
+        with self.assertRaisesRegex(LbError, "Automatic entry unverified.*result.type"):
+            guidance.enter(TARGET, CWD, "codex", "token", "session", start)
+
+    def test_explicit_default_accepts_null_session_and_keeps_socket_constraint(self):
+        environment = {f"HERDR_{key.upper()}": TARGET[key] for key in seat.LOCATION}
+        environment["HERDR_SOCKET_PATH"] = "/example/default.sock"
+        status = {
+            "server": {
+                "running": True,
+                "compatible": True,
+                "session": None,
+                "socket": environment["HERDR_SOCKET_PATH"],
+            }
+        }
+        with (
+            patch.dict(os.environ, environment),
+            patch.object(seat.Seat, "call", return_value=status),
+            patch.object(seat.Seat, "get", return_value=TARGET),
+        ):
+            self.assertEqual(seat.Seat("default").session, "default")
+            status["server"]["socket"] = "/example/other.sock"
+            with self.assertRaisesRegex(LbError, "calling pane's socket"):
+                seat.Seat("default")
+
+    def test_conflicting_prompt_receipt_fields_cannot_be_masked_by_readback(self):
+        marker = ConfirmationTests.marker
+        changes = (
+            ({"agent": "claude"}, "result.agent.agent"),
+            ({"cwd": "/example/other"}, "result.agent.cwd"),
+            (
+                {"agent_session": NATIVE | {"value": "other"}},
+                "result.agent.agent_session",
+            ),
+        )
+        for different, path in changes:
+            with self.subTest(path=path), TemporaryDirectory() as scratch:
+                guidance = seat.Seat.__new__(seat.Seat)
+                guidance.inspect = Mock(
+                    return_value=(NATIVE["value"], None, "", "token")
+                )
+                guidance.call = Mock(
+                    side_effect=[
+                        "",
+                        {
+                            "result": {
+                                "type": "agent_prompted",
+                                "agent": live(**different),
+                            }
+                        },
+                        f"• {marker}",
+                    ]
+                )
+                with self.assertRaisesRegex(LbError, path):
+                    guidance.turn(
+                        TARGET,
+                        CWD,
+                        "codex",
+                        "token",
+                        NATIVE["value"],
+                        "context",
+                        1,
+                        receipt_path=Path(scratch) / "receipt.json",
+                    )
+
+    def test_attempt_is_atomic_and_unknown_blocks_old_and_fresh_tokens(self):
+        with TemporaryDirectory() as scratch:
+            receipt = Path(scratch) / "receipt.json"
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                with seat.prompt_attempt(receipt, "old-token", neutral=True):
+                    with self.assertRaisesRegex(LbError, "Read back"):
+                        with seat.prompt_attempt(receipt, "old-token", neutral=True):
+                            self.fail("concurrent attempt admitted")
+                    raise RuntimeError("timed out")
+            for token in ("old-token", "fresh-token"):
+                with self.assertRaisesRegex(LbError, "Read back"):
+                    with seat.prompt_attempt(receipt, token, neutral=False):
+                        self.fail("unresolved attempt admitted")
+
+    def test_confirmed_neutral_allows_fresh_context_and_consumes_old_token(self):
+        with TemporaryDirectory() as scratch:
+            receipt = Path(scratch) / "receipt.json"
+            with seat.prompt_attempt(receipt, "neutral-token", neutral=True):
+                pass
+            with seat.prompt_attempt(receipt, "context-token", neutral=False):
+                pass
+            with self.assertRaisesRegex(LbError, "Read back"):
+                with seat.prompt_attempt(receipt, "context-token", neutral=False):
+                    self.fail("confirmed token replay admitted")
+
+    def test_default_session_is_passed_to_native_cli_explicitly(self):
+        with (
+            patch.dict(os.environ, {"HERDR_ENV": "1"}),
+            patch.object(
+                seat.herdr.subprocess,
+                "run",
+                return_value=Mock(returncode=0, stdout="{}"),
+            ) as run,
+        ):
+            guidance = seat.Seat.__new__(seat.Seat)
+            guidance.session = "default"
+            guidance.call("status", "--json")
+        self.assertEqual(
+            run.call_args.args[0], ["herdr", "--session", "default", "status", "--json"]
+        )
+
+    def test_timed_out_prompt_with_unchanged_input_cannot_replay(self):
+        with TemporaryDirectory() as scratch:
+            receipt = Path(scratch) / "receipt.json"
+            guidance = seat.Seat.__new__(seat.Seat)
+            guidance.inspect = Mock(return_value=(None, "ID omitted", "", "token"))
+            guidance.call = Mock(side_effect=["", LbError("timeout", 4)])
+            with self.assertRaisesRegex(LbError, "timeout.*Read back"):
+                guidance.turn(
+                    TARGET, CWD, "codex", "token", None, None, 1, receipt_path=receipt
+                )
+            with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
+                guidance.turn(
+                    TARGET, CWD, "codex", "token", None, None, 1, receipt_path=receipt
+                )
+            self.assertEqual(guidance.call.call_count, 2)
+
+    def test_neutral_receipt_id_must_match_readback_and_preserves_confirmation(self):
+        with TemporaryDirectory() as scratch:
+            marker = ConfirmationTests.marker
+            guidance = seat.Seat.__new__(seat.Seat)
+            guidance.inspect = Mock(
+                side_effect=[
+                    (None, "ID omitted", "", "token"),
+                    (NATIVE["value"], None, "", "next-token"),
+                ]
+            )
+            guidance.call = Mock(
+                side_effect=[
+                    "",
+                    {
+                        "result": {
+                            "type": "agent_prompted",
+                            "agent": live(session_id="other"),
+                        }
+                    },
+                    f"• {marker}",
+                ]
+            )
+            with (
+                patch.object(
+                    seat.secrets,
+                    "token_hex",
+                    return_value=marker.removeprefix("READY-"),
+                ),
+                self.assertRaisesRegex(
+                    LbError,
+                    r"Assistant confirmation matched .*mismatched result\.agent\.session_id",
+                ),
+            ):
+                guidance.turn(
+                    TARGET,
+                    CWD,
+                    "codex",
+                    "token",
+                    None,
+                    None,
+                    1,
+                    receipt_path=Path(scratch) / "receipt.json",
+                )
+
+    def test_focused_receipt_refers_to_different_native_session(self):
+        guidance = seat.Seat.__new__(seat.Seat)
+        start = {"workspace_id": "w1", "tab_id": "w1:t1", "pane_id": "w1:p1"}
+        selected = {key: TARGET[key] for key in seat.LOCATION}
+        guidance.inspect = Mock(return_value=("session", None, "viewport", "token"))
+        guidance.selection = Mock(side_effect=[start, selected])
+        guidance.call = Mock(
+            return_value={
+                "result": {"type": "agent_focused", "agent": live(session_id="other")}
+            }
+        )
+        with self.assertRaisesRegex(
+            LbError, r"Automatic entry unverified.*result\.agent\.session_id"
+        ):
+            guidance.enter(TARGET, CWD, "codex", "token", "session", start)

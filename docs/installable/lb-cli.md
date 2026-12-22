@@ -1575,8 +1575,12 @@ for the proxy and native operations.
   input and identity before submission, generates and matches a fresh marker
   against new rendered assistant output, and prints the reply and viewport
   on success. Review all four semantic confirmations and actual usable
-  input before entering. An attempted turn with uncertain delivery requires
-  readback of that attempt. Never replay neutral startup.
+  input before entering. Keep the original receipt and its private
+  `FILE.attempts` record together. The CLI claims an input token under a
+  receipt-local lock before sending. A confirmed neutral turn permits a
+  fresh context token. An unresolved attempt blocks further submissions
+  through that receipt and requires readback of the original turn. Never
+  replay neutral startup.
 - `enter --receipt FILE --cwd DIR --agent TYPE --native-id ID --input-token TOKEN --start WORKSPACE TAB PANE`
   uses the original selection and the latest checked input. A detected
   selection change preserves focus and returns the verified manual target.

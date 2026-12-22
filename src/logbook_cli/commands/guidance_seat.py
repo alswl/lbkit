@@ -41,14 +41,14 @@ def target_options(function):
     return click.option(
         "--receipt",
         required=True,
-        type=click.File("r"),
+        type=click.Path(exists=True, dir_okay=False, path_type=Path),
         help="File containing the unedited managed tab creation response.",
     )(function)
 
 
 def target(seat, receipt):
     try:
-        raw = json.load(receipt)
+        raw = json.loads(receipt.read_bytes())
     except (ValueError, UnicodeError):
         service.refuse(
             "invalid creation receipt. Inspect the allocation before launch."
@@ -116,6 +116,7 @@ def turn(session, receipt, cwd, runtime, input_token, native_id, context, timeou
         native_id,
         message,
         timeout,
+        receipt_path=receipt,
     )
     emit(
         pane=owned["pane_id"],

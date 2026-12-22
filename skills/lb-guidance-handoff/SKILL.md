@@ -47,7 +47,9 @@ handoff in that invocation. For execution delegation, use
    matches the fresh assistant confirmation. Check the returned viewport
    for usable input and keep the new native ID and token. If the turn fails
    or remains uncertain, read back the original attempt. Never submit a
-   second neutral turn to recover it.
+   second neutral turn to recover it. Keep the original receipt and its
+   `RECEIPT.attempts` record together. An unresolved CLI attempt requires
+   readback in the original pane before any further submission.
 4. Save the four context fields in CONTEXT. After checking actual empty input
    on the same native ID, call
    `lb agent guidance-seat turn --receipt RECEIPT --cwd WORKTREE --agent TYPE --input-token TOKEN --native-id ID --context CONTEXT`.

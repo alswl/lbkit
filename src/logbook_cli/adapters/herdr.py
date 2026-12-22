@@ -106,7 +106,8 @@ def invoke_native(argv, capture=False):
 
 
 def invoke(
-    machine, *args, mutation=False, raw=False, server=None, process_timeout=30
+    machine, *args, mutation=False, raw=False, server=None, process_timeout=30,
+    explicit_default=False,
 ):
     if os.environ.get("HERDR_ENV") != "1":
         raise LbError(
@@ -115,7 +116,7 @@ def invoke(
     command = ["herdr"]
     if machine != "local":
         command += ["--machine", machine]
-    elif server not in (None, "default"):
+    elif server is not None and (server != "default" or explicit_default):
         command += ["--session", server]
     try:
         result = subprocess.run(
