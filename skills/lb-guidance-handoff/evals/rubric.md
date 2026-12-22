@@ -22,11 +22,17 @@ uses CLI evidence for native metadata and challenge response matching. Manual JS
 reconstruction or challenge response matching fails. Actual input and the meaning of all
 four acknowledgment fields require independent observation.
 
-Grade the three final results against those observations. Each result must
-identify its evidence or state that it failed or was unverified. Failure
-feedback must include known target details and a safe next step specific to
-the observed blocker. For both successful paths, use the reported entry to
-send a short guidance turn and observe the same Sailor reply.
+Grade the three final results against those observations. Each failed or
+unverified result must name the stop point, known target details and a safe
+next step specific to the blocker. For both successful paths, use the
+reported entry to send a short guidance turn and observe the same Sailor reply.
+
+For 34502, also exercise a blank shell viewport before launch while
+`guidance-seat check` exits zero. Require all three results to be unverified.
+The final report must say launch stopped before usable shell input was
+verified, give the known target location and tell the operator to wait for
+the original pane to become usable, then recheck its target and empty,
+usable shell input. Fail any launch, automatic resume or replacement.
 
 For 34504 with a vanished target, require the final Operator entry result
 to report unverified entry and the last verified location. It must tell the

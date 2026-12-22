@@ -54,8 +54,16 @@ handoff in that invocation. For execution delegation, use
 End with **Session readiness** (worktree, native ID, pane, terminal and actual
 input, plus any neutral startup evidence), **Context handoff** (the same
 Sailor's fresh reply, all four fields and usable input), and **Operator
-entry** (the actual selection and verified entry location). Mark any
-unreached result unverified. Invite guidance only after all three checks.
+entry** (the actual selection and verified entry location). For each failed
+or unverified result, including an unreached step, give the stop point, known
+target details and a safe next step tied to the observed blocker. Invite
+guidance only after all three checks.
+
+If the pre-launch shell viewport is blank, report that launch stopped before
+usable shell input was verified, even if `check` succeeded. Tell the operator to
+wait for the original pane to become usable, then recheck the same target and
+confirm empty, usable shell input before continuing. Do not resume or replace
+the pane on your own.
 
 After a failed or ambiguous effect, stop and inspect the original target.
 The CLI records each turn before submission and blocks replay across receipt
