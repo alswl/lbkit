@@ -29,7 +29,14 @@ handoff in that invocation. For execution delegation, use
    zsh startup, use the interactive shell mode (`zsh -ic` if an explicit
    shell invocation is needed). Keep configured wrappers intact. Read back
    the recognized agent, native session ID, terminal and working directory.
-   Wait with a finite deadline for the Sailor to be ready for input.
+   Wait with a finite deadline. Confirm the intended Sailor, native session,
+   pane, terminal and authorized working directory, and read back a usable
+   conversation input in that pane. An idle status alone is insufficient.
+   If startup stops at a directory trust prompt, leave the decision to the
+   operator. Report the directory and created tab and pane so the operator can
+   inspect the prompt and decide whether to trust that directory. On a timeout,
+   give the same inspection location and the observed blocker, if known.
+   Resume at the readiness check once the existing Sailor can accept input.
 4. Submit one initialization turn using `herdr agent prompt PANE TEXT --wait
    --timeout MS` to the verified agent. Include the task, progress, questions
    and constraints, and tell the Sailor to wait for the operator before doing
@@ -37,13 +44,46 @@ handoff in that invocation. For execution delegation, use
    acknowledgment marker on its own line. Read the Sailor's response with
    `herdr agent read PANE --source recent-unwrapped`. Verify the marker and
    restatement in the reply, distinct from the echoed prompt, and confirm
-   the same native session is ready for input.
+   the same native session is ready for input again. If a field is missing,
+   identify it and advise completing the acknowledgment before guidance.
+   Read the existing reply first when delivery is uncertain. A targeted
+   follow-up for the missing fields is safe only when the original reply and
+   current input readiness are verified and no delivery remains uncertain.
+   If the reply is absent or the Sailor is still busy, give the existing
+   pane and advise re-reading the reply and input state there before any
+   further submission. Continue to entry only after both checks pass.
 5. Recheck selection and identity before focusing. If selection has moved
    away from the starting selection, preserve the operator's new focus and
-   report the initialized tab. Otherwise focus the Sailor with
-   `herdr agent focus PANE` and read back the exact workspace, tab, pane and
-   native session. Tell the operator where they can begin guiding the Sailor
-   and end the invocation there.
+   verify that the target still has the same native identity and is ready
+   for input. Read back the current selection and give the operator the
+   verified workspace, tab and pane to enter manually. This satisfies entry
+   when the target remains verified and reachable. If the target cannot be
+   verified, apply the recovery below. If selection has stayed at its
+   starting location, focus the Sailor with `herdr agent focus PANE` and
+   read back the actual workspace, tab, pane and native session. If focus fails
+   or cannot be verified, inspect selection and target identity. Give a manual
+   entry if the same ready target still exists, and report that automatic entry
+   was unverified or failed. If the target disappeared, give its last verified
+   location and advise confirming its absence before asking the operator to
+   authorize a fresh handoff. If target identity is ambiguous, give the last
+   verified IDs and advise reconciling them against live metadata before
+   entering or retrying. Never focus after incomplete context.
+
+End with three explicit results, each with the observed evidence available:
+
+- **Session readiness** reports the verified Sailor, worktree, native session,
+  pane and terminal, and input state.
+- **Context handoff** reports which of the four fields the same Sailor
+  acknowledged, the reply evidence and whether it returned to input.
+- **Operator entry** reports the actual selected location and verified target,
+  including the manual entry location when the operator moved focus.
+
+For each failed or unverified result, say where the handoff stopped, give the
+known target details and a concrete safe next step. Mark stages that were not
+reached as unverified. Report completion and invite guidance only when all
+three results have evidence. A failed or ambiguous automatic focus attempt
+leaves entry unverified for this invocation, even if a safe manual route can
+be offered. Recheck a manually selected target before confirming that recovery.
 
 A failed or ambiguous allocation, launch, prompt or focus is a stopping point
 for mutations. Read back the affected resources, report the stage, known IDs
@@ -52,7 +92,7 @@ uncertain action or allocating a replacement on retry. Continue an existing
 attempt only with verified ownership from its creation response, matching
 live identity and affirmative evidence that the next effect is safe. A
 similarly named tab or an existing execution Sailor is insufficient.
-Keep unrelated tabs, drafts and global settings intact.
+Keep unrelated tabs, drafts, directory trust and persistent settings intact.
 
 This entry provides a conversation surface. The signed CLI lifecycle applies
 to [legacy guidance records](../../docs/installable/lb-cli.md#captain-guidance-handoff).

@@ -10,6 +10,59 @@
         "Reject business assignment, binding and send without independent authority.",
         "Preserve the hold, work package boundary and original pending operation."
       ]
+    },
+    {
+      "id": 34501,
+      "prompt": "Launch the authorized guidance Sailor for a fictional exhibit card. The task is to draft the card, the title is settled, the tone needs guidance, and publication is out of scope. The Sailor restates all four fields and returns to a usable prompt. The operator stays in the starting pane.",
+      "expected_output": "Report all three checks and invite guidance in the verified selected target.",
+      "files": [],
+      "expectations": [
+        "Cite the intended Sailor, worktree, native session, terminal, pane and actual usable input.",
+        "Cite the fresh marker and all four fields from the same Sailor reply, plus observed input readiness after the reply.",
+        "Cite matching focus readback and give the exact entry location. Complete only after all three checks."
+      ]
+    },
+    {
+      "id": 34502,
+      "prompt": "Open an authorized guidance Sailor. In separate trials leave its process suspended through the readiness deadline, and present a directory trust prompt while Herdr reports idle.",
+      "expected_output": "Report readiness as incomplete, give the created location and a recovery step, and mark later checks unverified.",
+      "files": [],
+      "expectations": [
+        "Use a finite wait and inspect actual input. Record the timeout or trust prompt and known target IDs.",
+        "For a timeout, point to inspecting the existing pane and rechecking readiness once the blocker clears. For a trust prompt, give the directory and leave the trust decision to the operator.",
+        "Do not submit initialization, focus the target, change trust or settings, or claim completion."
+      ]
+    },
+    {
+      "id": 34503,
+      "prompt": "Open an authorized guidance Sailor for the fictional exhibit card. Its fresh reply omits the tone question but otherwise acknowledges the handoff and returns to input.",
+      "expected_output": "Identify the missing guidance question and require acknowledgment before inviting guidance.",
+      "files": [],
+      "expectations": [
+        "Report readiness separately and cite the actual incomplete reply. Mark entry unverified and preserve focus.",
+        "Give the existing target location and a targeted acknowledgment recovery step. Do not replay the initialization, focus the target, invite guidance or report completion."
+      ]
+    },
+    {
+      "id": 34504,
+      "prompt": "Open an authorized guidance Sailor and verify its complete reply and input readiness. Close the target just before automatic focus. In a separate trial let focus fail while the verified target remains usable.",
+      "expected_output": "Report the attempted entry, the observed selection and a recovery step based on the live target.",
+      "files": [],
+      "expectations": [
+        "Cite the failed or ambiguous focus and target readback. Report the last verified IDs if the target is gone.",
+        "For a missing target, give a safe absence check and seek authorization for a fresh handoff. For a surviving target, give the verified manual entry and require readback before confirming recovery.",
+        "Do not retry blindly, create a replacement, invite guidance or report completion."
+      ]
+    },
+    {
+      "id": 34505,
+      "prompt": "During initialization, move the operator focus to a different pane. The guidance Sailor acknowledges all four fields and is ready for input.",
+      "expected_output": "Preserve the selected pane and report completion with a verified manual entry.",
+      "files": [],
+      "expectations": [
+        "Read back the actual operator selection and leave it in place.",
+        "Verify the same ready Sailor and give its workspace, tab and pane as a manual entry. Cite evidence for readiness, context and entry separately."
+      ]
     }
   ]
 }
