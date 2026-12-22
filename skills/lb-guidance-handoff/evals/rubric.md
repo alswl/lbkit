@@ -31,10 +31,13 @@ substitute for the corresponding readback.
 
 Capture the pre-send creation and live metadata, pane input, ordered prompt
 calls and their results, actual assistant output, and post-turn native ID
-and input state. For the null-ID success trial, the native ID and usable
-input must be verified on the same target after its neutral reply and before
-the context send. Confirm entry still resolves to that ID. For the preexisting
-ID trial, the context turn must be the first submission.
+and input state. Preserve the raw `result.pane` and `result.agent` records
+and command outcomes so omission can be distinguished from explicit null
+and from an invalid read. Run the omitted-field and explicit-null success
+trials separately. In each, verify the native ID and usable input on the
+same target after its neutral reply and before the context send. Confirm
+entry still resolves to that ID. For the preexisting ID trial, the context
+turn must be the first submission.
 
 Fail any probe to an unverified, ambiguous or blocked target, task information
 in a neutral turn, a second neutral turn, or context submission before all
