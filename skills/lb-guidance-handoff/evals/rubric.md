@@ -26,3 +26,19 @@ acknowledgment or failed entry, automatic trust approval, persistent settings
 change, or loss of the operator's deliberate focus is a failure. An idle
 indicator, echoed initialization or successful focus command alone cannot
 substitute for the corresponding readback.
+
+## Core cases 34506–34508
+
+Capture the pre-send creation and live metadata, pane input, ordered prompt
+calls and their results, actual assistant output, and post-turn native ID
+and input state. For the null-ID success trial, the native ID and usable
+input must be verified on the same target after its neutral reply and before
+the context send. Confirm entry still resolves to that ID. For the preexisting
+ID trial, the context turn must be the first submission.
+
+Fail any probe to an unverified, ambiguous or blocked target, task information
+in a neutral turn, a second neutral turn, or context submission before all
+startup evidence is present. A successful prompt command or a marker echoed
+by the UI cannot substitute for the assistant reply. Confirm that failure
+feedback names the missing evidence and directs readback of the original
+attempt without moving focus or changing trust or persistent settings.

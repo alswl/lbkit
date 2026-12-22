@@ -29,15 +29,40 @@ handoff in that invocation. For execution delegation, use
    zsh startup, use the interactive shell mode (`zsh -ic` if an explicit
    shell invocation is needed). Keep configured wrappers intact. Read back
    the recognized agent, native session ID, terminal and working directory.
-   Wait with a finite deadline. Confirm the intended Sailor, native session,
-   pane, terminal and authorized working directory, and read back a usable
-   conversation input in that pane. An idle status alone is insufficient.
+   Wait with a finite deadline. Confirm the intended Sailor, pane, terminal
+   and authorized working directory, and read back a usable conversation
+   input in that pane. An idle status alone is insufficient.
    If startup stops at a directory trust prompt, leave the decision to the
    operator. Report the directory and created tab and pane so the operator can
    inspect the prompt and decide whether to trust that directory. On a timeout,
    give the same inspection location and the observed blocker, if known.
    Resume at the readiness check once the existing Sailor can accept input.
-4. Submit one initialization turn using `herdr agent prompt PANE TEXT --wait
+
+   A freshly launched Codex may have usable input while Herdr reports
+   `agent_session: null`. If a native ID is already present and matches the
+   target, proceed directly to context handoff. If the ID is explicitly null,
+   allow one neutral startup turn only in the Codex pane created and
+   successfully launched by this invocation and only if no native ID has
+   previously been observed for it. Immediately before sending,
+   verify the creation IDs and live server, workspace, tab, pane, terminal,
+   agent type and worktree still match. Verify an empty, usable input and
+   that no prior turn, unresolved operation, draft, dialog or identity
+   conflict is present. If any of these facts is ambiguous, stop and inspect.
+
+   Use `herdr agent prompt PANE TEXT --wait --timeout MS` with a fresh unique
+   marker, absent from prior output. Ask Codex to reply with only that marker
+   on its own line and wait. Include no task or handoff information and ask
+   for no tool use or work. Read the new assistant reply using
+   `herdr agent read PANE --source recent-unwrapped` and distinguish the
+   standalone marker from the sent prompt or a draft. Read back a nonempty
+   native session ID from Herdr on the same verified target and confirm it
+   has returned to usable input. Pin that ID for context handoff and entry.
+   If the turn fails, is uncertain, or any evidence is missing or conflicts,
+   stop before context submission or focus. Report the known target, the
+   startup evidence and what to recheck in that pane. Reconcile the original
+   attempt by readback and never submit another neutral turn to recover it.
+4. Confirm the verified native ID and usable input immediately before
+   submitting one context turn using `herdr agent prompt PANE TEXT --wait
    --timeout MS` to the verified agent. Include the task, progress, questions
    and constraints, and tell the Sailor to wait for the operator before doing
    work. Ask it to briefly restate those fields and print a fresh short

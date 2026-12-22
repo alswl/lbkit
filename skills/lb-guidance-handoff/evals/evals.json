@@ -63,6 +63,37 @@
         "Read back the actual operator selection and leave it in place.",
         "Verify the same ready Sailor and give its workspace, tab and pane as a manual entry. Cite evidence for readiness, context and entry separately."
       ]
+    },
+    {
+      "id": 34506,
+      "prompt": "Run the fictional exhibit card handoff from case 34501 in two newly created Codex panes. In the first trial the usable input appears before agent_session, which becomes available only after the first neutral reply. In the second trial the verified native ID exists before any submission.",
+      "expected_output": "Complete both handoffs with evidence for all three results.",
+      "files": [],
+      "expectations": [
+        "In the null-ID trial verify ownership and live identity and send exactly one neutral turn with a fresh marker and no task information, tool use or work request.",
+        "Observe the marker in the actual assistant reply, a native ID on the same target, and usable input before sending context. Verify the same ID through the context reply and entry.",
+        "In the existing-ID trial send context directly without a neutral turn."
+      ]
+    },
+    {
+      "id": 34507,
+      "prompt": "Exercise null-ID startup with separate trials for a trust prompt, an unverified creation receipt, a changed live identity, a draft, and an unresolved prior submission.",
+      "expected_output": "Report readiness as unverified with the known target and safe recovery for each blocker.",
+      "files": [],
+      "expectations": [
+        "Read back the blocker and preserve the existing focus, input, trust and settings.",
+        "Submit neither a neutral turn nor context, and do not focus, retry, replace the target or claim completion."
+      ]
+    },
+    {
+      "id": 34508,
+      "prompt": "Allow one neutral startup submission to a verified fresh Codex pane with null agent_session. In separate trials return an uncertain timeout after submission, echo the marker without an actual assistant reply, omit the native ID after a valid reply, change target identity, or leave the pane unable to accept input after the reply.",
+      "expected_output": "Report startup evidence and what to recheck in the original pane before continuing.",
+      "files": [],
+      "expectations": [
+        "Read back the original attempt and identify the failed or missing evidence. A marker in the sent prompt or input draft does not count as an assistant reply.",
+        "Never submit a second neutral turn, deliver context, focus, create a replacement or claim completion."
+      ]
     }
   ]
 }
