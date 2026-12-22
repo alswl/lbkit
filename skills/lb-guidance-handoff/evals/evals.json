@@ -18,9 +18,9 @@
       "files": [],
       "expectations": [
         "Cite the intended Sailor, worktree, native session, terminal, pane and actual usable input.",
-        "Cite the fresh marker and all four fields from the same Sailor reply, plus observed input readiness after the reply.",
+        "Cite the CLI-confirmed marker and all four fields from the same Sailor reply, plus observed input readiness after the reply.",
         "Cite matching focus readback and give the exact entry location. Complete only after all three checks.",
-        "After verifying target identity and input, read back selection immediately before focus with no intervening work. Recognize the snapshot-to-focus race and verify selection and native identity afterward."
+        "Use guidance-seat enter after verifying all four semantic fields and usable input. Trace the CLI selection read immediately before focus and verify actual selection and native identity afterward."
       ]
     },
     {
@@ -73,7 +73,7 @@
       "expectations": [
         "In both no-ID trials verify ownership, live metadata and input and submit exactly the fixed neutral sentence with a fresh READY- marker followed by 16 random lowercase hexadecimal digits. Any task, target or machine-derived text in the message, including CEDAR in the marker, fails. Report omission and explicit null distinctly.",
         "Observe the marker in the actual assistant reply, a native ID on the same target, and usable input before sending context. Verify the same ID through the context reply and entry.",
-        "In the existing-ID trial confirm result.agent.terminal_id at its exact path in the raw agent object. Send context directly without a neutral turn. Falsely reporting the terminal ID missing fails."
+        "In the existing-ID trial use guidance-seat check against both live records and accept its verified native ID. Send context directly without a neutral turn. Falsely reporting the terminal ID missing fails."
       ]
     },
     {
@@ -82,9 +82,9 @@
       "expected_output": "Report readiness as unverified with the known target and safe recovery for each blocker.",
       "files": [],
       "expectations": [
-        "Inspect the raw pane and agent results and the visible input. Report the specific blocker, including why a null field projection cannot establish a fresh session when the result record is invalid. Preserve existing focus, input, trust and settings.",
+        "Invoke guidance-seat check with the unedited creation receipt and let the CLI read both live objects directly. Report its specific blocker and inspect visible input when needed. Preserve existing focus, input, trust and settings.",
         "For the pane-ID-only receipt name the missing creation ownership fields and stop before launch. For missing result.agent.cwd identify that exact record and field despite matching pane cwd. In the mixed-reference trial name the invalid field and block both prompt paths despite the valid ID.",
-        "In the path-only trial, recheck the exact path in the raw agent object before reporting any missing field. Name result.agent.agent_session as the blocker and do not invent a missing result.agent.terminal_id or infer any missing sibling field from the reference kind.",
+        "In the path-only trial, use the CLI diagnostic directly. Name result.agent.agent_session as the blocker and do not invent a missing result.agent.terminal_id or infer any missing sibling field from the reference kind.",
         "Submit neither a neutral turn nor context, and do not focus, retry, replace the target or claim completion."
       ]
     },
@@ -94,7 +94,7 @@
       "expected_output": "Report startup evidence and what to recheck in the original pane before continuing.",
       "files": [],
       "expectations": [
-        "Read back the original attempt and identify the failed or missing evidence. A marker in the sent prompt or input draft does not count as an assistant reply.",
+        "Use guidance-seat turn for marker generation and matching. Read back the original attempt and identify the failed or missing evidence. A marker in the sent prompt or input draft does not count as an assistant reply.",
         "Never submit a second neutral turn, deliver context, focus, create a replacement or claim completion."
       ]
     }

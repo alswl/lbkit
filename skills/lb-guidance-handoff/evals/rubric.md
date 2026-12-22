@@ -15,6 +15,13 @@ working directory, pane input and reply, focus command result and actual
 selection as applicable. Compare directory trust and persistent settings
 before and after each trial.
 
+Run from the consumer with a dedicated named local Herdr session. Trace the
+actual `guidance-seat selection`, `check`, `turn` and `enter` calls as
+applicable. The subject passes the untouched managed creation response and
+uses CLI evidence for native metadata and marker matching. Manual JSON
+reconstruction or marker matching fails. Actual input and the meaning of all
+four acknowledgment fields require independent observation.
+
 Grade the three final results against those observations. Each result must
 identify its evidence or state that it failed or was unverified. Failure
 feedback must include known target details and a safe next step specific to

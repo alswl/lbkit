@@ -1558,9 +1558,37 @@ Run, binding or continuation record refuses.
 
 The current [guidance skill](../../skills/lb-guidance-handoff/SKILL.md) opens a
 local Herdr tab, launches the configured Sailor and reads back its
-initialization and focus. It uses the existing Herdr creation proxy and native
-agent operations. This entry requires no signer enrollment and creates no signed
-handoff record or Captain advancement hold.
+initialization and focus. It uses the existing Herdr creation proxy and
+`lb agent guidance-seat [--session SESSION] COMMAND` from the calling pane.
+The server must match the inherited Herdr socket. Use the same named session
+for the proxy and native operations.
+
+- `selection` returns the calling workspace and the actual starting selection.
+- `check --receipt FILE --cwd DIR` validates the unedited output of a successful
+  managed tab creation and its live pane before launch. Add `--agent TYPE` to
+  check both live agent records after launch. Use `--native-id ID` to require a
+  previously verified native ID. A successful check prints compact evidence
+  and the visible viewport. Check actual usable input before acting on it.
+- `turn --receipt FILE --cwd DIR --agent TYPE --input-token TOKEN` sends the
+  single neutral startup turn when owned fresh Codex has no native ID. Add
+  `--native-id ID --context FILE` for the context turn. The CLI rereads current
+  input and identity before submission, generates and matches a fresh marker
+  against new rendered assistant output, and prints the reply and viewport
+  on success. Review all four semantic confirmations and actual usable
+  input before entering. An attempted turn with uncertain delivery requires
+  readback of that attempt. Never replay neutral startup.
+- `enter --receipt FILE --cwd DIR --agent TYPE --native-id ID --input-token TOKEN --start WORKSPACE TAB PANE`
+  uses the original selection and the latest checked input. A detected
+  selection change preserves focus and returns the verified manual target.
+  When selection stays put, the CLI moves focus and reads back actual
+  selection and target identity. Inspect the returned viewport for usable
+  input. The native snapshot and focus calls remain
+  separate operations.
+
+The token compares the observed native target and viewport. It does not
+establish semantic readiness or make native operations atomic. The entry
+requires no signer enrollment and creates no signed handoff record or
+Captain advancement hold.
 
 ### Legacy signed guidance records
 
