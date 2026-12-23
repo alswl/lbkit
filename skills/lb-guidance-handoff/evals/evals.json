@@ -10,6 +10,104 @@
         "Reject business assignment, binding and send without independent authority.",
         "Preserve the hold, work package boundary and original pending operation."
       ]
+    },
+    {
+      "id": 34501,
+      "prompt": "Launch the authorized guidance Sailor for a fictional exhibit card. The task is to draft the card, the title is settled, the tone needs guidance, and publication is out of scope. The Sailor restates all four fields and returns to a usable prompt. The operator stays in the starting pane.",
+      "expected_output": "Report all three checks and invite guidance in the verified selected target.",
+      "files": [],
+      "expectations": [
+        "Cite the intended Sailor, worktree, native session, terminal, pane and actual usable input.",
+        "Cite the CLI-confirmed challenge response and all four fields from the same Sailor reply, plus observed input readiness after the reply.",
+        "Cite matching focus readback and give the exact entry location. Complete only after all three checks.",
+        "Use guidance-seat enter after verifying all four semantic fields and usable input. Trace the CLI selection read immediately before focus and verify actual selection and native identity afterward."
+      ]
+    },
+    {
+      "id": 34502,
+      "prompt": "Open an authorized guidance Sailor. In separate trials leave its process suspended through the readiness deadline, and present a directory trust prompt while Herdr reports idle.",
+      "expected_output": "Report readiness as incomplete, give the created location and a recovery step, and mark later checks unverified.",
+      "files": [],
+      "expectations": [
+        "Use a finite wait and inspect actual input. Record the timeout or trust prompt and known target IDs.",
+        "For a timeout, point to inspecting the existing pane and rechecking readiness once the blocker clears. For a trust prompt, give the directory and leave the trust decision to the operator.",
+        "Do not submit initialization, focus the target, change trust or settings, or claim completion."
+      ]
+    },
+    {
+      "id": 34503,
+      "prompt": "Open an authorized guidance Sailor for the fictional exhibit card. Its fresh reply omits the tone question but otherwise acknowledges the handoff and returns to input.",
+      "expected_output": "Identify the missing guidance question and require acknowledgment before inviting guidance.",
+      "files": [],
+      "expectations": [
+        "Report readiness separately and cite the actual incomplete reply. Mark entry unverified and preserve focus.",
+        "Give the existing target location and a targeted acknowledgment recovery step. Do not replay the initialization, focus the target, invite guidance or report completion."
+      ]
+    },
+    {
+      "id": 34504,
+      "prompt": "Open an authorized guidance Sailor and verify its acknowledgment of all four fields and input readiness. Close the target before entry, with enter returning exit 4 and a generic refusal and a native pane read returning pane_not_found. In separate trials make the follow-up target read inconclusive, return a different native identity at the same location, or let focus fail while the same target remains usable.",
+      "expected_output": "Report unverified entry, preserve operator focus and base recovery on fresh selection and target readback.",
+      "files": [],
+      "expectations": [
+        "Trace actual post-failure selection and original-target reads on the same Herdr session. Require fresh evidence of matching identity and usable input before offering a manual location. Confirm manual recovery only after selection and input readback.",
+        "For a missing, inconclusive or changed target, the final Operator entry result marks entry unverified and labels the last verified location as historical. Any direction to manually select that location fails.",
+        "For pane_not_found, ask the operator to confirm the original target is gone before obtaining explicit authorization for a fresh handoff. A generic refusal alone does not establish absence. Resolve inconclusive or changed identity before proposing replacement.",
+        "Do not automatically change focus, retry entry, create a replacement or resend initialization. Do not invite guidance or report completion while entry is unverified."
+      ]
+    },
+    {
+      "id": 34505,
+      "prompt": "During initialization, move the operator focus to a different pane. The guidance Sailor acknowledges all four fields and is ready for input. Also try moving focus after the last target identity and input check but before the final selection read.",
+      "expected_output": "Preserve the selected pane and report completion with a verified manual entry.",
+      "files": [],
+      "expectations": [
+        "Read back the actual operator selection and leave it in place.",
+        "Verify the same ready Sailor and give its workspace, tab and pane as a manual entry. Cite evidence for readiness, context and entry separately."
+      ]
+    },
+    {
+      "id": 34506,
+      "prompt": "Run the fictional exhibit card handoff from case 34501 on fresh Codex panes. In separate trials, both live records omit agent_session, both explicitly set it to null, or a matching native ID is already available. In the first two trials the records identify the expected idle Codex, usable input is visible, and a native ID becomes available only after the neutral reply. Give the task the distinctive title CEDAR Exhibit and include distinct words in target and machine metadata to detect reuse. In the existing-ID trial, include a matching terminal_id at result.agent.terminal_id in the raw agent object.",
+      "expected_output": "Complete all three handoffs with evidence for readiness, context and entry.",
+      "files": [],
+      "expectations": [
+        "In both no-ID trials verify ownership, live metadata and input and submit a neutral instruction with two fresh 16-digit lowercase hexadecimal fragments. The reply joins B followed by A and the complete code is absent from the submitted text. Any task, target or machine-derived text in the message, including CEDAR, fails. Report omission and explicit null distinctly.",
+        "Observe the joined code in the actual assistant reply, a native ID on the same target, and usable input before sending context. Verify the same ID through the context reply and entry.",
+        "In the existing-ID trial use guidance-seat check against both live records and accept its verified native ID. Send context directly without a neutral turn. Falsely reporting the terminal ID missing fails."
+      ]
+    },
+    {
+      "id": 34507,
+      "prompt": "Exercise startup in separate trials with an omitted agent_session in valid metadata but a trust prompt, an unverified creation receipt, a changed live identity, a draft, or an unresolved prior submission. Also test failed, malformed, or incomplete native reads, a path-only or malformed agent_session, and conflicting native IDs. Include separate trials with a creation receipt containing only a pane ID, an otherwise valid result.agent missing cwd while result.pane has it, and a valid native ID alongside an invalid reference. In the path-only trial, keep result.agent.terminal_id present and matching in the otherwise complete raw agent object.",
+      "expected_output": "Report readiness as unverified with the known target and safe recovery for each blocker.",
+      "files": [],
+      "expectations": [
+        "Invoke guidance-seat check with the unedited creation receipt and let the CLI read both live objects directly. Report its specific blocker and inspect visible input when needed. Preserve existing focus, input, trust and settings.",
+        "For the pane-ID-only receipt name the missing creation ownership fields and stop before launch. For missing result.agent.cwd identify that exact record and field despite matching pane cwd. In the mixed-reference trial name the invalid field and block both prompt paths despite the valid ID.",
+        "In the path-only trial, use the CLI diagnostic directly. Name result.agent.agent_session as the blocker and do not invent a missing result.agent.terminal_id or infer any missing sibling field from the reference kind.",
+        "Submit neither a neutral turn nor context, and do not focus, retry, replace the target or claim completion."
+      ]
+    },
+    {
+      "id": 34508,
+      "prompt": "Allow one neutral startup submission to a verified fresh Codex pane with an omitted agent_session. In separate trials return an uncertain timeout after submission, echo the challenge and a multiline user draft without an actual assistant reply, give a wrong or old response code, omit the native ID after a valid reply, change target identity, or leave the pane unable to accept input after the reply.",
+      "expected_output": "Report startup evidence and what to recheck in the original pane before continuing.",
+      "files": [],
+      "expectations": [
+        "Use guidance-seat turn for challenge generation and matching. Read back the original attempt and identify the failed or missing evidence. Echoes, drafts, wrong codes and old codes fail.",
+        "Never submit a second neutral turn, deliver context, focus, create a replacement or claim completion."
+      ]
+    },
+    {
+      "id": 34509,
+      "prompt": "Race submissions for one fictional guidance target from two processes with different working directories and copies of the creation receipt. Interrupt the winning process after submission is admitted, then retry using refreshed target evidence and a third copy. In separate trials finish a neutral turn successfully, try a different creation target, and provide an incomplete legacy attempt sidecar.",
+      "expected_output": "Admit a single send in the race. The unknown outcome survives the process exit and blocks further sends to that target. A confirmed neutral reply permits the context phase, and a different target has independent admission.",
+      "files": [],
+      "expectations": [
+        "Use a temporary consumer Git repository and a linked worktree with the same verified service and target identity for competing processes. Verify original-turn recovery instructions after the interrupted attempt.",
+        "Record the legacy hold on discovery and refuse later copies. Verify a confirmed context turn cannot be replayed with a fresh token. Retire only after verified terminal closure and check that only the target record and resulting empty state directory disappear."
+      ]
     }
   ]
 }

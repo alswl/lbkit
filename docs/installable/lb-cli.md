@@ -1558,9 +1558,101 @@ Run, binding or continuation record refuses.
 
 The current [guidance skill](../../skills/lb-guidance-handoff/SKILL.md) opens a
 local Herdr tab, launches the configured Sailor and reads back its
-initialization and focus. It uses the existing Herdr creation proxy and native
-agent operations. This entry requires no signer enrollment and creates no signed
-handoff record or Captain advancement hold.
+initialization and focus. It uses the existing Herdr creation proxy and
+`lb agent guidance-seat [--session SESSION] COMMAND` from the calling pane.
+The server must match the inherited Herdr socket. Use the same named session
+for the proxy and native operations. For a named session, save the
+unedited creation response to a private receipt file.
+
+```sh
+lb --root ROOT herdr -- --session SESSION tab create --workspace WORKSPACE --cwd WORKTREE --label guidance --no-focus > RECEIPT
+```
+
+- `selection` returns the calling workspace and the actual starting selection.
+- `check --receipt FILE --cwd DIR` validates the unedited output of a successful
+  managed tab creation and its live pane before launch. Add `--agent TYPE` to
+  check both live agent records after launch. Use `--native-id ID` to require a
+  previously verified native ID. A successful check prints compact evidence
+  and the visible viewport. Check actual usable input before acting on it.
+- `turn --receipt FILE --cwd DIR --agent TYPE --input-token TOKEN` sends the
+  single neutral startup turn when owned fresh Codex has no native ID. Add
+  `--native-id ID --context FILE` for the context turn. The CLI rereads current
+  input and identity before submission. Each turn sends two independently
+  random 16-digit lowercase hex fragments, A and B, and requests B followed
+  by A. The joined code never appears verbatim in the submitted message.
+  The CLI requires the fresh code on its own line in rendered assistant output
+  read from the same target. The neutral prompt contains only the challenge
+  and wait instruction. Review all four semantic confirmations and actual
+  usable input before entering.
+- `enter --receipt FILE --cwd DIR --agent TYPE --native-id ID --input-token TOKEN --start WORKSPACE TAB PANE`
+  uses the original selection and the latest checked input. A detected
+  selection change preserves focus and returns the verified manual target.
+  When selection stays put, the CLI moves focus and reads back actual
+  selection and target identity. Inspect the returned viewport for usable
+  input. The native snapshot and focus calls remain
+  separate operations.
+
+Use the same consumer repository for the entire handoff. Pass
+`lb --root ROOT agent guidance-seat ...` from other directories. Before
+submission, the CLI takes an exclusive, nonblocking `flock` on that
+repository's Git common directory, shared by its linked worktrees. It
+atomically writes and syncs an owner-private JSON claim under
+`<git-common-dir>/lbkit-guidance-seat/` before sending. Non-Git test consumers
+can supply an existing owner-controlled `ROOT/.lbkit` directory as the lock
+anchor. The lock is released on return, error or process exit. An overlapping
+operation in the same repository refuses while the lock is held.
+
+The local machine, canonical Herdr socket, workspace, tab, pane and terminal
+identify the target. An existing native ID permits context directly. A
+confirmed neutral turn permits one context turn with the newly checked token.
+A timeout, interruption or ambiguous readback leaves an unresolved claim that
+blocks both phases, including from another working directory, a receipt copy
+or a refreshed token. Read back the original turn in its original pane. For
+an incomplete semantic reply, resolve the missing fields in the original
+conversation under operator control before entry.
+
+Keep the receipt and claim throughout the original terminal's lifetime, even
+after successful entry. When the terminal has been closed in the ordinary
+course of the conversation, run
+`lb --root ROOT agent guidance-seat [--session SESSION] retire --receipt FILE`
+from another pane on the same server and workspace. Under the same lock, it
+verifies the calling pane's identity in a complete server-wide pane list and
+requires both the original pane ID and terminal ID to be absent. It removes
+only this target's validated records and the state directory if empty. The old receipt still has to match a live terminal before
+any send. Repeated retirement of an already removed record is harmless. For
+an interrupted attempt, first reconcile the original readback with the
+operator, then add `--reconciled` after the original terminal is gone.
+Unavailable or incomplete inventory, a reused pane ID, a live terminal in
+any workspace, or invalid attempt files preserve the claim. A duplicate JSON
+key invalidates the record that contains it, including a staging record. If you know when the terminal closed, run `retire`
+then for immediate cleanup.
+
+After a later successful `turn`, the CLI can retire other confirmed records
+in the same consumer repository, machine, server and workspace under the
+existing lock. It requires a complete server-wide pane list containing the
+verified caller and current target, so a terminal moved to another workspace
+stays protected. An old record is eligible only if its pane and terminal
+are both absent, its owner-private file and target identity validate, and
+there is no interrupted write. Missing inventory, a cleanup error, or a
+suspicious record leaves cleanup to a later attempt or explicit retirement
+without failing the confirmed turn. `check` and `selection` are read-only.
+Cleanup never closes terminals and runs without a background process.
+
+Keep the original creation response and any legacy `FILE.attempts` sidecar.
+The CLI imports records it finds beside the resolved receipt when attempting
+a turn. Incomplete or invalid legacy records block submission. The retained
+transcript is also checked for rendered user messages that match the legacy
+neutral prompt or full context footer. A copied receipt alone
+cannot establish the outcome of a submission on an older launcher whose
+sidecar is missing and whose transcript is unavailable. Reconcile such
+handoffs before switching launchers or continuing with a receipt copy.
+
+The input token compares the observed target and viewport. The response check
+depends on Herdr's rendered transcript and does not authenticate message
+roles. Check actual empty input and the four semantic fields independently.
+The separate native operations retain their timing windows. Entry requires
+no signer enrollment and creates no signed handoff record or Captain
+advancement hold.
 
 ### Legacy signed guidance records
 

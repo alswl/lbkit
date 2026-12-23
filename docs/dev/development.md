@@ -355,6 +355,20 @@ local operator profile while servicing
 [legacy signed handoff records](../installable/lb-cli.md#legacy-signed-guidance-records).
 Older launchers and separate operator profiles may not share those holds.
 
+Use aligned guidance-seat launchers under the same OS account and machine
+against the same consumer Git common directory. Before switching from a
+receipt-local or pre-release SQLite launcher, stop all older launchers and
+finish or reconcile their existing targets using the original receipts,
+sidecars and pane readbacks. Start fresh targets with the new launcher.
+The new launcher leaves the old database untouched. A separate Git clone
+has its own claim namespace. Keep each active target on one consumer
+repository throughout the handoff.
+
+Unit tests inject a fixture machine identity and mock native transport.
+The storage unit exercises real competing processes with a temporary Git
+repository and linked worktree. Run live receipt-copy continuation and
+terminal retirement in the external verification repository.
+
 Use the operating system account's canonical home for the shared guidance
 registry. Before upgrading an active profile from a candidate that used
 the process `HOME`, finish its existing handoffs with that candidate and

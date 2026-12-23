@@ -105,7 +105,10 @@ def invoke_native(argv, capture=False):
     return subprocess.run(["herdr", *argv], capture_output=capture)
 
 
-def invoke(machine, *args, mutation=False, raw=False, server=None):
+def invoke(
+    machine, *args, mutation=False, raw=False, server=None, process_timeout=30,
+    explicit_default=False,
+):
     if os.environ.get("HERDR_ENV") != "1":
         raise LbError(
             "Herdr operations require a managed caller (HERDR_ENV=1)", EXIT_REFUSED
@@ -113,11 +116,11 @@ def invoke(machine, *args, mutation=False, raw=False, server=None):
     command = ["herdr"]
     if machine != "local":
         command += ["--machine", machine]
-    elif server not in (None, "default"):
+    elif server is not None and (server != "default" or explicit_default):
         command += ["--session", server]
     try:
         result = subprocess.run(
-            command + list(args), capture_output=True, text=True, timeout=30
+            command + list(args), capture_output=True, text=True, timeout=process_timeout
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         message = (
