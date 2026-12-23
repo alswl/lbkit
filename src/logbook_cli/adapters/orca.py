@@ -263,3 +263,53 @@ def notification_receipt(notice, directory, origin):
     except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:
         raise LbError("Orca notification outcome unknown; do not resend", EXIT_REFUSED) from exc
     return {"message_id": message_id, "sender_handle": handle, "notice": notice}
+
+
+def launch_arguments(mapping, selector, retry_launch=None):
+    args = [
+        "agent", "launch", "--agent", mapping["agent_id"], "--worktree", selector,
+        "--model", mapping["model"], "--effort", mapping["effort"],
+        "--surface", mapping["surface"],
+    ]
+    if retry_launch is not None:
+        args.extend(("--retry-launch", retry_launch))
+    return args
+
+
+def launch(executable, mapping, selector, directory, runtime_id, retry_launch=None):
+    """Return only durable launch evidence or a runtime-supplied recovery ID."""
+    try:
+        process = subprocess.run(
+            [executable, *launch_arguments(mapping, selector, retry_launch),
+             "--environment", "local", "--json"],
+            cwd=directory, capture_output=True, text=True, timeout=30,
+        )
+        envelope = json.loads(process.stdout)
+        if envelope.get("_meta", {}).get("runtimeId") not in {None, runtime_id}:
+            return {"status": "unknown"}
+        if process.returncode or envelope.get("ok") is not True:
+            error = envelope.get("error") or {}
+            detail = error.get("details") or {}
+            recovery = error.get("operationId") or detail.get("operationId")
+            if isinstance(recovery, str) and recovery and not recovery.startswith("-"):
+                return {"status": "unknown", "native_operation_id": recovery}
+            return {"status": "unknown"}
+        if envelope["_meta"]["runtimeId"] != runtime_id:
+            return {"status": "unknown"}
+        result = envelope["result"]
+        receipt = result.get("launch", result)
+        outcome = receipt["outcome"]
+        kind, handle = outcome["kind"], outcome["handle"]
+        if kind not in {"terminal", "chat"} or not isinstance(handle, str) or not handle:
+            return {"status": "unknown"}
+        if not handle.startswith("term_" if kind == "terminal" else SESSION_PREFIX):
+            return {"status": "unknown"}
+        evidence = {"status": "launched", "kind": kind, "address": handle}
+        native_id = receipt.get("operationId") or result.get("operationId")
+        if isinstance(native_id, str) and native_id:
+            evidence["native_operation_id"] = native_id
+        if kind != mapping["surface"]:
+            evidence["status"] = "surface_mismatch"
+        return evidence
+    except (OSError, subprocess.SubprocessError, AttributeError, KeyError, TypeError, ValueError):
+        return {"status": "unknown"}

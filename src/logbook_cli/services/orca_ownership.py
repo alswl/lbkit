@@ -60,7 +60,10 @@ def reserve(doc, run, task_id, binding, *, dry_run, require_existing=False):
     key = unified.digest(list(session_key(binding)))
     name = f"orca-owner-{key}.json"
     if dry_run:
-        check_previous(read_owner(captain_handoff.authority(), name), owner, binding)
+        previous = read_owner(captain_handoff.authority(), name)
+        if require_existing and previous != owner:
+            raise LbError("Orca operation does not hold the session reservation", EXIT_REFUSED)
+        check_previous(previous, owner, binding)
         yield
         return
     base = captain_handoff.authority(create=not require_existing)

@@ -172,7 +172,7 @@ def herdr_agent(root):
 
 @agent.group("orca")
 def orca_agent():
-    """Discover local Orca execution seats."""
+    """Manage local Orca execution seats."""
 
 
 @orca_agent.command("find")
@@ -521,6 +521,31 @@ def register(app):
 EXECUTION_TOKEN = click.option(
     "--expect-execution-version", "execution_token", required=True
 )
+
+
+def register_orca_lifecycle():
+    from logbook_cli.services import orca_lifecycle
+
+    route(
+        orca_agent, "launch", orca_lifecycle.launch, LOG,
+        click.option("--agent", help="Configured lbkit agent ID."),
+        click.option("--worktree-id", required=True),
+        click.option("--working-directory", required=True),
+        click.option("--operation-id", required=True),
+        EXECUTION_TOKEN, DRY_RUN, click.option("--retry-launch", is_flag=True),
+    )
+    route(
+        orca_agent, "launch-status", orca_lifecycle.launch_status, LOG,
+        click.option("--operation-id", required=True),
+    )
+    route(
+        orca_agent, "release", orca_lifecycle.release, LOG,
+        click.argument("task_id"), click.option("--binding-id", required=True),
+        EXECUTION_TOKEN, DRY_RUN,
+    )
+
+
+register_orca_lifecycle()
 
 
 def register_task_coordination():

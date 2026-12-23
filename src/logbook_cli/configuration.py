@@ -126,6 +126,19 @@ def execution_seats(settings):
     return policy
 
 
+def orca_mapping(value):
+    required = {"agent_id", "model", "effort", "surface"}
+    if not isinstance(value, dict) or set(value) != required:
+        refuse("Orca launch mapping requires agent_id, model, effort and surface")
+    if any(
+        not isinstance(item, str) or not item or item != item.strip()
+        or any(ord(char) < 32 for char in item) or item.startswith("-")
+        for item in value.values()
+    ) or value["surface"] not in {"chat", "terminal"}:
+        refuse("invalid Orca launch mapping")
+    return value
+
+
 def validate(value, name=NAME):
     if value.get("version") != VERSION:
         refuse(f"version must be {VERSION}; format release decision is pending")
@@ -171,6 +184,8 @@ def validate(value, name=NAME):
         if obj.get("deployment") not in ("internal", "external", "unknown"):
             refuse("deployment must be internal, external or unknown")
         strings(obj.get("suitable_for"), "suitable_for")
+        if "orca" in obj:
+            orca_mapping(obj["orca"])
     default = settings.get("default_agent")
     if default is not None:
         if not isinstance(default, str) or default not in value["agents"]:

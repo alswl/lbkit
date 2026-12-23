@@ -2102,3 +2102,72 @@ This candidate has no registered Orca peer and transcript provider for the
 protected host service. Accordingly, business wait can report a pending
 claim or a revoked binding, but a real receiver cannot invoke the internal
 claim or result transaction yet.
+
+### Configured local Orca launch and control release
+
+An available entry in `lbkit.yaml` can opt in to Orca launch through an
+`orca` mapping. For example, add the following mapping inside the selected
+`agents` entry, using values supported by the selected Orca installation.
+
+```yaml
+orca:
+  agent_id: codex
+  model: example-model
+  effort: high
+  surface: terminal
+```
+
+All four values are explicit. The regular launcher, its arguments, and the
+agent's regular model keep their existing meaning. Orca launch never resolves
+a shell function into a native agent ID. The optional mapping is compatible
+with the existing `0.2.0` configuration. Existing settings require no edit
+to keep using the Herdr commands.
+
+Set `ORCA_CLI_COMMAND` in the invoking process if the official executable is
+outside PATH. Use the exact worktree ID and its absolute working directory.
+Launch validates that the mapped ID is registered in that workspace. For an
+active, synchronized Run with the current execution token and authorized
+coordinator, use:
+
+```sh
+lb agent orca launch LOG --agent WORKER --worktree-id WORKTREE_ID \
+  --working-directory /absolute/worktree --operation-id LAUNCH_ID \
+  --expect-execution-version TOKEN --dry-run --json
+lb agent orca launch LOG --agent WORKER --worktree-id WORKTREE_ID \
+  --working-directory /absolute/worktree --operation-id LAUNCH_ID \
+  --expect-execution-version TOKEN --json
+lb agent orca launch-status LOG --operation-id LAUNCH_ID --json
+```
+
+Launch records intent before invoking Orca. A launch receipt records the
+returned address and surface. Use an independently observed native session
+ID with `lb agent orca find` before binding it. A surface fallback is reported
+as `surface_mismatch`. An unknown launch blocks fresh launches in the same
+worktree within that Run. Only if `launch-status` records an official
+`native_operation_id`, repeat the original lb launch command with the current
+token and `--retry-launch`. lb forwards the recorded ID using Orca's
+`--retry-launch`. When the ID is unavailable, inspect the owning workspace
+and retain the unknown state.
+
+Once the Task's operations on that binding are settled, use
+`lb agent orca release LOG TASK_ID --binding-id BINDING_ID
+--expect-execution-version TOKEN --json` to release its current lb control.
+This checks the cross-Run reservation and live native binding and keeps the
+historical binding. An unknown delivery or a pending business outcome blocks
+release. The command leaves the native Orca session open. The available
+terminal close interface does not take an expected session or incarnation.
+
+Orca discovery and configured lifecycle commands require no Herdr service
+for a Run without an existing Herdr coordinator identity. An existing
+Herdr-owned Run continues to require its authorized native coordinator.
+For a Herdr target, inspect the existing Task binding with
+`lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json`, then use
+the regular guarded send on that binding from the authorized controller:
+```sh
+lb task agent send LOG TASK_ID --binding-id BINDING_ID --operation-id OP \
+  --expect-execution-version TOKEN --expected-session SESSION \
+  --expected-observation OBSERVATION_TOKEN --message-file FILE --json
+```
+An Orca-origin operator can use this Herdr transport on a Run where it already
+has authority. This release does not delegate or impersonate a Herdr
+coordinator from an Orca process.
