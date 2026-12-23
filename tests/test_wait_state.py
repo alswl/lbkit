@@ -236,6 +236,10 @@ class WaitStateTest(unittest.TestCase):
         }
         context, events = self.reducer.observe(self.reducer.initial(self.target), first)
         self.assertEqual([event["kind"] for event in events], ["settled"])
+        self.assertEqual(events[0]["native_completion"], {
+            "terminal_id": "example-terminal", "state_change_seq": 12,
+        })
+        self.assertNotIn("operation_id", events[0])
         dispatch = {
             "operation_id": "in-flight",
             "baseline": {

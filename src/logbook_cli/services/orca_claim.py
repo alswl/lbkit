@@ -1,5 +1,7 @@
 """Protected Orca delivery transitions for a peer-authenticating host broker."""
 
+import math
+import time
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
@@ -198,6 +200,23 @@ def complete(run, operation, session_id, challenge, reply, result):
     }
 
 
+def require_actionable(doc, task, task_id):
+    from logbook_cli.document import require_preflight_clear
+    from logbook_cli.lifecycle import get
+    from logbook_cli.task_identity import lookup, task_dependencies
+
+    require_preflight_clear(doc)
+    if (
+        task.human or task.effective_state not in {"pending", "active"}
+        or get(doc)["value"] != "active"
+        or any(
+            lookup(doc, dep)[0].effective_state != "done"
+            for dep in task_dependencies(doc, task, {"id": task_id})
+        )
+    ):
+        raise LbError("Orca claim Task has blocked dependencies or Run state", EXIT_REFUSED)
+
+
 def transition(
     root, log, operation_id, execution_token, *, verify_peer, result=None,
     challenge, owner_check=None, prepared=None,
@@ -209,11 +228,8 @@ def transition(
     """
     from logbook_cli import execution as policy
     from logbook_cli.adapters import orca
-    from logbook_cli.document import require_preflight_clear
-    from logbook_cli.lifecycle import get
     from logbook_cli.repository import read_document, require_synced
     from logbook_cli.services import orca_ownership
-    from logbook_cli.task_identity import lookup, task_dependencies
 
     doc = read_document(root, log)
     path, run = unified.locate(doc.root, doc.path, required=True)
@@ -232,16 +248,9 @@ def transition(
         raise LbError("Orca operation has no eligible business transition", EXIT_REFUSED)
     task_id = operation["request"]["task_id"]
     current, task = require_synced(root, log, task_id)
-    if task.human or task.effective_state not in {"pending", "active"}:
-        raise LbError("Orca claim Task is no longer actionable", EXIT_REFUSED)
     session_id = operation["request"]["session_id"]
     binding = current_binding(run, operation, session_id)
-    require_preflight_clear(current)
-    if get(current)["value"] != "active" or any(
-        lookup(current, dep)[0].effective_state != "done"
-        for dep in task_dependencies(current, task, {"id": task_id})
-    ):
-        raise LbError("Orca claim Task has blocked dependencies or Run state", EXIT_REFUSED)
+    require_actionable(current, task, task_id)
     policy.require_delegation(current, owner=binding["subject"]["subject_id"], task_id=task_id)
     executable = orca.configured_executable(root)
     orca.inspect(binding, executable)
@@ -265,12 +274,9 @@ def transition(
         if (
             unified.section_token(run, "execution") != execution_token
             or fresh.data != current.data
-            or any(
-                lookup(fresh, dep)[0].effective_state != "done"
-                for dep in task_dependencies(fresh, fresh_task, {"id": task_id})
-            )
         ):
             raise LbError("Run changed after Orca claim evidence checks", EXIT_REFUSED)
+        require_actionable(fresh, fresh_task, task_id)
         if verify_peer(binding) != session_id:
             raise LbError("Orca claim peer changed before commit", EXIT_REFUSED)
         execution = run["execution"]
@@ -305,17 +311,41 @@ def notice_operation(run, notice, message_id):
     return matches[0]
 
 
-def context(root, log, notice, message_id):
+def context(root, log, notice, message_id, timeout=30):
     from logbook_cli.repository import read_document
+    from logbook_cli.services.orca_delivery import persisted_receipt
 
+    if not math.isfinite(timeout) or not 0 <= timeout <= 60:
+        raise LbError("Orca receipt wait must be between 0 and 60 seconds", EXIT_REFUSED)
     doc = read_document(root, log, load_dependencies=False)
-    _, run = unified.locate(doc.root, doc.path, required=True)
-    operation = notice_operation(run, notice, message_id)
-    current_binding(run, operation, operation["request"]["session_id"])
-    return {
-        "operation_id": operation["id"], "business_status": status(operation),
-        "version_token": unified.section_token(run, "execution"),
-    }
+    deadline = time.monotonic() + timeout
+    while True:
+        _, run = unified.locate(doc.root, doc.path, required=True)
+        matches = [
+            op for op in run["execution"]["operations"].values()
+            if (op.get("notification") or {}).get("notice") == notice and "claim" in op
+        ]
+        if len(matches) != 1:
+            raise LbError("No unique Orca notice in this Logbook", EXIT_REFUSED)
+        operation = matches[0]
+        current_binding(run, operation, operation["request"]["session_id"])
+        if operation["outcome"] == "submitted":
+            notice_operation(run, notice, message_id)
+            return {
+                "operation_id": operation["id"], "business_status": status(operation),
+                "version_token": unified.section_token(run, "execution"),
+            }
+        remaining = deadline - time.monotonic()
+        if operation["outcome"] != "unknown" or remaining <= 0:
+            raise LbError("Original Orca receipt not published; coordinator must reconcile without resend", EXIT_REFUSED)
+        try:
+            receipt = persisted_receipt(notice)
+        except LbError:
+            pass
+        else:
+            if receipt["message_id"] != message_id:
+                raise LbError("Original Orca message ID differs from the received notice", EXIT_REFUSED)
+        time.sleep(min(0.2, remaining))
 
 
 def result_content(root, result_file):
@@ -464,8 +494,6 @@ def recover(root, log, notice, message_id, execution_token, challenge):
     """Recover a committed response without replaying its start transaction."""
     from logbook_cli import execution as policy
     from logbook_cli.adapters import orca
-    from logbook_cli.document import require_preflight_clear
-    from logbook_cli.lifecycle import get
     from logbook_cli.repository import read_document, require_synced
     from logbook_cli.services import orca_ownership, orca_peer
 
@@ -489,9 +517,7 @@ def recover(root, log, notice, message_id, execution_token, challenge):
             raise LbError("Orca recovery operation or binding changed", EXIT_REFUSED)
         task_id = operation["request"]["task_id"]
         fresh, task = require_synced(root, log, task_id)
-        require_preflight_clear(fresh)
-        if task.human or task.effective_state not in {"pending", "active"} or get(fresh)["value"] != "active":
-            raise LbError("Orca recovery Task is no longer actionable", EXIT_REFUSED)
+        require_actionable(fresh, task, task_id)
         policy.require_delegation(fresh, owner=binding["subject"]["subject_id"], task_id=task_id)
         with orca_ownership.reserve(
             fresh, run, task_id, binding, dry_run=False, require_existing=True,

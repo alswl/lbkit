@@ -72,6 +72,16 @@ class OrcaReviewGuardsTest(unittest.TestCase):
                 task_coordination.validate_operation_result(execution, runtime, "T", source, [event])
             event["observation"]["operation_id"] = "O"
             task_coordination.validate_operation_result(execution, runtime, "T", source, [event])
+        del event["observation"]["operation_id"]
+        baseline = {"terminal_id": "terminal", "state_change_seq": 3}
+        with (
+            patch.object(task_coordination, "native_binding", return_value=native),
+            patch("logbook_cli.adapters.herdr.prompt_baseline", return_value=baseline),
+        ):
+            task_coordination.validate_operation_result(execution, runtime, "T", source, [event])
+            baseline["terminal_id"] = "older-terminal"
+            with self.assertRaisesRegex(LbError, "does not match"):
+                task_coordination.validate_operation_result(execution, runtime, "T", source, [event])
         task_coordination.result_value(runtime, ["result"], {
             "ref": "result", "source": {"binding_id": "B"}, "observed_at": "2000-01-01T00:00:00Z",
         })
@@ -148,7 +158,7 @@ class OrcaReviewGuardsTest(unittest.TestCase):
             with (
                 patch("logbook_cli.repository.read_document", return_value=doc),
                 patch("logbook_cli.repository.require_synced", return_value=(
-                    doc, SimpleNamespace(human=False, effective_state="active"),
+                    doc, SimpleNamespace(human=False, effective_state="active", annotations=[]),
                 )),
                 patch("logbook_cli.document.require_preflight_clear"),
                 patch("logbook_cli.lifecycle.get", return_value={"value": "active"}),
@@ -165,6 +175,12 @@ class OrcaReviewGuardsTest(unittest.TestCase):
                         root, "log.md", "N", "M", unified.section_token(run, "execution"), challenge,
                     )
                 self.assertEqual(recover("challenge")["instruction"], "original")
+                with (
+                    patch("logbook_cli.task_identity.task_dependencies", return_value=["upstream"]),
+                    patch("logbook_cli.task_identity.lookup", return_value=(SimpleNamespace(effective_state="active"),)),
+                    self.assertRaisesRegex(LbError, "blocked dependencies"),
+                ):
+                    recover("challenge")
                 with self.assertRaisesRegex(LbError, "challenge"):
                     recover("wrong")
                 (root / "body").write_text("updated")
@@ -212,3 +228,42 @@ class OrcaReviewGuardsTest(unittest.TestCase):
             native.pop("identity")
             with self.assertRaisesRegex(LbError, "no official identity selector"):
                 orca.notification_selector("/orca", binding)
+
+
+    def test_early_notice_waits_for_receiver_safe_publication_without_a_write(self):
+        root = Path("/example")
+        doc = SimpleNamespace(root=root, path=root / "log.md")
+        original = {"id": "op", "outcome": "unknown", "claim": {},
+                    "request": {"session_id": "session"},
+                    "notification": {"notice": "notice"}}
+        submitted = original | {"outcome": "submitted", "receipt": {"message_id": "message"}}
+        pending = {"identity": {}, "execution": {"operations": {"op": original}}}
+        committed = {"identity": {}, "execution": {"operations": {"op": submitted}}}
+        with (
+            patch("logbook_cli.repository.read_document", return_value=doc),
+            patch.object(unified, "locate", side_effect=[(None, pending), (None, committed)]),
+            patch.object(unified, "writer") as writer,
+            patch.object(orca_claim, "current_binding"),
+            patch.object(orca_claim.time, "sleep") as pause,
+            patch.object(orca_delivery, "persisted_receipt", side_effect=LbError("sender stopped", 4)),
+        ):
+            # The coordinator may publish a recovered original receipt between samples.
+            result = orca_claim.context(root, "log.md", "notice", "message")
+            self.assertEqual(result["business_status"], "awaiting_claim")
+            pause.assert_called_once()
+            writer.assert_not_called()
+
+    def test_early_notice_rejects_message_id_from_another_delivery(self):
+        root = Path("/example")
+        doc = SimpleNamespace(root=root, path=root / "log.md")
+        operation = {"outcome": "unknown", "claim": {}, "request": {"session_id": "session"},
+                     "notification": {"notice": "notice"}}
+        run = {"identity": {}, "execution": {"operations": {"op": operation}}}
+        with (
+            patch("logbook_cli.repository.read_document", return_value=doc),
+            patch.object(unified, "locate", return_value=(None, run)),
+            patch.object(orca_claim, "current_binding"),
+            patch.object(orca_delivery, "persisted_receipt", return_value={"message_id": "original"}),
+        ):
+            with self.assertRaisesRegex(LbError, "message ID differs"):
+                orca_claim.context(root, "log.md", "notice", "other")

@@ -148,9 +148,11 @@ class HerdrBridgeTest(unittest.TestCase):
         wrong = {"ref": "earlier", "provenance": {"source": {
             "binding_id": "B", "operation_id": "previous", "assignment_revision": 3, "event_id": "event",
         }}}
-        current = {"ref": "current", "provenance": {"source": {
-            "binding_id": "B", "operation_id": "O", "assignment_revision": 3, "event_id": "event",
-        }}}
+        current = {"ref": "current", "provenance": {
+            "source": {"binding_id": "B", "operation_id": "O",
+                       "assignment_revision": 3, "event_id": "event"},
+            "native_evidence": {"result_sha256": "result", "reply_sha256": "reply"},
+        }}
         with patch.object(herdr_bridge.task_coordination, "show_snapshot", return_value={
             "results": [old, wrong, current],
         }):

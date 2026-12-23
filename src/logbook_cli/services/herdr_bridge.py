@@ -201,9 +201,12 @@ class Bridge:
         results = []
         if started:
             for result in recorded:
-                source = (result.get("provenance") or {}).get("source") or {}
+                provenance = result.get("provenance") or {}
+                source = provenance.get("source") or {}
+                evidence = provenance.get("native_evidence") or {}
                 if (
-                    source.get("binding_id") == self.binding_id
+                    evidence.get("result_sha256") and evidence.get("reply_sha256")
+                    and source.get("binding_id") == self.binding_id
                     and source.get("operation_id") == self.operation_id
                     and source.get("assignment_revision") == self.binding["assignment_revision"]
                     and source.get("event_id")

@@ -44,6 +44,8 @@ On a mail wake, read only your own inbox with one bounded tool invocation:
 Do not add --wait or set a different terminal, sender, or Run. Use the original message ID and
 the value following lb-orca-notice in the dispatch body. With the command prefix above:
 1. Run claim-context {log} --notice NOTICE --message-id MESSAGE_ID --json.
+   If it reports started and you lost the original claim response, use the recovery in step 4
+   with the original challenge. Do not prepare another claim.
 2. Use its version_token in claim-prepare {log} --notice NOTICE --message-id MESSAGE_ID
    --expect-execution-version TOKEN --json. lb selects and verifies a persistent ancestor.
    If selection is missing or ambiguous, use ps -o pid=,ppid=,comm= -p "$$" and follow PPIDs
@@ -52,9 +54,13 @@ the value following lb-orca-notice in the dispatch body. With the command prefix
 3. Output only the returned assistant_reply as a visible assistant message and end the turn.
    Keep the challenge and original notice/message ID in this conversation for the next wake.
 4. On the continuation wake, do not replace the original message ID with the wake message ID.
-   Run claim-context again for the token, then claim {log} --notice NOTICE --message-id MESSAGE_ID
-   --challenge CHALLENGE --expect-execution-version TOKEN --json.
-5. Only after claim succeeds, perform the returned instruction. Write the result to a file
+   Run claim-context for the token; it waits briefly for the original receipt. If awaiting_claim,
+   run claim {log} --notice NOTICE --message-id MESSAGE_ID --challenge CHALLENGE
+   --expect-execution-version TOKEN --json. If claim fails or its response is missing, read
+   claim-context again. If it reports started and you did not receive the instruction, invoke
+   claim-recover {log} --notice NOTICE --message-id MESSAGE_ID --challenge CHALLENGE
+   --expect-execution-version CURRENT_TOKEN --json from the same process context.
+5. After claim or claim-recover returns the instruction, resume that operation without repeating work. Write the result to a file
    inside the control root. Run result-prepare {log} --notice NOTICE --message-id MESSAGE_ID
    --result-file FILE --expect-execution-version TOKEN --json with the current token.
 6. Output only the returned assistant_reply and end the turn. On the next continuation wake,

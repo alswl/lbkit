@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -92,3 +93,39 @@ class OrcaWaitWriterTest(unittest.TestCase):
                 with unified.retry_writer(Path("/example"), Path("/example/log.md")):
                     raise WriterBusy("from body")
         self.assertEqual(attempts, ["enter", "enter"])
+
+
+    def test_interrupted_sender_is_reconciled_from_original_receipt_without_resend(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            doc = SimpleNamespace(root=root, path=root / "log.md")
+            notice = "12345678-1234-1234-1234-123456789abc"
+            scratch = root / ("orca-notice-" + notice)
+            scratch.mkdir(mode=0o700)
+            (scratch / "origin").write_text(json.dumps({
+                "sender_handle": "term_original", "runtime_id": "instance",
+            }))
+            (scratch / "sender").write_text("term_original")
+            (scratch / "receipt").write_text(json.dumps({
+                "ok": True, "_meta": {"runtimeId": "instance"},
+                "result": {"message": {"id": "original"}},
+            }))
+            operation = {"id": "op", "request": {}, "notification": {"notice": notice},
+                         "outcome": "unknown", "claim": {}}
+            run = {"identity": {}, "execution": {"operations": {"op": operation}}}
+            from contextlib import nullcontext
+            with (
+                patch.object(orca_delivery, "read_document", return_value=doc),
+                patch.object(unified, "locate", return_value=(root / "run.json", run)),
+                patch.object(unified, "writer", return_value=nullcontext()),
+                patch.object(unified, "publish_run") as publish,
+                patch.object(orca_delivery.run_ownership, "require_coordinator"),
+                patch.object(orca_delivery.captain_handoff, "authority", return_value=root),
+                patch.object(orca_delivery.orca, "notification") as send,
+            ):
+                result = orca_delivery.wait_notification(
+                    root, "log.md", "op", unified.section_token(run, "execution"), 1, False,
+                )
+                self.assertEqual(result.value["operation"]["receipt"]["message_id"], "original")
+                publish.assert_called_once()
+                send.assert_not_called()

@@ -150,6 +150,7 @@ READ_ONLY = frozenset(
         "task execution-check",
         "task authority-challenge",
         "task agent inspect",
+        "agent orca claim-context",
         "task next",
         "skill list",
         "skill show",

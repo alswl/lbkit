@@ -2140,6 +2140,14 @@ lb agent orca claim LOG --notice NOTICE --message-id MESSAGE_ID \
   --challenge CHALLENGE --expect-execution-version TOKEN --json
 ```
 
+`claim-context` waits up to 30 seconds by default for the same notice's
+original message receipt to appear in the Run. Use `--timeout 0` for an
+immediate read. A native notification can arrive before the receipt
+publisher finishes. If publication was interrupted, the coordinator runs
+`lb agent wait --log LOG --operation-id OPERATION_ID --expect-version CURRENT_TOKEN --timeout 30 --json`
+to reconcile the original sender receipt. An absent receipt remains unknown.
+Neither side sends the notice again.
+
 Only a successful claim returns the instruction and records `started`.
 Preparation stores a private challenge digest and transcript prefix, with
 no change to the Run's claim state. The claim checks the immutable
@@ -2156,7 +2164,9 @@ lb agent orca claim-recover LOG --notice NOTICE --message-id MESSAGE_ID \
 Recovery reports `recovered: true`, writes no new fact and leaves the
 operation ID intact. Resume that operation where it stopped. Do not repeat
 work that already ran. Recovery refuses a changed binding, challenge,
-instruction, peer or completed operation. Assign, unassign, rebind and
+instruction, peer or completed operation. A reopened hard dependency also
+blocks recovery. The launch bootstrap takes the recovery branch when the
+same operation shows `started` and its instruction response was lost. Assign, unassign, rebind and
 release all refuse while that Task's operation is unsettled.
 
 After following that instruction, save the result as a file in the
@@ -2408,12 +2418,31 @@ lb task result-source LOG TASK_ID --input-file RESULT_JSON \
 
 Use the original operation ID and an actual evidence reference in START_JSON.
 Register an artifact only after verifying its contents and provenance.
+For operation-attributed results from a local Codex target, include the
+unique operation ID in the approved message and ask the recipient to write
+the result file, compute its SHA-256, and end the same native turn with
+exactly one assistant JSON object containing `operation_id` and
+`result_sha256`. For example:
+
+```json
+{"operation_id":"reverse-operation","result_sha256":"SHA256_OF_RESULT_BYTES"}
+```
+
+Use the actual lowercase hex digest. Write only the JSON object in the final
+assistant reply. The file reference must resolve inside the control root.
+lb reads the existing local Codex session journal and requires that reply
+from a successfully completed turn that received the exact journaled Task
+prompt. A coordinator-supplied event and consecutive Herdr sequence alone
+cannot prove this. Legacy result-source commands without an operation keep
+their existing behavior.
 RESULT_JSON contains the recorded artifact reference, current assignment
 revision, original operation ID, and the saved managed Event ID. Select the
-`settled` Event whose observation includes the exact operation and a native
-completion position contiguous with its send baseline. Events with gaps,
-another operation's event, and ordinary idle states cannot establish result
-provenance.
+`settled` Event with a native completion position contiguous with the send
+baseline. If the event was recorded before the send receipt appeared, use
+that original Event ID. lb compares its stored position with the original
+operation receipt and suppresses a duplicate settled notification. A gap,
+another operation's event, or an idle state without native completion
+cannot establish result provenance.
 
 ```json
 {"ref":"RESULT_REF","source":{"binding_id":"BINDING_ID","operation_id":"reverse-operation","assignment_revision":1,"event_id":"MANAGED_EVENT_ID"},"observed_at":"2000-01-01T00:00:00Z"}

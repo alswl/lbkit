@@ -313,6 +313,7 @@ def result_value(runtime, refs, payload):
 
 
 def validate_operation_result(execution, runtime, task_id, source, events):
+    from logbook_cli.adapters import herdr
     from logbook_cli.wait_state import native_position
 
     operation_id = source["operation_id"]
@@ -346,11 +347,57 @@ def validate_operation_result(execution, runtime, task_id, source, events):
     completion = observed.get("native_completion")
     observed_binding = observed.get("binding", {})
     if (
-        observed.get("kind") != "settled" or observed.get("operation_id") != operation_id
+        observed.get("kind") != "settled"
+        or observed.get("operation_id") not in (None, operation_id)
         or not isinstance(completion, dict) or native_position(completion) != completion
         or any(observed_binding.get(key) != value for key, value in native.items())
     ):
         raise LbError("result completion event does not match the authorized native turn", EXIT_REFUSED)
+    if observed.get("operation_id") is None:
+        baseline = herdr.prompt_baseline(native, operation.get("receipt"))
+        if (
+            baseline is None or completion["terminal_id"] != baseline["terminal_id"]
+            or not 1 <= completion["state_change_seq"] - baseline["state_change_seq"] <= 2
+        ):
+            raise LbError("early Herdr completion does not match the submitted receipt baseline", EXIT_REFUSED)
+    return binding, operation
+
+
+def operation_result_digest(doc, ref):
+    from hashlib import sha256
+
+    from logbook_cli import state
+    from logbook_cli.document import safe_path
+
+    path = safe_path(doc.root, ref, field="operation result file")
+    data = state.read_regular(doc.root, path, limit=16 * 1024 * 1024)
+    if len(data) > 16 * 1024 * 1024:
+        raise LbError("operation result file exceeds the verification limit", EXIT_REFUSED)
+    return sha256(data).hexdigest()
+
+
+def verify_operation_reply(doc, binding, operation, ref):
+    from datetime import datetime
+    from pathlib import Path
+
+    from logbook_cli.adapters import codex_replies
+
+    digest = operation_result_digest(doc, ref)
+    try:
+        if binding["machine"] != "local":
+            raise ValueError
+        initiated = datetime.fromisoformat(operation["binding_evidence"]["verified_at"])
+        if initiated.utcoffset() is None:
+            raise ValueError
+        proof = codex_replies.read_task_result(
+            binding["session_id"], Path(binding["work_context"]["working_directory"]),
+            operation["id"], operation["request"]["message_digest"], initiated, digest,
+        )
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        raise LbError("native operation result proof unavailable", EXIT_REFUSED) from exc
+    if not isinstance(proof, codex_replies.Reply):
+        raise LbError("no completed native reply for the exact operation prompt and result bytes", EXIT_REFUSED)
+    return {"result_sha256": digest, "reply_sha256": proof.digest, "observed_at": proof.observed_at}
 
 
 def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
@@ -370,6 +417,27 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
         candidate = copy.deepcopy(snapshot["execution"]["tasks"].get(task_id, initial_runtime()))
         bind_value(candidate, payload)
         orca.inspect(payload, orca.configured_executable(doc.root))
+    native_evidence = None
+    if (
+        action == "result-source" and isinstance(payload, dict)
+        and isinstance(payload.get("source"), dict) and "operation_id" in payload["source"]
+    ):
+        from logbook_cli import observation
+        from logbook_cli.services.run_ownership import require_coordinator
+
+        _, snapshot = unified.locate(doc.root, doc.path, required=True)
+        if execution_token != unified.section_token(snapshot, "execution"):
+            raise LbError("execution version conflict; reread context", EXIT_REFUSED)
+        require_coordinator(snapshot)
+        current, task = require_synced(root, log, task_id)
+        execution = snapshot["execution"]
+        runtime = copy.deepcopy(execution["tasks"].get(task_id, initial_runtime()))
+        result_value(runtime, artifact_refs(task), payload)
+        monitoring, _ = observation.read(current)
+        binding, operation = validate_operation_result(
+            execution, runtime, task_id, payload["source"], (monitoring or {}).get("events", []),
+        )
+        native_evidence = verify_operation_reply(current, binding, operation, payload["ref"])
     writer = unified.retry_writer if orca_bind else unified.writer
     with writer(doc.root, doc.path, dry_run):
         doc, task = require_synced(root, log, task_id)
@@ -416,6 +484,12 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
                     value["execution"], runtime, task_id, source,
                     (monitoring or {}).get("events", []),
                 )
+                if native_evidence is None or operation_result_digest(doc, payload["ref"]) != native_evidence["result_sha256"]:
+                    raise LbError("operation result bytes changed before registration", EXIT_REFUSED)
+                provenance = runtime["result_sources"][payload["ref"]]
+                if provenance.get("native_evidence", native_evidence) != native_evidence:
+                    raise LbError("operation result native evidence changed", EXIT_REFUSED)
+                provenance["native_evidence"] = native_evidence
         prior = value["execution"]["tasks"].get(task_id)
         if (
             action in {"assign", "unassign", "bind"}

@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -60,7 +61,10 @@ def read_reply(
     not_before: datetime,
     *,
     journal_root: Path | None = None,
+    decode_reply: Callable[[str, str, datetime], Reply | InvalidEvidenceType | None] | None = None,
+    require_completed_turn: bool = False,
 ) -> Reply | InvalidEvidenceType | None:
+    decode_reply = decode_reply or _result
     try:
         if str(uuid.UUID(session_id)) != session_id:
             raise ValueError("noncanonical ID")
@@ -146,7 +150,7 @@ def read_reply(
                     and payload.get("error") is None
                     and payload.get("last_agent_message") == last_message[0]
                 ):
-                    return _result(last_message[0], request_id, when)
+                    return decode_reply(last_message[0], request_id, when)
                 awaiting = False
                 turn = prompt_at = last_message = None
                 cwd_conflict = False
@@ -178,12 +182,11 @@ def read_reply(
                     prompt_at = when
             elif role == "assistant" and awaiting:
                 phase, status = payload.get("phase"), payload.get("status")
-                if phase == "final_answer" and status == "completed":
-                    return _result(_text(payload, "output_text"), request_id, when)
+                if phase == "final_answer" and status == "completed" and not require_completed_turn:
+                    return decode_reply(_text(payload, "output_text"), request_id, when)
                 # Unmarked messages need the turn's matching terminal record.
                 if (
-                    phase is None
-                    and status is None
+                    ((phase is None and status is None) or (phase == "final_answer" and status == "completed"))
                     and prompt_at is not None
                     and when >= prompt_at
                 ):
@@ -213,3 +216,22 @@ def _result(
     if not evidence.strip():
         return None
     return Reply(value["status"], when.isoformat(), _digest(message), evidence.strip())
+
+
+def read_task_result(
+    session_id, directory, operation_id, prompt_digest, not_before, result_digest, *, journal_root=None,
+):
+    """Match the exact authorized prompt and completed native assistant result."""
+    def decode(message, request_id, when):
+        try:
+            payload = json.loads(message, object_pairs_hook=state.unique_object)
+        except (TypeError, ValueError, RecursionError):
+            return None
+        if payload != {"operation_id": request_id, "result_sha256": result_digest}:
+            return None
+        return Reply("passed", when.isoformat(), _digest(message), result_digest)
+
+    return read_reply(
+        session_id, directory, operation_id, prompt_digest, not_before,
+        decode_reply=decode, require_completed_turn=True, journal_root=journal_root,
+    )
