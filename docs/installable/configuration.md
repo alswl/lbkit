@@ -45,7 +45,25 @@ read-only evidence or a human answer, never invented.
 
 `settings.runtime` contains `adapter`, optional provider `quota` declarations and
 `herdr` parameters (`workspace_id_env`, `label_prefix`, `shell`,
-`permission_mode`). It contains no launcher or launcher alternatives.
+`permission_mode`). The Herdr and Orca settings can coexist. A missing or
+null `adapter` resolves to `herdr`. An explicit value can be `herdr` or `orca`.
+The selected runtime is the default for configuration resolution. Explicit
+`lb agent herdr` and `lb agent orca` commands select their named runtime,
+and Task send selects the current verified target binding regardless of the
+configured default.
+
+An optional `settings.runtime.orca.cli_command` supplies the absolute path
+of the official Orca executable. `ORCA_CLI_COMMAND` is a per-process absolute
+path override. If both are absent, lb looks for `orca` on PATH. The path is one
+argument and can contain spaces. The Orca section accepts only `cli_command`.
+Local Orca discovery and lifecycle resolve independently of running Herdr.
+
+An available agent can declare an explicit `orca` mapping with
+`agent_id`, `model`, `effort`, and `surface` (`chat` or `terminal`).
+This mapping authorizes only the configured native launch selection. The
+agent's existing wrapper, arguments, and regular model are preserved.
+A missing mapping cannot be inferred from a shell function.
+
 `label_prefix` is optional single-line text (default empty), consumed by
 `lb herdr` for supported tab/pane creation and by `lb agent herdr open`. It affects
 human-visible names only, never logical agent IDs. A name already starting with
@@ -152,3 +170,40 @@ launchers become `settings` and `agents`, skill entries become `recipes` with ex
 `applies_to`/`excludes`. New objects start as draft. Show the diff for human
 confirmation, run `lb config check`, and delete the old files only when the human
 agrees. The installer only creates missing files from their templates.
+
+
+### Select and inspect a runtime
+
+```yaml
+settings:
+  runtime:
+    adapter: herdr
+    orca:
+      cli_command: /absolute/path/to/orca
+```
+
+This is a settings patch. An Orca launch mapping is an agent object patch:
+
+```yaml
+orca:
+  agent_id: codex
+  model: example-model
+  effort: low
+  surface: terminal
+```
+
+```sh
+lb config check --json
+lb config show --json
+lb config update --input-file RUNTIME_PATCH --expect-version CONFIG_TOKEN --dry-run --json
+lb config agent update WORKER --input-file AGENT_PATCH --expect-version CONFIG_TOKEN --dry-run --json
+lb config resolve --agent WORKER --runtime orca --json
+lb config resolve --agent WORKER --runtime herdr --json
+```
+
+Use the token from `config show` for each write, refreshing it after a
+successful change. Remove `--dry-run` to apply the reviewed patch.
+`config show` returns the stored mapping. `config resolve` additionally
+reports `runtime_adapter`, `runtime_source`, and `orca_launch_mapping`.
+An explicit `--runtime` applies only to that resolve call. The commands
+check configuration shape and leave runtime availability to live commands.

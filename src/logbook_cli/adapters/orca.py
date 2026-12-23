@@ -3,9 +3,9 @@
 import json
 import os
 import subprocess
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from logbook_cli import records
+from logbook_cli import configuration, records
 from logbook_cli.document import EXIT_REFUSED, LbError
 
 SESSION_PREFIX = "orca_session_id:"
@@ -46,13 +46,16 @@ def validate_binding(binding):
     raise LbError("Orca recipient does not match its address kind", EXIT_REFUSED)
 
 
-def configured_executable():
+def configured_executable(root=None):
+    config_path = Path(root).resolve() / configuration.NAME if root is not None else None
+    configured = None
+    if config_path is not None and (config_path.exists() or config_path.is_symlink()):
+        _, _, value = configuration.read(config_path.parent)
+        configured = configuration.runtime_settings(value["settings"]).get("orca", {}).get("cli_command")
     executable = os.environ.get("ORCA_CLI_COMMAND")
-    if executable is None:
-        return "orca"
-    if not PurePosixPath(executable).is_absolute() or "\x00" in executable:
-        raise LbError("ORCA_CLI_COMMAND must be an absolute executable path", EXIT_REFUSED)
-    return executable
+    if executable is not None:
+        return configuration.orca_cli_path(executable, "ORCA_CLI_COMMAND")
+    return configured if configured is not None else "orca"
 
 
 def request(executable, *arguments):
@@ -313,3 +316,29 @@ def launch(executable, mapping, selector, directory, runtime_id, retry_launch=No
         return evidence
     except (OSError, subprocess.SubprocessError, AttributeError, KeyError, TypeError, ValueError):
         return {"status": "unknown"}
+
+
+def transcript(binding, executable):
+    """Read a complete, explicitly addressed Orca agent conversation."""
+    runtime_id, result = request(executable, "agent", "read", binding["session_id"], "--limit", "100")
+    if runtime_id != binding["runtime_locator"]["runtime_id"]:
+        raise LbError("Orca transcript runtime changed", EXIT_REFUSED)
+    return transcript_snapshot(result, binding["session_id"])
+
+
+def transcript_snapshot(result, session_id):
+    if (
+        identity(result.get("orcaSessionId")) != session_id
+        or result.get("limited") is not False
+    ):
+        raise LbError("Orca transcript is incomplete or from another session", EXIT_REFUSED)
+    entries = rows(result, "entries")
+    if len(entries) > 100 or any(
+        not isinstance(entry.get("kind"), str)
+        or not isinstance(entry.get("role"), str)
+        or not isinstance(entry.get("text"), str)
+        or ("tools" in entry and not isinstance(entry["tools"], list))
+        for entry in entries
+    ):
+        raise LbError("Orca transcript entries cannot be authenticated", EXIT_REFUSED)
+    return {"session_id": session_id, "state": result.get("state"), "entries": entries}

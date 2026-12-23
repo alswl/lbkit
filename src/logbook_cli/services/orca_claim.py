@@ -1,6 +1,5 @@
 """Protected Orca delivery transitions for a peer-authenticating host broker."""
 
-from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
@@ -10,20 +9,15 @@ from logbook_cli.document import EXIT_REFUSED, LbError, safe_path
 MAX_INSTRUCTION_BYTES = 1024 * 1024
 
 
-@dataclass(frozen=True)
-class NativeReply:
-    """Evidence from a trusted native transcript reader, never a CLI input."""
-
-    session_id: str
-    entry_id: str
-    position: int
-    role: str
-    text: str
+def prefix(snapshot):
+    entries = snapshot["entries"]
+    return {"count": len(entries), "sha256": unified.digest(entries)}
 
 
-def initial(source, challenge):
+def initial(source, challenge, baseline):
     return {
         "source": source, "challenge_sha256": sha256(challenge.encode()).hexdigest(),
+        "baseline": prefix(baseline) if baseline is not None else None,
         "started": None, "result": None,
     }
 
@@ -72,16 +66,28 @@ def marker(operation, challenge, kind, result_digest=None):
     return " ".join(parts)
 
 
-def require_reply(reply, session_id, expected):
+def require_reply(snapshot, baseline, session_id, expected):
     if (
-        reply.session_id != session_id
-        or reply.role != "assistant"
-        or not reply.entry_id
-        or type(reply.position) is not int
-        or reply.position < 0
-        or reply.text.strip() != expected
+        baseline is None
+        or snapshot["session_id"] != session_id
+        or snapshot["state"] != "done"
     ):
-        raise LbError("Orca assistant transcript evidence does not match", EXIT_REFUSED)
+        raise LbError("Orca assistant transcript evidence is unavailable", EXIT_REFUSED)
+    entries = snapshot["entries"]
+    offset = baseline["count"]
+    if offset >= len(entries) or unified.digest(entries[:offset]) != baseline["sha256"]:
+        raise LbError("Orca transcript does not strictly extend the verified prefix", EXIT_REFUSED)
+    matches = [index for index, entry in enumerate(entries) if entry["text"] == expected]
+    if len(matches) != 1 or matches[0] < offset:
+        raise LbError("Orca challenge response is missing, ambiguous or replayed", EXIT_REFUSED)
+    match = entries[matches[0]]
+    if match["role"] != "assistant" or match.get("tools"):
+        raise LbError("Orca challenge response is not an assistant message", EXIT_REFUSED)
+    return {
+        "position": matches[0],
+        "entry_sha256": unified.digest(match),
+        "prefix": prefix(snapshot),
+    }
 
 
 def read_instruction(root, source, expected_sha256):
@@ -100,12 +106,14 @@ def accept(root: Path, run, operation, session_id, challenge, reply):
     current_binding(run, operation, session_id)
     if status(operation) != "awaiting_claim" or "claim" not in operation:
         raise LbError("Orca operation cannot be claimed", EXIT_REFUSED)
-    require_reply(reply, session_id, marker(operation, challenge, "started"))
     claim = operation["claim"]
+    evidence = require_reply(
+        reply, claim.get("baseline"), session_id, marker(operation, challenge, "started"),
+    )
     instruction = read_instruction(root, claim["source"], operation["request"]["message_digest"])
     return {
         **operation,
-        "claim": {**claim, "started": {"entry_id": reply.entry_id, "position": reply.position}},
+        "claim": {**claim, "started": evidence},
     }, instruction
 
 
@@ -116,22 +124,21 @@ def complete(run, operation, session_id, challenge, reply, result):
         raise LbError("Orca operation has no eligible result", EXIT_REFUSED)
     claim = operation["claim"]
     digest = sha256(result.encode()).hexdigest()
-    require_reply(reply, session_id, marker(operation, challenge, "result", digest))
-    if (reply.entry_id == claim["started"]["entry_id"]
-        or reply.position <= claim["started"]["position"]):
-        raise LbError("Orca result requires fresh assistant evidence", EXIT_REFUSED)
+    evidence = require_reply(
+        reply, claim["started"].get("prefix"), session_id,
+        marker(operation, challenge, "result", digest),
+    )
     return {
         **operation,
-        "claim": {**claim, "result": {"entry_id": reply.entry_id, "sha256": digest}},
+        "claim": {**claim, "result": {**evidence, "sha256": digest}},
     }
 
 
-def transition(root, log, operation_id, execution_token, *, verify_peer, read_reply, result=None):
+def transition(root, log, operation_id, execution_token, *, verify_peer, result=None):
     """Commit through a trusted broker using independent process and transcript evidence.
 
     The broker must authenticate the connection's process against the binding.
-    The transcript reader must supply original assistant entry identity and order.
-    Neither callback is exposed as a caller-supplied CLI argument.
+    Read the original transcript through Orca; callers supply no transcript fields.
     """
     from logbook_cli import execution as policy
     from logbook_cli.adapters import orca
@@ -169,11 +176,12 @@ def transition(root, log, operation_id, execution_token, *, verify_peer, read_re
         with orca_ownership.reserve(
             current, run, task_id, binding, dry_run=False, require_existing=True
         ):
-            orca.inspect(binding)
+            executable = orca.configured_executable(root)
+            orca.inspect(binding, executable)
             if verify_peer(binding) != session_id:
                 raise LbError("Orca claim peer is outside the original session", EXIT_REFUSED)
             challenge = orca_delivery.claim_challenge(operation["notification"]["notice"])
-            reply = read_reply(binding, operation, challenge)
+            reply = orca.transcript(binding, executable)
             if result is None:
                 updated, instruction = accept(
                     doc.root, run, operation, session_id, challenge, reply
@@ -182,7 +190,7 @@ def transition(root, log, operation_id, execution_token, *, verify_peer, read_re
             else:
                 updated = complete(run, operation, session_id, challenge, reply, result)
                 outcome = {"result": updated["claim"]["result"], "business_status": "result"}
-            orca.inspect(binding)
+            orca.inspect(binding, executable)
             if verify_peer(binding) != session_id:
                 raise LbError("Orca claim peer changed before commit", EXIT_REFUSED)
             execution["operations"][operation_id] = updated
@@ -192,7 +200,7 @@ def transition(root, log, operation_id, execution_token, *, verify_peer, read_re
                     "kind": "business-action",
                     "source": {
                         "kind": "runtime_observation",
-                        "ref": unified.digest({"session": session_id, "entry": reply.entry_id}),
+                        "ref": unified.digest({"session": session_id, "entry": updated["claim"]["started"]}),
                     },
                     "operation_id": operation_id,
                     "outcome": "started",

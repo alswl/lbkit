@@ -10,7 +10,7 @@ import hashlib
 import io
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -126,6 +126,32 @@ def execution_seats(settings):
     return policy
 
 
+def runtime_settings(settings):
+    runtime = settings.get("runtime", {})
+    if not isinstance(runtime, dict):
+        refuse("settings.runtime must be a mapping")
+    adapter = runtime.get("adapter")
+    if adapter not in (None, "herdr", "orca"):
+        refuse("settings.runtime.adapter must be herdr, orca or null")
+    if "orca" in runtime:
+        orca = runtime["orca"]
+        if not isinstance(orca, dict) or set(orca) - {"cli_command"}:
+            refuse("settings.runtime.orca accepts only cli_command")
+        if "cli_command" in orca:
+            orca_cli_path(orca["cli_command"], "settings.runtime.orca.cli_command")
+    return runtime
+
+
+def orca_cli_path(value, field):
+    if (
+        not isinstance(value, str) or value != value.strip()
+        or any(ord(char) < 32 for char in value)
+        or not PurePosixPath(value).is_absolute() or value == "/"
+    ):
+        refuse(f"{field} must be an absolute executable path")
+    return value
+
+
 def orca_mapping(value):
     required = {"agent_id", "model", "effort", "surface"}
     if not isinstance(value, dict) or set(value) != required:
@@ -169,6 +195,7 @@ def validate(value, name=NAME):
         if key in settings and not isinstance(settings[key], dict):
             refuse(f"settings.{key} must be a mapping")
     execution_seats(settings)
+    runtime_settings(settings)
     for identity, obj in value["agents"].items():
         common("agents", identity, obj)
         launcher = obj.get("launcher")
@@ -239,7 +266,7 @@ def object_digest(obj):
     )
 
 
-def resolve(root, agent=None, overrides=None):
+def resolve(root, agent=None, overrides=None, *, runtime_adapter=None):
     _, data, value = read(root)
     effective = copy.deepcopy(value["settings"])
     sources = {}
@@ -278,14 +305,25 @@ def resolve(root, agent=None, overrides=None):
     if agent is not None:
         effective["default_agent"] = agent
         sources["default_agent"] = "--agent"
+    if runtime_adapter is not None:
+        runtime = effective.setdefault("runtime", {})
+        if not isinstance(runtime, dict):
+            refuse("settings.runtime must be a mapping")
+        runtime["adapter"] = runtime_adapter
+        sources["runtime.adapter"] = "--runtime"
     candidate = copy.deepcopy(value)
     candidate["settings"] = effective
     validate(candidate)
     selected = effective.get("default_agent")
     obj = value["agents"].get(selected) if selected else None
+    runtime = runtime_settings(effective)
+    adapter = runtime.get("adapter") or "herdr"
     return {
         "version_token": digest(data),
         "settings": effective,
+        "runtime_adapter": adapter,
+        "runtime_source": sources.get("runtime.adapter", "default") if runtime.get("adapter") else "default",
+        "orca_launch_mapping": obj.get("orca") if obj and adapter == "orca" else None,
         "sources": sources,
         "agent_id": selected,
         "agent_source": f"{NAME}:agents.{selected}" if selected else None,

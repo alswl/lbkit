@@ -21,12 +21,12 @@ def check_token(run, token):
 def launch(root, log, agent, worktree_id, working_directory, operation_id,
            execution_token, dry_run, retry_launch):
     records.single_line(operation_id, "operation_id")
-    resolved = configuration.resolve(root, agent)
+    resolved = configuration.resolve(root, agent, runtime_adapter="orca")
     config = resolved["agent"]
     if not config or config["status"] != "available" or "orca" not in config:
         raise LbError("available agent requires an explicit Orca launch mapping", EXIT_REFUSED)
     mapping = configuration.orca_mapping(config["orca"])
-    executable = shutil.which(orca.configured_executable())
+    executable = shutil.which(orca.configured_executable(root))
     if executable is None or not os.path.isabs(executable):
         raise LbError("official Orca executable unavailable", EXIT_REFUSED)
     doc = read_document(root, log)
@@ -124,7 +124,7 @@ def release(root, log, task_id, binding_id, execution_token, dry_run):
         ):
             raise LbError("Orca release requires settled business operations", EXIT_REFUSED)
         with orca_ownership.reserve(doc, run, task_id, binding, dry_run=dry_run, require_existing=True):
-            orca.inspect(binding)
+            orca.inspect(binding, orca.configured_executable(doc.root))
             if not dry_run:
                 execution["tasks"][task_id]["current_binding_id"] = None
                 unified.publish_run(doc.root, path, run)

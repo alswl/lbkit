@@ -179,12 +179,15 @@ def orca_agent():
 @click.option("--session-id", required=True)
 @click.option("--worktree-id", required=True)
 @click.option("--working-directory", required=True)
+@ROOT
 @JSON
-def orca_find(session_id, worktree_id, working_directory, json):
+def orca_find(session_id, worktree_id, working_directory, root, json):
     """Resolve an explicit Orca session and verify its worktree and address."""
     from logbook_cli.adapters import orca
 
-    target = orca.locate(orca.configured_executable(), session_id, worktree_id, working_directory)
+    target = orca.locate(
+        orca.configured_executable(resolve_root(root)), session_id, worktree_id, working_directory,
+    )
     finish(Result(target), json)
 
 

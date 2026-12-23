@@ -31,7 +31,7 @@ def send_notification(
     doc, task_id, binding, operation_id, request, token,
     expected_observation, first_start, dry_run, source,
 ):
-    executable = shutil.which(orca.configured_executable())
+    executable = shutil.which(orca.configured_executable(doc.root))
     if executable is None or not os.path.isabs(executable):
         raise LbError("official Orca executable unavailable", EXIT_REFUSED)
     with run_ownership.transport_fence(doc, dry_run=dry_run):
@@ -69,6 +69,10 @@ def send_notification(
                 operations = run["execution"]["operations"]
                 notice = str(uuid.uuid4())
                 challenge = token_urlsafe(32)
+                try:
+                    baseline = orca.transcript(binding, executable)
+                except LbError:
+                    baseline = None
                 directory = receipt_dir(notice, create=True)
                 captain_handoff.save(directory, {"challenge": challenge}, "claim-challenge")
                 intent = {
@@ -77,7 +81,7 @@ def send_notification(
                     "dispatch_sequence": execution.next_dispatch_sequence(operations.values()),
                     "binding_evidence": transport.verified_binding_evidence(binding),
                     "notification": {"notice": notice},
-                    "claim": orca_claim.initial(source, challenge),
+                    "claim": orca_claim.initial(source, challenge, baseline),
                 }
                 operations[operation_id] = intent
                 unified.publish_run(doc.root, path, run)

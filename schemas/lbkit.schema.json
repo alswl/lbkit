@@ -56,7 +56,22 @@
           }
         },
         "runtime": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "adapter": {
+              "enum": ["herdr", "orca", null]
+            },
+            "orca": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "cli_command": {
+                  "type": "string",
+                  "pattern": "^/(?!.*[\\u0000-\\u001f]).*\\S$"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -120,6 +135,17 @@
               "unknown"
             ]
           },
+          "orca": {
+            "type": "object",
+            "required": ["agent_id", "model", "effort", "surface"],
+            "additionalProperties": false,
+            "properties": {
+              "agent_id": {"$ref": "#/$defs/native_argument"},
+              "model": {"$ref": "#/$defs/native_argument"},
+              "effort": {"$ref": "#/$defs/native_argument"},
+              "surface": {"enum": ["chat", "terminal"]}
+            }
+          },
           "suitable_for": {
             "type": "array",
             "items": {
@@ -132,6 +158,10 @@
     }
   },
   "$defs": {
+    "native_argument": {
+      "type": "string",
+      "pattern": "^(?![\\s-])(?!.*[\\u0000-\\u001f]).*\\S$"
+    },
     "seat_limit": {
       "type": ["integer", "null"],
       "minimum": 0

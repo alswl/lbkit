@@ -62,11 +62,15 @@ def check(root, json):
     ROOT,
     JSON,
     click.option("--agent"),
+    click.option("--runtime", type=click.Choice(["herdr", "orca"])),
     click.option("--input-file", help="Ephemeral settings overrides; no writes."),
 )
-def resolve(root, json, agent, input_file):
+def resolve(root, json, agent, input_file, runtime):
     base = Path(resolve_root(root)).resolve()
-    emit(cfg.resolve(base, agent, payload(base, input_file) if input_file else None))
+    emit(cfg.resolve(
+        base, agent, payload(base, input_file) if input_file else None,
+        runtime_adapter=runtime,
+    ))
 
 
 def registry(name, group):

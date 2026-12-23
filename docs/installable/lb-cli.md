@@ -2011,9 +2011,10 @@ The original evidence remains readable if a renderer is unavailable.
 
 ### Local Orca Task binding and inspection
 
-Set `ORCA_CLI_COMMAND` to the absolute path of the official executable on both
-local entry points. Supply the path as a single value, without arguments. When
-the variable is unset, lb resolves `orca` on PATH. Resolve an explicit Orca
+Configure the absolute executable path with `settings.runtime.orca.cli_command`
+or override it for each local entry point using `ORCA_CLI_COMMAND`. Supply the
+path as a single value without arguments. If neither is set, lb resolves
+`orca` on PATH. Resolve an explicit Orca
 native session in the intended local worktree:
 
 ```sh
@@ -2096,10 +2097,15 @@ message receipt. The claim transaction rechecks the Run and current
 assignment, verifies the original message file digest, and saves pickup
 before returning the instruction to the broker. The result transaction
 requires later assistant evidence correlated to the same operation.
+Orca's complete transcript snapshot must strictly extend the earlier prefix.
+lb saves a prefix length and digest and accepts only one new exact assistant
+response in a completed snapshot. Limited, rewritten or repeated transcript
+evidence is refused. The calculated position is an index in the verified
+snapshot and carries no native turn-ID semantics.
 The sender retains the original message file until the claim is committed.
 
-This candidate has no registered Orca peer and transcript provider for the
-protected host service. Accordingly, business wait can report a pending
+This candidate reads evidence through the official Orca transcript API.
+The protected host service still lacks an authenticated Orca peer provider. Accordingly, business wait can report a pending
 claim or a revoked binding, but a real receiver cannot invoke the internal
 claim or result transaction yet.
 

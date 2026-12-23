@@ -347,7 +347,7 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
                 from logbook_cli.services import orca_ownership
 
                 require_unique_orca_session(value["execution"]["tasks"], task_id, payload)
-                orca.inspect(payload)
+                orca.inspect(payload, orca.configured_executable(doc.root))
                 reservation = orca_ownership.reserve(
                     doc, value, task_id, payload, dry_run=dry_run
                 )
@@ -433,7 +433,7 @@ def inspect(root, log, task_id, binding_id):
     if binding["adapter"] == "orca":
         from logbook_cli.adapters import orca
 
-        observation = orca.inspect(binding)
+        observation = orca.inspect(binding, orca.configured_executable(root))
         return {
             "binding": binding, "observation": observation,
             "observation_token": unified.digest(observation), "sync_status": view["sync_status"],
