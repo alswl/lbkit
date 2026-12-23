@@ -1,14 +1,15 @@
 """Native evidence for the local guidance conversation."""
 
+import errno
+import fcntl
 import hashlib
 import json
 import os
-import pwd
 import re
 import secrets
-import sqlite3
 import stat
-from contextlib import closing, contextmanager
+import subprocess
+from contextlib import contextmanager
 from itertools import takewhile
 from pathlib import Path
 
@@ -152,19 +153,43 @@ def effect_receipt(receipt, types, target, cwd, runtime, expected):
 RECOVERY = "Read back the original turn in its pane before any further submission."
 
 
-def attempt_database():
-    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    if not home.is_absolute():
-        refuse(f"Guidance attempts require an absolute account home. {RECOVERY}")
-    directory = home.resolve(strict=True)
-    require_private(directory.lstat(), stat.S_ISDIR, shared_read=True)
-    for component in (".local", "state", "lbkit", "guidance-seat"):
-        directory /= component
-        directory.mkdir(mode=0o700, exist_ok=True)
-        require_private(
-            directory.lstat(), stat.S_ISDIR, shared_read=component != "guidance-seat"
-        )
-    return directory / f"{machine_id()}.sqlite3"
+def attempt_anchor(root):
+    root = Path(root).resolve(strict=True)
+    git = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+        ],
+        env={
+            **{
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("GIT_")
+            },
+            "GIT_CEILING_DIRECTORIES": str(root.parent),
+            "LC_ALL": "C",
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if git.returncode == 0:
+        top, common = map(Path, git.stdout.splitlines())
+        if top != root or not common.is_absolute():
+            refuse("Guidance storage requires the consumer repository root.")
+        return common.resolve(strict=True)
+    if (
+        git.returncode == 128
+        and git.stderr.startswith("fatal: not a git repository")
+        and not os.path.lexists(root / ".git")
+    ):
+        return root / ".lbkit"
+    refuse(f"Cannot resolve the consumer Git common directory. {RECOVERY}")
 
 
 def require_private(info, expected_type, *, shared_read=False):
@@ -241,63 +266,138 @@ def has_legacy_prompt(transcript, neutral_confirmed):
     )
 
 
-def check_attempt(db, key, phase):
-    stages = dict(
-        db.execute("SELECT phase, confirmed FROM attempts WHERE target = ?", (key,))
-    )
-    if 0 in stages.values():
-        refuse(f"Unresolved guidance attempt for this target. {RECOVERY}")
-    if phase in stages or "context" in stages:
-        refuse(f"Guidance phase already submitted for this target. {RECOVERY}")
-    return "neutral" in stages
-
-
 @contextmanager
-def prompt_attempt(socket, target, receipt, neutral, prepare=None):
-    """Persist one claim per target and phase before sending to Herdr."""
-    key = json.dumps([socket, *(target[name] for name in TARGET)])
-    phase = "neutral" if neutral else "context"
+def attempt_lock(root, socket, target):
+    """Lock the stable repository directory, never the removable state directory."""
     try:
-        path = attempt_database()
-        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        anchor = attempt_anchor(root)
+        fd = os.open(anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            require_private(os.fstat(descriptor), stat.S_ISREG)
+            require_private(os.fstat(fd), stat.S_ISDIR, shared_read=True)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                refuse(
+                    f"Another guidance operation is active in this repository. {RECOVERY}"
+                )
+            directory = anchor / "lbkit-guidance-seat"
+            if os.path.lexists(directory):
+                require_private(directory.lstat(), stat.S_ISDIR)
+            key = [machine_id(), socket, *(target[name] for name in TARGET)]
+            digest = hashlib.sha256(json.dumps(key).encode()).hexdigest()
+            yield directory / f"{digest}.json", key
         finally:
-            os.close(descriptor)
-        legacy = legacy_attempts(receipt)
-        with closing(sqlite3.connect(path)) as db:
-            db.execute("PRAGMA synchronous = EXTRA")
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                db.execute(
-                    "CREATE TABLE IF NOT EXISTS attempts ("
-                    "target TEXT NOT NULL, phase TEXT NOT NULL, "
-                    "confirmed INTEGER NOT NULL CHECK (confirmed IN (0, 1)), "
-                    "PRIMARY KEY (target, phase))"
-                )
-                db.executemany(
-                    "INSERT OR IGNORE INTO attempts VALUES (?, ?, ?)",
-                    ((key, stage, confirmed) for stage, confirmed in legacy.items()),
-                )
-            neutral_confirmed = check_attempt(db, key, phase)
-            evidence = prepare(neutral_confirmed) if prepare is not None else None
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                if check_attempt(db, key, phase) != neutral_confirmed:
-                    refuse("Startup evidence changed. Recheck the existing pane.")
-                db.execute("INSERT INTO attempts VALUES (?, ?, 0)", (key, phase))
-
-            yield evidence
-
-            with db:
-                db.execute(
-                    "UPDATE attempts SET confirmed = 1 WHERE target = ? AND phase = ?",
-                    (key, phase),
-                )
-    except (OSError, KeyError, sqlite3.Error) as exc:
+            os.close(fd)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         refuse(
             f"Guidance attempt record unavailable ({type(exc).__name__}). {RECOVERY}"
         )
+
+
+def read_attempt(path, key):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require_private(info, stat.S_ISREG)
+        if info.st_nlink != 1 or info.st_size > 65536:
+            refuse(f"Invalid guidance attempt record. {RECOVERY}")
+        record = json.load(stream)
+    stages = record.get("stages") if isinstance(record, dict) else None
+    if (
+        not isinstance(stages, dict)
+        or not stages
+        or record.get("target") != key
+        or any(
+            stage not in ("neutral", "context", "legacy") or type(confirmed) is not bool
+            for stage, confirmed in stages.items()
+        )
+    ):
+        refuse(f"Invalid guidance attempt record. {RECOVERY}")
+    return stages
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_attempt(path, key, stages):
+    try:
+        path.parent.mkdir(mode=0o700)
+    except FileExistsError:
+        require_private(path.parent.lstat(), stat.S_ISDIR)
+    else:
+        sync_directory(path.parent.parent)
+    staging = path.with_suffix(".tmp")
+    fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump({"target": key, "stages": stages}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(staging, path)
+        sync_directory(path.parent)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+@contextmanager
+def prompt_attempt(root, socket, target, receipt, neutral, prepare=None):
+    """Persist one claim per target and phase before sending to Herdr."""
+    phase = "neutral" if neutral else "context"
+    with attempt_lock(root, socket, target) as (path, key):
+        if os.path.lexists(path.with_suffix(".tmp")):
+            refuse(f"Interrupted guidance record publication. {RECOVERY}")
+        stored = read_attempt(path, key)
+        stages = legacy_attempts(receipt) | stored
+        if stages != stored:
+            write_attempt(path, key, stages)
+        if False in stages.values():
+            refuse(f"Unresolved guidance attempt for this target. {RECOVERY}")
+        if phase in stages or "context" in stages:
+            refuse(f"Guidance phase already submitted for this target. {RECOVERY}")
+        evidence = prepare("neutral" in stages) if prepare is not None else None
+        stages[phase] = False
+        write_attempt(path, key, stages)
+        yield evidence
+        stages[phase] = True
+        write_attempt(path, key, stages)
+
+
+def retire_attempt(root, socket, target, verify_terminal_lost, reconciled):
+    """Clean only this target after checking the original terminal is gone."""
+    with attempt_lock(root, socket, target) as (path, key):
+        stages = read_attempt(path, key)
+        staging = path.with_suffix(".tmp")
+        staged = read_attempt(staging, key)
+        recorded = bool(stages or staged)
+        if not recorded and not path.parent.is_dir():
+            return False
+        if (staged or False in stages.values()) and not reconciled:
+            refuse(
+                f"Reconcile the interrupted guidance attempt before retirement. {RECOVERY}"
+            )
+        verify_terminal_lost()
+        if staged:
+            staging.unlink()
+        if stages:
+            path.unlink()
+        if recorded:
+            sync_directory(path.parent)
+        try:
+            path.parent.rmdir()
+        except OSError as exc:
+            if exc.errno != errno.ENOTEMPTY:
+                raise
+        else:
+            sync_directory(path.parent.parent)
+        return recorded
 
 
 def challenge(context):
@@ -448,7 +548,17 @@ class Seat:
         return identity, gap, visible, token
 
     def turn(
-        self, target, cwd, runtime, token, session_id, context, timeout, *, receipt_path
+        self,
+        target,
+        cwd,
+        runtime,
+        token,
+        session_id,
+        context,
+        timeout,
+        *,
+        root,
+        receipt_path,
     ):
         pane = target["pane_id"]
         if context is None and runtime != "codex":
@@ -473,7 +583,7 @@ class Seat:
             return before, gap
 
         with prompt_attempt(
-            self.socket, target, receipt_path, context is None, prepare
+            root, self.socket, target, receipt_path, context is None, prepare
         ) as (
             before,
             gap,
@@ -514,6 +624,31 @@ class Seat:
                     "Read back this turn before any further submission."
                 )
         return identity, gap, reply, visible, current
+
+    def retire(self, root, target, reconciled):
+        def verify_terminal_lost():
+            result = object_at(self.call("api", "snapshot"), "result", "snapshot")
+            panes = result.get("panes")
+            if not isinstance(panes, list) or not panes:
+                refuse("Cannot verify the live pane inventory for retirement.")
+            terminals = {}
+            for pane in panes:
+                if not isinstance(pane, dict):
+                    refuse("Cannot verify the live pane inventory for retirement.")
+                pane_id = field(pane, "pane_id", "result.snapshot.panes")
+                if pane_id in terminals:
+                    refuse("Duplicate pane in the live inventory for retirement.")
+                terminals[pane_id] = field(pane, "terminal_id", "result.snapshot.panes")
+            if self.caller not in terminals:
+                refuse("Calling pane missing from the live inventory for retirement.")
+            if target["terminal_id"] in terminals.values():
+                refuse(
+                    "Original guidance terminal is still present. Keep its attempt record."
+                )
+
+        return retire_attempt(
+            root, self.socket, target, verify_terminal_lost, reconciled
+        )
 
     def enter(self, target, cwd, runtime, token, session_id, start):
         def verify():

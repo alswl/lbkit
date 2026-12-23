@@ -355,15 +355,19 @@ local operator profile while servicing
 [legacy signed handoff records](../installable/lb-cli.md#legacy-signed-guidance-records).
 Older launchers and separate operator profiles may not share those holds.
 
-For guidance-seat turn deduplication, use aligned launchers under the same OS
-account and machine. Before switching from the receipt-local journal, quiesce
-older launchers and reconcile uncertain submissions using the original
-receipts, sidecars and pane readbacks. Keep the private per-machine SQLite
-database in `.local/state/lbkit/guidance-seat/` under the account's canonical
-home, beside `herdr-capacity`. Unit tests inject a temporary database and use
-mocked transport for a single turn or isolated SQLite workers for admission.
-Run live neutral-to-context continuation with a receipt copy in the external
-verification repository.
+Use aligned guidance-seat launchers under the same OS account and machine
+against the same consumer Git common directory. Before switching from a
+receipt-local or pre-release SQLite launcher, stop all older launchers and
+finish or reconcile their existing targets using the original receipts,
+sidecars and pane readbacks. Start fresh targets with the new launcher.
+The new launcher leaves the old database untouched. A separate Git clone
+has its own claim namespace. Keep each active target on one consumer
+repository throughout the handoff.
+
+Unit tests inject a fixture machine identity and mock native transport.
+The storage unit exercises real competing processes with a temporary Git
+repository and linked worktree. Run live receipt-copy continuation and
+terminal retirement in the external verification repository.
 
 Use the operating system account's canonical home for the shared guidance
 registry. Before upgrading an active profile from a candidate that used

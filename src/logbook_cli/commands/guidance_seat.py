@@ -5,6 +5,7 @@ from pathlib import Path
 
 import click
 
+from logbook_cli.commands.common import resolve_root
 from logbook_cli.document import LbError
 from logbook_cli.services import guidance_seat as service
 
@@ -116,6 +117,7 @@ def turn(session, receipt, cwd, runtime, input_token, native_id, context, timeou
         native_id,
         message,
         timeout,
+        root=resolve_root(None),
         receipt_path=receipt,
     )
     emit(
@@ -168,3 +170,22 @@ def enter(session, receipt, cwd, runtime, native_id, input_token, start):
         next="Verify usable input in the returned viewport.",
     )
     click.echo(visible)
+
+
+@guidance_seat.command()
+@click.option(
+    "--receipt",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--reconciled",
+    is_flag=True,
+    help="Confirm operator reconciliation of an interrupted attempt before retirement.",
+)
+@click.pass_obj
+def retire(session, receipt, reconciled):
+    """Remove this target's attempt record after its terminal is gone."""
+    seat = service.Seat(session)
+    owned = target(seat, receipt)
+    emit(target=owned, retired=seat.retire(resolve_root(None), owned, reconciled))

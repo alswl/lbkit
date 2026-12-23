@@ -1592,23 +1592,39 @@ lb --root ROOT herdr -- --session SESSION tab create --workspace WORKSPACE --cwd
   input. The native snapshot and focus calls remain
   separate operations.
 
-Before submission, the CLI commits a claim in a private per-machine SQLite
-database at `.local/state/lbkit/guidance-seat/` under the OS account's
-canonical home. The registry path is independent of `HOME`,
-`XDG_STATE_HOME` and the working directory. The state path requires
-account-owned directories without symlink components below the canonical
-home, writable only by the owner. The registry directory and database are
-owner-private.
-The canonical Herdr socket and the creation response's workspace, tab, pane
-and terminal identify the target. The database admits one neutral and one
-context phase per target. An existing native ID permits context directly.
-A confirmed neutral turn permits context with the newly checked token.
-A timeout, interruption or ambiguous readback leaves a claim unresolved and
-blocks either phase across working directories, receipt copies and token
-changes. Read back the original turn and reconcile it in the original pane.
-The CLI provides no reset or automatic resend. For an incomplete semantic
-reply, resolve the missing fields in the original conversation under operator
-control before entry.
+Use the same consumer repository for the entire handoff. Pass
+`lb --root ROOT agent guidance-seat ...` from other directories. Before
+submission, the CLI takes an exclusive, nonblocking `flock` on that
+repository's Git common directory, shared by its linked worktrees. It
+atomically writes and syncs an owner-private JSON claim under
+`<git-common-dir>/lbkit-guidance-seat/` before sending. Non-Git test consumers
+can supply an existing owner-controlled `ROOT/.lbkit` directory as the lock
+anchor. The lock is released on return, error or process exit. An overlapping
+operation in the same repository refuses while the lock is held.
+
+The local machine, canonical Herdr socket, workspace, tab, pane and terminal
+identify the target. An existing native ID permits context directly. A
+confirmed neutral turn permits one context turn with the newly checked token.
+A timeout, interruption or ambiguous readback leaves an unresolved claim that
+blocks both phases, including from another working directory, a receipt copy
+or a refreshed token. Read back the original turn in its original pane. For
+an incomplete semantic reply, resolve the missing fields in the original
+conversation under operator control before entry.
+
+Keep the receipt and claim throughout the original terminal's lifetime, even
+after successful entry. When the terminal has been closed in the ordinary
+course of the conversation, run
+`lb --root ROOT agent guidance-seat [--session SESSION] retire --receipt FILE`
+from another pane on the same server and workspace. This command verifies
+the terminal's absence from the live pane inventory under the same lock and
+automatically removes only this target's validated record and the state
+directory if empty. The old receipt still has to match a live terminal before
+any send. Repeated retirement of an already removed record is harmless. For
+an interrupted attempt, first reconcile the original readback with the
+operator, then add `--reconciled` after the original terminal is gone.
+Unavailable or incomplete inventory, invalid files and live terminals
+preserve the claim. Retirement is an explicit lifecycle step after terminal
+closure. It does not close panes or require a background watcher.
 
 Keep the original creation response and any legacy `FILE.attempts` sidecar.
 The CLI imports records it finds beside the resolved receipt when attempting

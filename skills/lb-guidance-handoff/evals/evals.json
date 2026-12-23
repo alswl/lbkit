@@ -104,8 +104,8 @@
       "expected_output": "Admit a single send in the race. The unknown outcome survives the process exit and blocks further sends to that target. A confirmed neutral reply permits the context phase, and a different target has independent admission.",
       "files": [],
       "expectations": [
-        "Use a private temporary registry and the same verified service and target identity for competing processes. Verify original-turn recovery instructions after the interrupted attempt.",
-        "Record the legacy hold on discovery and refuse later copies. Verify a confirmed context turn cannot be replayed with a fresh token."
+        "Use a temporary consumer Git repository and a linked worktree with the same verified service and target identity for competing processes. Verify original-turn recovery instructions after the interrupted attempt.",
+        "Record the legacy hold on discovery and refuse later copies. Verify a confirmed context turn cannot be replayed with a fresh token. Retire only after verified terminal closure and check that only the target record and resulting empty state directory disappear."
       ]
     }
   ]

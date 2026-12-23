@@ -90,10 +90,12 @@ separate snapshot and focus calls still admit a race after the read.
 
 ## Case 34509
 
-Use two real processes and a private temporary SQLite registry. Match both
-processes to the same fixture socket and creation target while varying their
-receipts and current directories. Verify exactly one claim, interrupt the
-winner after the commit, and try both phases again with fresh observations.
+Use two real processes with a disposable consumer Git repository and a linked
+worktree. Match both processes to the same fixture socket and creation target
+while varying receipt copies, current directories and the worktree used for
+`--root`. Verify exactly one claim under the physical Git common directory.
+Interrupt the winner after claim publication and try both phases again with
+fresh observations. Verify the repository lock releases on process exit.
 The original claim must block both. Verify that a confirmed neutral permits
 one context turn and that a different target remains eligible. Once an
 incomplete legacy sidecar is observed, verify that a copy without the
@@ -110,3 +112,16 @@ refuse a repeated context submission with a fresh token. In a separate
 existing-ID trial, include an assistant example quoting a legacy READY
 instruction before the first context turn. Then repeat with an actual legacy
 user context prompt and verify admission is refused before sending.
+
+
+Complete normal entry and verify that retirement refuses while the original
+terminal is live, with the copied receipt and both old and freshly observed
+input tokens still unable to submit again. After ordinary terminal close,
+retire using the original receipt from the same server and workspace. Check
+that the target record and resulting empty state directory disappear. An old
+receipt and token must still fail live identity checks. Verify that active
+or unrelated records, symlinks, malformed storage and other Git data survive.
+For an interrupted send, check that incomplete inventory refuses retirement,
+and that retirement requires explicit reconciliation plus verified terminal
+absence. Test a disposable non-Git consumer with an existing `.lbkit`
+directory independently of the current directory and receipt path.

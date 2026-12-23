@@ -1,10 +1,10 @@
 import json
 import multiprocessing
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from logbook_cli.document import LbError
@@ -167,17 +167,16 @@ class EntryTests(unittest.TestCase):
         )
 
 
-def compete(database, directory, receipt, barrier, result, release):
+def compete(root, directory, receipt, barrier, result, release):
     os.chdir(directory)
     receipt_path = Path(receipt)
     target = seat.creation(
         json.loads(receipt_path.read_bytes()), TARGET["workspace_id"]
     )
-    with patch.object(seat, "attempt_database", return_value=database):
+    with patch.object(seat, "machine_id", return_value="example-machine"):
+        barrier.wait(10)
         try:
-            with seat.prompt_attempt(
-                SOCKET, target, receipt_path, True, lambda _: barrier.wait(10)
-            ):
+            with seat.prompt_attempt(root, SOCKET, target, receipt_path, True):
                 result.put("claimed")
                 release.wait(15)
                 os._exit(0)
@@ -186,49 +185,134 @@ def compete(database, directory, receipt, barrier, result, release):
 
 
 class AttemptStorageTests(unittest.TestCase):
-    def test_registry_uses_private_canonical_account_home(self):
-        with TemporaryDirectory() as scratch:
-            home = Path(scratch).resolve()
-            with (
-                patch.object(
-                    seat.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=scratch)
-                ),
-                patch.object(seat, "machine_id", return_value="a" * 64),
-                patch.dict(
-                    os.environ,
-                    {
-                        "HOME": str(home / "ignored"),
-                        "XDG_STATE_HOME": str(home / "also-ignored"),
-                    },
-                ),
-            ):
-                with seat.prompt_attempt(SOCKET, TARGET, home / "receipt", True):
-                    pass
-                database = seat.attempt_database()
-                self.assertEqual(
-                    database.parent, home / ".local/state/lbkit/guidance-seat"
-                )
-                self.assertEqual(database.parent.stat().st_mode & 0o777, 0o700)
-                self.assertEqual(database.stat().st_mode & 0o777, 0o600)
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.anchor = self.root / ".lbkit"
+        self.anchor.mkdir(mode=0o700)
+        self.directory = self.anchor / "lbkit-guidance-seat"
+        self.enterContext(
+            patch.object(seat, "machine_id", return_value="example-machine")
+        )
 
-    def test_state_path_refuses_symlinked_ancestor_and_exposed_leaf(self):
-        with TemporaryDirectory() as scratch:
-            home = Path(scratch).resolve()
-            alternate = home / "alternate"
-            alternate.mkdir()
-            local = home / ".local"
-            with patch.object(
-                seat.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=scratch)
+    def test_non_git_state_is_private_and_ignores_git_environment(self):
+        with patch.dict(os.environ, {"GIT_DIR": "/example/unrelated"}):
+            with seat.prompt_attempt(
+                self.root, SOCKET, TARGET, self.root / "receipt", True
             ):
-                local.symlink_to(alternate, target_is_directory=True)
-                with self.assertRaisesRegex(LbError, "owner-private"):
-                    seat.attempt_database()
-                self.assertEqual(list(alternate.iterdir()), [])
-                local.unlink()
-                leaf = local / "state/lbkit/guidance-seat"
-                leaf.mkdir(parents=True, mode=0o755)
-                with self.assertRaisesRegex(LbError, "owner-private"):
-                    seat.attempt_database()
+                pass
+        (record,) = self.directory.iterdir()
+        self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list(self.anchor.iterdir()), [self.directory])
+
+    def test_state_path_refuses_symlinks_and_hardlinks(self):
+        receipt = self.root / "receipt"
+        self.directory.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaisesRegex(LbError, "owner-private"):
+            with seat.prompt_attempt(self.root, SOCKET, TARGET, receipt, True):
+                self.fail("symlinked state directory accepted")
+        self.directory.unlink()
+        with seat.prompt_attempt(self.root, SOCKET, TARGET, receipt, True):
+            pass
+        (record,) = self.directory.iterdir()
+        outside = self.root / "outside"
+        os.link(record, outside)
+        with self.assertRaisesRegex(LbError, "Invalid guidance attempt record"):
+            seat.retire_attempt(self.root, SOCKET, TARGET, self.fail, True)
+        self.assertEqual(record.read_bytes(), outside.read_bytes())
+
+    def test_retirement_preserves_live_terminal_and_prunes_only_its_record(self):
+        receipt = self.root / "receipt"
+        guidance = seat.Seat.__new__(seat.Seat)
+        guidance.socket = SOCKET
+        guidance.caller = "w1:p1"
+        caller = {"pane_id": guidance.caller, "terminal_id": "calling-terminal"}
+        live_panes = [caller, TARGET]
+        snapshot = {"result": {"snapshot": {"panes": live_panes}}}
+        guidance.call = Mock(return_value=snapshot)
+        other = TARGET | {"terminal_id": "other-terminal"}
+        for target in (TARGET, other):
+            with seat.prompt_attempt(self.root, SOCKET, target, receipt, False):
+                pass
+        with self.assertRaisesRegex(LbError, "still present"):
+            guidance.retire(self.root, TARGET, False)
+        with self.assertRaisesRegex(LbError, "already submitted"):
+            with seat.prompt_attempt(
+                self.root, SOCKET, TARGET, self.root / "copy", False
+            ):
+                self.fail("active terminal became eligible again")
+        live_panes.pop()
+        self.assertTrue(guidance.retire(self.root, TARGET, False))
+        self.assertEqual(len(list(self.directory.iterdir())), 1)
+        self.assertTrue(guidance.retire(self.root, other, False))
+        self.assertFalse(self.directory.exists())
+        self.assertFalse(guidance.retire(self.root, TARGET, False))
+        self.assertEqual(list(self.anchor.iterdir()), [])
+
+        # Even a copied receipt with the old token must pass live identity again.
+        guidance.inspect = Mock(side_effect=LbError("terminal no longer matches", 4))
+        guidance.call.return_value = ""
+        guidance.call.reset_mock()
+        with self.assertRaisesRegex(LbError, "terminal no longer matches"):
+            guidance.turn(
+                TARGET,
+                CWD,
+                "codex",
+                "old-token",
+                NATIVE["value"],
+                "context",
+                1,
+                root=self.root,
+                receipt_path=self.root / "copy",
+            )
+        self.assertEqual(
+            [call.args[:2] for call in guidance.call.call_args_list],
+            [("agent", "read")],
+        )
+        self.assertFalse(self.directory.exists())
+
+    def test_unresolved_and_incomplete_inventory_require_reconciliation(self):
+        with self.assertRaises(RuntimeError):
+            with seat.prompt_attempt(
+                self.root, SOCKET, TARGET, self.root / "receipt", True
+            ):
+                raise RuntimeError("interrupted")
+        guidance = seat.Seat.__new__(seat.Seat)
+        guidance.socket = SOCKET
+        guidance.caller = "w1:p1"
+        snapshot = {"panes": [{"pane_id": guidance.caller}]}
+        guidance.call = Mock(return_value={"result": {"snapshot": snapshot}})
+        with self.assertRaisesRegex(LbError, "Reconcile"):
+            guidance.retire(self.root, TARGET, False)
+        guidance.call.assert_not_called()
+        with self.assertRaisesRegex(LbError, "terminal_id"):
+            guidance.retire(self.root, TARGET, True)
+        self.assertTrue(self.directory.exists())
+        snapshot["panes"][0]["terminal_id"] = "calling-terminal"
+        self.assertTrue(guidance.retire(self.root, TARGET, True))
+        self.assertFalse(self.directory.exists())
+
+    def test_staged_record_refuses_send_and_requires_verified_retirement(self):
+        receipt = self.root / "receipt"
+        with seat.prompt_attempt(self.root, SOCKET, TARGET, receipt, False):
+            pass
+        (record,) = self.directory.iterdir()
+        staging = record.rename(record.with_suffix(".tmp"))
+        with self.assertRaisesRegex(LbError, "Interrupted guidance record"):
+            with seat.prompt_attempt(self.root, SOCKET, TARGET, receipt, True):
+                self.fail("staging file did not block a send")
+        with self.assertRaisesRegex(LbError, "Reconcile"):
+            seat.retire_attempt(self.root, SOCKET, TARGET, self.fail, False)
+        verify = Mock()
+        self.assertTrue(seat.retire_attempt(self.root, SOCKET, TARGET, verify, True))
+        verify.assert_called_once()
+        self.assertFalse(staging.exists())
+        self.assertFalse(self.directory.exists())
+
+        # A process can exit after unlinking the record and before pruning.
+        self.directory.mkdir(mode=0o700)
+        self.assertFalse(seat.retire_attempt(self.root, SOCKET, TARGET, verify, True))
+        self.assertFalse(self.directory.exists())
 
 
 class LegacyTranscriptTests(unittest.TestCase):
@@ -258,18 +342,51 @@ class ReviewRegressions(unittest.TestCase):
     def setUp(self):
         scratch = self.enterContext(TemporaryDirectory())
         self.scratch = Path(scratch)
+        (self.scratch / ".lbkit").mkdir(mode=0o700)
         self.enterContext(
-            patch.object(
-                seat, "attempt_database", return_value=self.scratch / "attempts.db"
-            )
+            patch.object(seat, "machine_id", return_value="example-machine")
         )
 
     def test_processes_compete_across_directories_and_receipt_copies(self):
+        main, linked = self.scratch / "main", self.scratch / "linked"
+        git_env = {
+            **{
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("GIT_")
+            },
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        for command in (
+            ["init", "--quiet", str(main)],
+            [
+                "-C",
+                str(main),
+                "-c",
+                "user.name=Example",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "Fixture",
+            ],
+            ["-C", str(main), "worktree", "add", "--quiet", "--detach", str(linked)],
+        ):
+            subprocess.run(
+                ["git", *command], env=git_env, check=True, capture_output=True
+            )
+        self.assertEqual(seat.attempt_anchor(main), main.resolve() / ".git")
+        self.assertEqual(seat.attempt_anchor(linked), seat.attempt_anchor(main))
         ctx = multiprocessing.get_context("spawn")
         barrier, result, release = ctx.Barrier(2), ctx.Queue(), ctx.Event()
         self.addCleanup(result.close)
         children = []
-        for name in ("first", "second"):
+        for root, name in ((main, "first"), (linked, "second")):
             directory = self.scratch / name
             directory.mkdir()
             receipt = directory / (name + ".json")
@@ -286,7 +403,7 @@ class ReviewRegressions(unittest.TestCase):
             worker = ctx.Process(
                 target=compete,
                 args=(
-                    self.scratch / "attempts.db",
+                    root,
                     directory,
                     receipt.name,
                     barrier,
@@ -300,7 +417,7 @@ class ReviewRegressions(unittest.TestCase):
             outcomes = [result.get(timeout=15), result.get(timeout=15)]
             self.assertEqual(outcomes.count("claimed"), 1)
             self.assertTrue(
-                any("Unresolved guidance attempt" in item for item in outcomes)
+                any("Another guidance operation is active" in item for item in outcomes)
             )
         finally:
             release.set()
@@ -311,23 +428,25 @@ class ReviewRegressions(unittest.TestCase):
                     worker.join()
         self.assertEqual([worker.exitcode for worker in children], [0, 0])
         with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
-            with seat.prompt_attempt(SOCKET, TARGET, self.scratch / "new-copy", False):
+            with seat.prompt_attempt(
+                linked, SOCKET, TARGET, self.scratch / "new-copy", False
+            ):
                 self.fail("crashed attempt was forgotten")
 
     def test_timeout_is_scoped_to_socket_and_creation_target(self):
         receipt = self.scratch / "original"
         with self.assertRaises(RuntimeError):
-            with seat.prompt_attempt(SOCKET, TARGET, receipt, True):
+            with seat.prompt_attempt(self.scratch, SOCKET, TARGET, receipt, True):
                 raise RuntimeError("timed out")
         copy = self.scratch / "copy"
         with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
-            with seat.prompt_attempt(SOCKET, TARGET, copy, False):
+            with seat.prompt_attempt(self.scratch, SOCKET, TARGET, copy, False):
                 self.fail("unresolved neutral allowed context")
         for socket, target in (
             (SOCKET, TARGET | {"terminal_id": "other-terminal"}),
             ("/example/other.sock", TARGET),
         ):
-            with seat.prompt_attempt(socket, target, copy, False):
+            with seat.prompt_attempt(self.scratch, socket, target, copy, False):
                 pass
 
     def test_incomplete_legacy_record_persists_across_copies_after_discovery(self):
@@ -337,7 +456,7 @@ class ReviewRegressions(unittest.TestCase):
         journal.chmod(0o600)
         for receipt in (original, self.scratch / "copy"):
             with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
-                with seat.prompt_attempt(SOCKET, TARGET, receipt, False):
+                with seat.prompt_attempt(self.scratch, SOCKET, TARGET, receipt, False):
                     self.fail("legacy hold ignored")
 
     def test_confirmed_legacy_neutral_permits_context(self):
@@ -346,7 +465,7 @@ class ReviewRegressions(unittest.TestCase):
         journal.write_text("attempted neutral token -\nconfirmed neutral token -\n")
         journal.chmod(0o600)
         with seat.prompt_attempt(
-            SOCKET, TARGET, original, False, lambda neutral: neutral
+            self.scratch, SOCKET, TARGET, original, False, lambda neutral: neutral
         ) as prior:
             self.assertTrue(prior)
 
@@ -427,13 +546,8 @@ class ReviewRegressions(unittest.TestCase):
             ),
         )
         for different, path in changes:
-            with (
-                self.subTest(path=path),
-                TemporaryDirectory() as scratch,
-                patch.object(
-                    seat, "attempt_database", return_value=Path(scratch) / "attempts.db"
-                ),
-            ):
+            with self.subTest(path=path), TemporaryDirectory() as scratch:
+                (Path(scratch) / ".lbkit").mkdir(mode=0o700)
                 guidance = seat.Seat.__new__(seat.Seat)
                 guidance.socket = SOCKET
                 guidance.inspect = Mock(
@@ -460,20 +574,21 @@ class ReviewRegressions(unittest.TestCase):
                         NATIVE["value"],
                         "context",
                         1,
+                        root=Path(scratch),
                         receipt_path=Path(scratch) / "receipt.json",
                     )
 
     def test_confirmed_neutral_allows_context_once_across_receipts(self):
         original, copy = self.scratch / "original", self.scratch / "copy"
-        with seat.prompt_attempt(SOCKET, TARGET, original, True):
+        with seat.prompt_attempt(self.scratch, SOCKET, TARGET, original, True):
             pass
         with self.assertRaisesRegex(LbError, "already submitted"):
-            with seat.prompt_attempt(SOCKET, TARGET, copy, True):
+            with seat.prompt_attempt(self.scratch, SOCKET, TARGET, copy, True):
                 self.fail("confirmed neutral replay admitted")
-        with seat.prompt_attempt(SOCKET, TARGET, copy, False):
+        with seat.prompt_attempt(self.scratch, SOCKET, TARGET, copy, False):
             pass
         with self.assertRaisesRegex(LbError, "already submitted"):
-            with seat.prompt_attempt(SOCKET, TARGET, original, False):
+            with seat.prompt_attempt(self.scratch, SOCKET, TARGET, original, False):
                 self.fail("confirmed context replay admitted")
 
     def test_default_session_is_passed_to_native_cli_explicitly(self):
@@ -500,10 +615,20 @@ class ReviewRegressions(unittest.TestCase):
         guidance.call = Mock(side_effect=["", LbError("timeout", 4)])
         with self.assertRaisesRegex(LbError, "timeout.*Read back"):
             guidance.turn(
-                TARGET, CWD, "codex", "token", None, None, 1, receipt_path=receipt
+                TARGET,
+                CWD,
+                "codex",
+                "token",
+                None,
+                None,
+                1,
+                root=self.scratch,
+                receipt_path=receipt,
             )
         with self.assertRaisesRegex(LbError, "Unresolved.*Read back"):
-            with seat.prompt_attempt(SOCKET, TARGET, self.scratch / "copy.json", True):
+            with seat.prompt_attempt(
+                self.scratch, SOCKET, TARGET, self.scratch / "copy.json", True
+            ):
                 self.fail("timeout did not preserve the claim")
         self.assertEqual(guidance.call.call_count, 2)
 
@@ -538,6 +663,7 @@ class ReviewRegressions(unittest.TestCase):
                 None,
                 None,
                 1,
+                root=self.scratch,
                 receipt_path=self.scratch / "receipt.json",
             )
         self.assertEqual(
@@ -587,6 +713,7 @@ class ReviewRegressions(unittest.TestCase):
                 NATIVE["value"],
                 "Exhibit draft",
                 1,
+                root=self.scratch,
                 receipt_path=self.scratch / "receipt.json",
             )
         self.assertEqual(
@@ -619,6 +746,7 @@ class ReviewRegressions(unittest.TestCase):
                 NATIVE["value"],
                 "Exhibit draft",
                 1,
+                root=self.scratch,
                 receipt_path=self.scratch / "copy.json",
             )
         guidance.call.assert_called_once_with(
@@ -667,6 +795,7 @@ class ReviewRegressions(unittest.TestCase):
                     None,
                     None,
                     1,
+                    root=self.scratch,
                     receipt_path=Path(scratch) / "receipt.json",
                 )
 
