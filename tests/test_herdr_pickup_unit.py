@@ -159,3 +159,22 @@ class HerdrPickupTest(unittest.TestCase):
         operation["request"].pop("delivery")
         with self.assertRaisesRegex(LbError, "before takeover"):
             readiness.takeover_transition(operations, "new", {"task_id": "T"}, "reserve")
+
+
+    def test_takeover_uses_same_bridge_result_settlement_rule(self):
+        operation = {
+            "outcome": "submitted", "request": {"task_id": "T", "binding_id": "B", "delivery": "herdr_claim"},
+            "herdr_pickup": {"started": {"turn_id": "native"}},
+        }
+        operations = {"pickup": operation}
+        sources = {"artifact": {
+            "source": {"operation_id": "pickup", "binding_id": "replacement"},
+            "native_evidence": {"reply_sha256": "proof"},
+        }}
+        tasks = {"T": {"result_sources": sources}}
+        with self.assertRaisesRegex(LbError, "before takeover"):
+            readiness.takeover_transition(operations, "new", {"task_id": "T"}, "reserve", tasks=tasks)
+        sources["artifact"]["source"]["binding_id"] = "B"
+        self.assertTrue(readiness.takeover_transition(
+            operations, "new", {"task_id": "T"}, "reserve", tasks=tasks,
+        )[1])

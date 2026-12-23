@@ -169,6 +169,7 @@ def transport_fence(doc, *, changing_owner=False, dry_run=False):
 
 def require_quiescent(execution):
     from logbook_cli.services.herdr_pickup import revoked
+    from logbook_cli.services.readiness import unsettled_herdr_pickup
 
     observed = {
         fact["operation_id"]
@@ -187,6 +188,8 @@ def require_quiescent(execution):
             and operation["request"].get("action") != "self-check"
         ):
             refuse("Reconcile pending business starts before changing Run coordinator")
+    if unsettled_herdr_pickup(execution):
+        refuse("Reconcile pending Herdr bridge results before changing Run coordinator")
 
 
 def change(

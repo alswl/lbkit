@@ -170,3 +170,37 @@ class HerdrBridgeTest(unittest.TestCase):
             herdr_bridge.require_unexpired(6)
             with self.assertRaisesRegex(LbError, "expired"):
                 herdr_bridge.require_unexpired(6)
+
+
+    def test_cross_run_reservation_waits_for_previous_bridge_result(self):
+        bridge = self.bridge()
+        bridge.doc = SimpleNamespace(root=Path("/example/new"), path=Path("/example/new/log.md"))
+        bridge.identity, bridge.task_id = {"run_id": "new"}, "new-task"
+        previous = {"root": "/example/old", "log": "/example/old/log.md",
+                    "identity": {"run_id": "old"}, "task_id": "old-task"}
+        runtime = {"result_sources": {}}
+        run = {"identity": previous["identity"], "execution": {
+            "tasks": {"old-task": runtime},
+            "operations": {"old-operation": {
+                "outcome": "submitted", "request": {
+                    "task_id": "old-task", "binding_id": "B", "delivery": "herdr_claim",
+                },
+                "herdr_pickup": {"started": {"turn_id": "native"}},
+            }},
+        }}
+        import json
+        with (
+            patch.object(herdr_bridge.captain_handoff, "trusted_file", return_value=json.dumps(previous)),
+            patch.object(herdr_bridge, "read_document", return_value=bridge.doc),
+            patch.object(herdr_bridge.unified, "locate", return_value=(None, run)),
+            patch.object(herdr_bridge.captain_handoff, "save") as save,
+        ):
+            with self.assertRaisesRegex(LbError, "unsettled pickup"):
+                herdr_bridge.reserve_target(Path("/example"), "session", bridge)
+            save.assert_not_called()
+            runtime["result_sources"]["artifact"] = {
+                "source": {"operation_id": "old-operation", "binding_id": "B"},
+                "native_evidence": {"reply_sha256": "proof"},
+            }
+            herdr_bridge.reserve_target(Path("/example"), "session", bridge)
+            save.assert_called_once()

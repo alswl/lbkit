@@ -61,19 +61,29 @@ def unresolved_operation(execution, task_id, *, across_tasks=False):
 
 
 
-def unsettled_herdr_pickup(execution, task_id):
+def herdr_pickup_unsettled(operation_id, operation, tasks):
     from logbook_cli.services.herdr_pickup import revoked
 
-    sources = execution["tasks"].get(task_id, {}).get("result_sources", {})
-    completed = {
-        item.get("source", {}).get("operation_id")
-        for item in sources.values() if item.get("native_evidence")
-    }
+    request = operation["request"]
+    if request.get("delivery") != "herdr_claim":
+        return False
+    if operation["outcome"] == "unknown":
+        return True
+    if operation["outcome"] == "not_submitted" or revoked(operation):
+        return False
+    sources = tasks.get(request.get("task_id"), {}).get("result_sources", {})
+    return not any(
+        item.get("native_evidence")
+        and item.get("source", {}).get("operation_id") == operation_id
+        and item["source"].get("binding_id") == request.get("binding_id")
+        for item in sources.values()
+    )
+
+
+def unsettled_herdr_pickup(execution, task_id=None):
     return any(
-        operation["request"].get("delivery") == "herdr_claim"
-        and operation["request"].get("task_id") == task_id
-        and operation["outcome"] != "not_submitted" and identifier not in completed
-        and not revoked(operation)
+        (task_id is None or operation["request"].get("task_id") == task_id)
+        and herdr_pickup_unsettled(identifier, operation, execution.get("tasks", {}))
         for identifier, operation in execution["operations"].items()
     )
 
@@ -335,9 +345,8 @@ def require_ready(doc, run, task_id, actor):
 
 
 def takeover_transition(
-    operations, operation_id, request, transition, evidence=None, nonstarts=()
+    operations, operation_id, request, transition, evidence=None, nonstarts=(), *, tasks=None,
 ):
-    from logbook_cli.services.herdr_pickup import revoked
 
     existing = operations.get(operation_id)
     if existing and existing["request"] != request:
@@ -349,9 +358,11 @@ def takeover_transition(
             if operation["outcome"] == "unknown" or (
                 operation["request"].get("task_id") == request["task_id"]
                 and operation["outcome"] == "submitted"
-                and not revoked(operation)
-                and operation["request"].get("action") != "self-check"
-                and prior_id not in nonstarts
+                and (
+                    herdr_pickup_unsettled(prior_id, operation, tasks or {})
+                    if operation["request"].get("delivery") == "herdr_claim"
+                    else operation["request"].get("action") != "self-check" and prior_id not in nonstarts
+                )
             ):
                 raise LbError(
                     "reconcile the existing operation before takeover", EXIT_REFUSED
@@ -419,6 +430,7 @@ def record_takeover(
                 if fact["kind"] == "business-action"
                 and fact["outcome"] == "not_started"
             },
+            tasks=ex["tasks"],
         )
         if may_start:
             if get(doc)["value"] != "active":

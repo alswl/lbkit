@@ -171,6 +171,42 @@ class RunOwnershipTests(unittest.TestCase):
         self.assertEqual(operation["outcome"], "submitted")
 
 
+    def test_started_bridge_blocks_transfer_until_its_result_is_registered(self):
+        self.change()
+        self.recipient = identity("session-b")
+        ex = self.run["execution"]
+        # The blocker is not restricted to a particular Task or bridge listener.
+        ex["operations"]["wake"] = {
+            "outcome": "submitted", "request": {
+                "task_id": "other-task", "binding_id": "B", "delivery": "herdr_claim",
+            },
+            "herdr_pickup": {"started": {"turn_id": "native"}},
+        }
+        ex["facts"].append({"kind": "business-action", "operation_id": "wake", "outcome": "started"})
+        runtime = ex.setdefault("tasks", {}).setdefault("other-task", {})
+        runtime["result_sources"] = {"old": {
+            "source": {"operation_id": "earlier", "binding_id": "B"},
+            "native_evidence": {"reply_sha256": "old"},
+        }}
+        with self.assertRaisesRegex(LbError, "pending Herdr bridge results"):
+            self.change(transfer=True)
+        runtime["result_sources"]["current"] = {
+            "source": {"operation_id": "wake", "binding_id": "B"},
+            "native_evidence": {"reply_sha256": "new"},
+        }
+        self.change(transfer=True)
+        self.assertEqual(self.writes, 2)
+
+    def test_ordinary_herdr_started_and_submitted_takeover_preserve_transfer_rules(self):
+        owner.require_quiescent({
+            "facts": [{"kind": "business-action", "operation_id": "herdr", "outcome": "started"}],
+            "operations": {
+                "herdr": {"outcome": "submitted", "request": {"task_id": "T"}},
+                "takeover": {"outcome": "submitted", "provenance": "takeover", "request": {"task_id": "T"}},
+            },
+        })
+
+
 class HostIdentityTests(unittest.TestCase):
     def test_owner_change_excludes_native_transport(self):
         with TemporaryDirectory() as directory:
