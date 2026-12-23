@@ -49,7 +49,7 @@ def check_previous(previous, owner, binding):
 
 
 @contextmanager
-def reserve(doc, run, task_id, binding, *, dry_run):
+def reserve(doc, run, task_id, binding, *, dry_run, require_existing=False):
     """Index intent before publication and hold a per-session lock through it."""
     owner = {
         "root": str(doc.root),
@@ -63,9 +63,11 @@ def reserve(doc, run, task_id, binding, *, dry_run):
         check_previous(read_owner(captain_handoff.authority(), name), owner, binding)
         yield
         return
-    base = captain_handoff.authority(create=True)
+    base = captain_handoff.authority(create=not require_existing)
     with captain_handoff.lock(base, f"orca-owner-{key}.lock"):
         previous = read_owner(base, name)
+        if require_existing and previous != owner:
+            raise LbError("Orca operation does not hold the session reservation", EXIT_REFUSED)
         check_previous(previous, owner, binding)
         if previous != owner:
             captain_handoff.save(base, owner, name)

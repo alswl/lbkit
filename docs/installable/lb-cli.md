@@ -2078,6 +2078,27 @@ notification. It supplies no evidence of pickup, turn execution or completion.
 When the evidence is missing, the operation remains unknown, and retrying
 cannot create a second delivery. The receiver's mailbox is untouched by wait.
 
-This mode does not provide a protected claim, result submission, configured
-Sailor startup or reclaim. Existing Herdr sends and managed monitoring use
-their original paths.
+Existing Herdr sends and managed monitoring use their original paths.
+
+For an Orca operation, `lb agent wait --log LOG --operation-id OPERATION_ID
+--expect-version EXECUTION_TOKEN --timeout SECONDS --business started --json`
+waits for a recorded business event. Use `--business result` to wait past
+pickup for a result. The execution token is checked on entry. While waiting,
+lb follows the original immutable request and checks that its binding still
+grants access. Expiry returns the last observed state without promoting a
+transport receipt to pickup or completion.
+
+The protected host service has a claim and result transaction boundary.
+An authenticated broker must bind its peer to the native session and retrieve
+role-marked assistant evidence in the original transcript. The one-time
+challenge is separate from the public notice and tied to the original
+message receipt. The claim transaction rechecks the Run and current
+assignment, verifies the original message file digest, and saves pickup
+before returning the instruction to the broker. The result transaction
+requires later assistant evidence correlated to the same operation.
+The sender retains the original message file until the claim is committed.
+
+This candidate has no registered Orca peer and transcript provider for the
+protected host service. Accordingly, business wait can report a pending
+claim or a revoked binding, but a real receiver cannot invoke the internal
+claim or result transaction yet.

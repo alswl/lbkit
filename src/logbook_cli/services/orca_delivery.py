@@ -7,6 +7,7 @@ import shutil
 import stat
 import time
 import uuid
+from secrets import token_urlsafe
 
 from logbook_cli import execution, unified
 from logbook_cli.adapters import orca
@@ -16,6 +17,7 @@ from logbook_cli.repository import read_document, require_synced
 from logbook_cli.services import (
     captain_handoff,
     dependencies,
+    orca_claim,
     orca_ownership,
     readiness,
     run_ownership,
@@ -27,7 +29,7 @@ from logbook_cli.services.common import Result
 
 def send_notification(
     doc, task_id, binding, operation_id, request, token,
-    expected_observation, first_start, dry_run,
+    expected_observation, first_start, dry_run, source,
 ):
     executable = shutil.which(orca.configured_executable())
     if executable is None or not os.path.isabs(executable):
@@ -65,19 +67,22 @@ def send_notification(
                 if dry_run:
                     return Result({"dry_run": True, "record_saved": False})
                 operations = run["execution"]["operations"]
+                notice = str(uuid.uuid4())
+                challenge = token_urlsafe(32)
+                directory = receipt_dir(notice, create=True)
+                captain_handoff.save(directory, {"challenge": challenge}, "claim-challenge")
                 intent = {
                     "id": operation_id, "request": request, "outcome": "unknown",
                     "receipt": None, "provenance": "adapter",
                     "dispatch_sequence": execution.next_dispatch_sequence(operations.values()),
                     "binding_evidence": transport.verified_binding_evidence(binding),
-                    "notification": {"notice": str(uuid.uuid4())},
+                    "notification": {"notice": notice},
+                    "claim": orca_claim.initial(source, challenge),
                 }
                 operations[operation_id] = intent
                 unified.publish_run(doc.root, path, run)
                 recovery_index = transport.record_delivery(current, operation_id)
 
-        notice = intent["notification"]["notice"]
-        directory = receipt_dir(notice, create=True)
         orca.notification(
             executable, binding, notice, directory,
             lambda origin: captain_handoff.save(directory, origin, "origin"),
@@ -112,6 +117,18 @@ def receipt_dir(notice, *, create=False):
     return directory
 
 
+def claim_challenge(notice):
+    try:
+        directory = receipt_dir(notice)
+        record = json.loads(captain_handoff.trusted_file(directory / "claim-challenge"))
+        challenge = record["challenge"]
+        if not isinstance(challenge, str) or not challenge:
+            raise ValueError
+        return challenge
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        raise LbError("Orca claim challenge unavailable", EXIT_REFUSED) from exc
+
+
 def persisted_receipt(notice):
     try:
         directory = receipt_dir(notice)
@@ -121,39 +138,57 @@ def persisted_receipt(notice):
         raise LbError("Orca notification outcome unknown; do not resend", EXIT_REFUSED) from exc
 
 
-def wait_notification(root, log, operation_id, token, timeout, dry_run):
+def wait_notification(root, log, operation_id, token, timeout, dry_run, *, business=None):
     """Recover only exact transport receipts, without querying recipient mail."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise LbError("timeout must be finite and positive", EXIT_USAGE)
     doc = read_document(root, log, load_dependencies=False)
     deadline = time.monotonic() + timeout
+    selected_request = None
     while True:
         with unified.writer(doc.root, doc.path, dry_run):
             path, run = unified.locate(doc.root, doc.path, required=True)
             run_ownership.require_coordinator(run)
-            if unified.section_token(run, "execution") != token:
+            current_token = unified.section_token(run, "execution")
+            if selected_request is None and current_token != token:
                 raise LbError("execution version conflict; reread Run", EXIT_REFUSED)
             operations = run["execution"]["operations"]
             operation = operations.get(operation_id)
             if not operation or "notification" not in operation:
                 raise LbError("Orca notification operation not found", EXIT_REFUSED)
-            if operation["outcome"] != "unknown" or dry_run:
-                return Result({
-                    "operation": operation, "version_token": token, "dry_run": dry_run,
-                })
-            try:
-                receipt = persisted_receipt(operation["notification"]["notice"])
-            except LbError:
-                pass
-            else:
-                operations[operation_id] = saved = {
-                    **operation, "outcome": "submitted", "receipt": receipt,
-                }
-                unified.publish_run(doc.root, path, run)
-                return Result({
-                    "operation": saved, "version_token": unified.section_token(run, "execution"),
-                })
+            request = operation["request"]
+            if selected_request is not None and request != selected_request:
+                raise LbError("Orca operation changed during wait", EXIT_REFUSED)
+            selected_request = request
+            if operation["outcome"] == "unknown" and not dry_run:
+                try:
+                    receipt = persisted_receipt(operation["notification"]["notice"])
+                except LbError:
+                    pass
+                else:
+                    operations[operation_id] = operation = {
+                        **operation, "outcome": "submitted", "receipt": receipt,
+                    }
+                    unified.publish_run(doc.root, path, run)
+                    current_token = unified.section_token(run, "execution")
+            outcome = orca_claim.status(operation)
+            if business:
+                try:
+                    orca_claim.current_binding(run, operation, request["session_id"])
+                except LbError:
+                    outcome = "binding_revoked"
+            result = {
+                "operation": operation, "version_token": current_token,
+                "business_status": outcome, "dry_run": dry_run,
+            }
+            if (
+                dry_run
+                or outcome in {"result", "not_submitted", "binding_revoked"}
+                or (outcome == "started" and business != "result")
+                or (not business and outcome == "awaiting_claim")
+            ):
+                return Result(result)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return Result({"operation": operation, "version_token": token, "reason": "timeout"})
+            return Result({**result, "reason": "timeout"})
         time.sleep(min(remaining, 0.2))

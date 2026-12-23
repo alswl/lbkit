@@ -371,7 +371,7 @@ def send_task(
     message_file,
     dry_run=False,
 ):
-    from logbook_cli import observation, unified
+    from logbook_cli import observation, state, unified
     from logbook_cli.document import safe_path
     from logbook_cli.repository import require_synced
     from logbook_cli.services.dependencies import effective
@@ -382,7 +382,8 @@ def send_task(
 
     records.single_line(operation_id, "operation_id")
     doc, task = require_synced(root, log, task_id)
-    message = safe_path(doc.root, message_file, field="--message-file").read_text()
+    source_path = safe_path(doc.root, message_file, field="--message-file")
+    message = source_path.read_text()
     if not message.strip():
         raise LbError("send requires nonempty message", EXIT_REFUSED)
     with unified.writer(doc.root, doc.path, dry_run):
@@ -398,6 +399,15 @@ def send_task(
             raise LbError("Task binding not found", EXIT_REFUSED)
         is_orca = binding.get("adapter", "herdr") == "orca"
         native = None if is_orca else native_binding(binding)
+        if is_orca:
+            from logbook_cli.services.orca_claim import MAX_INSTRUCTION_BYTES
+
+            original = state.read_regular(doc.root, source_path, limit=MAX_INSTRUCTION_BYTES)
+            if len(original) > MAX_INSTRUCTION_BYTES or not original.strip():
+                raise LbError("Orca instruction must be nonempty and within the size limit", EXIT_REFUSED)
+            message_digest = hashlib.sha256(original).hexdigest()
+        else:
+            message_digest = hashlib.sha256(message.encode()).hexdigest()
         if expected_session != binding["session_id"]:
             raise LbError("expected session differs", EXIT_REFUSED)
         request = {
@@ -407,7 +417,7 @@ def send_task(
             "recipient": binding["subject"]["subject_id"],
             "session_id": binding["session_id"],
             "binding_digest": unified.digest(binding),
-            "message_digest": hashlib.sha256(message.encode()).hexdigest(),
+            "message_digest": message_digest,
         }
         previous = ex["operations"].get(operation_id)
         if previous is not None:
@@ -472,6 +482,7 @@ def send_task(
         return orca_delivery.send_notification(
             doc, task_id, binding, operation_id, request, execution_token,
             expected_observation, first_start, dry_run,
+            source_path.relative_to(doc.root).as_posix(),
         )
     intent_saved = False
     index_path = None

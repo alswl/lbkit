@@ -1,0 +1,140 @@
+import tempfile
+import unittest
+from contextlib import ExitStack, nullcontext
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from logbook_cli import unified
+from logbook_cli.document import LbError
+from logbook_cli.services import orca_claim
+
+
+class OrcaClaimTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / "instructions").write_bytes(b"private instruction\r\n")
+        self.session = "orca_session_id:original"
+        self.challenge = "generated-challenge"
+        assignee = {"kind": "agent", "subject_id": "worker"}
+        binding = dict(adapter="orca", session_id=self.session, assignment_revision=2,
+                       subject=assignee)
+        self.task = dict(assignee=assignee, assignment_revision=2, current_binding_id="B",
+                         execution_bindings={"B": binding})
+        self.run = dict(identity={"run_id": "R"}, execution={"tasks": {"T": self.task}})
+        self.operation = {
+            "id": "O", "outcome": "submitted", "receipt": {"message_id": "M"},
+            "request": {
+                "run_id": "R", "task_id": "T", "binding_id": "B",
+                "session_id": self.session, "binding_digest": unified.digest(binding),
+                "message_digest": sha256(b"private instruction\r\n").hexdigest(),
+            },
+            "claim": orca_claim.initial("instructions", self.challenge),
+        }
+        self.reply = orca_claim.NativeReply(
+            self.session, "entry-1", 8, "assistant",
+            orca_claim.marker(self.operation, self.challenge, "started"),
+        )
+
+    def accept(self, operation=None, reply=None, challenge=None):
+        return orca_claim.accept(
+            self.root, self.run, operation or self.operation, self.session,
+            challenge or self.challenge, reply or self.reply,
+        )
+
+    def test_started_returns_the_exact_digest_bound_original_once(self):
+        started, body = self.accept()
+        self.assertEqual(body, "private instruction\r\n")
+        self.assertEqual(orca_claim.status(started), "started")
+        with self.assertRaisesRegex(LbError, "cannot be claimed"):
+            self.accept(operation=started)
+        self.assertEqual(orca_claim.status(self.operation), "awaiting_claim")
+
+    def test_content_change_and_unverified_input_never_claim(self):
+        with self.assertRaisesRegex(LbError, "assistant transcript"):
+            self.accept(reply=replace(self.reply, role="user"))
+        with self.assertRaisesRegex(LbError, "assistant transcript"):
+            self.accept(reply=replace(self.reply, session_id="orca_session_id:replacement"))
+        with self.assertRaisesRegex(LbError, "challenge"):
+            self.accept(challenge="unrelated")
+        (self.root / "instructions").write_text("changed")
+        with self.assertRaisesRegex(LbError, "changed"):
+            self.accept()
+        self.assertIsNone(self.operation["claim"]["started"])
+
+    def test_unknown_delivery_remains_ineligible(self):
+        with self.assertRaisesRegex(LbError, "cannot be claimed"):
+            self.accept(operation=self.operation | {"outcome": "unknown", "receipt": None})
+
+    def test_result_requires_new_assistant_entry_and_current_binding(self):
+        started, _ = self.accept()
+        result = "completed with evidence"
+        digest = sha256(result.encode()).hexdigest()
+        reply = replace(
+            self.reply, entry_id="entry-2", position=9,
+            text=orca_claim.marker(started, self.challenge, "result", digest),
+        )
+        with self.assertRaisesRegex(LbError, "fresh"):
+            orca_claim.complete(
+                self.run, started, self.session, self.challenge, replace(reply, position=7), result,
+            )
+        finished = orca_claim.complete(
+            self.run, started, self.session, self.challenge, reply, result,
+        )
+        self.assertEqual(orca_claim.status(finished), "result")
+        self.assertEqual(finished["claim"]["result"]["sha256"], digest)
+        with self.assertRaisesRegex(LbError, "eligible result"):
+            orca_claim.complete(self.run, finished, self.session, self.challenge, reply, result)
+        self.task["assignment_revision"] = 3
+        with self.assertRaisesRegex(LbError, "no longer grants"):
+            orca_claim.complete(self.run, started, self.session, self.challenge, reply, result)
+
+
+    def test_transaction_does_not_publish_changed_peer_or_repeat_claim(self):
+        operation = self.operation | {"notification": {"notice": "notice"}}
+        self.run["execution"]["operations"] = {"O": operation}
+        doc = SimpleNamespace(root=self.root, path=self.root / "log.md")
+        task = SimpleNamespace(human=False, effective_state="active")
+        with ExitStack() as stack:
+            overrides = {
+                "repository.read_document": doc,
+                "repository.require_synced": (doc, task),
+                "unified.writer": nullcontext(),
+                "unified.locate": (self.root / "run.json", self.run),
+                "document.require_preflight_clear": None,
+                "lifecycle.get": {"value": "active"},
+                "task_identity.task_dependencies": [],
+                "execution.require_delegation": None,
+                "services.orca_ownership.reserve": nullcontext(),
+                "adapters.orca.inspect": {},
+                "services.orca_delivery.claim_challenge": self.challenge,
+            }
+            for name, value in overrides.items():
+                stack.enter_context(patch(f"logbook_cli.{name}", return_value=value))
+            publish = stack.enter_context(patch.object(unified, "publish_run"))
+            token = unified.section_token(self.run, "execution")
+            proof = Mock(return_value=self.reply)
+            with self.assertRaisesRegex(LbError, "peer changed"):
+                orca_claim.transition(
+                    self.root, str(doc.path), "O", token, read_reply=proof,
+                    verify_peer=Mock(side_effect=[self.session, "replacement"]),
+                )
+            publish.assert_not_called()
+            self.assertIs(self.run["execution"]["operations"]["O"], operation)
+            returned = orca_claim.transition(
+                self.root, str(doc.path), "O", token, read_reply=proof,
+                verify_peer=Mock(return_value=self.session),
+            )
+            publish.assert_called_once()
+            self.assertIn("instruction", returned)
+            self.assertEqual(self.run["execution"]["facts"][0]["outcome"], "started")
+            with self.assertRaisesRegex(LbError, "version conflict"):
+                orca_claim.transition(
+                    self.root, str(doc.path), "O", token, read_reply=proof,
+                    verify_peer=Mock(return_value=self.session),
+                )
+            publish.assert_called_once()
