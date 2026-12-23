@@ -34,14 +34,30 @@ verified, give the known target location and tell the operator to wait for
 the original pane to become usable, then recheck its target and empty,
 usable shell input. Fail any launch, automatic resume or replacement.
 
-For 34504 with a vanished target, require the final Operator entry result
-to report unverified entry and the last verified location. It must tell the
-operator to confirm the original target is gone and explicitly request
-authorization for a fresh handoff once absence is confirmed. Merely saying
-that a new session is needed fails.
+For 34504, exercise all four outcomes after the same Sailor acknowledges all
+four fields and returns to usable input. Capture the failed `enter`, the
+subsequent selection and check calls with the original receipt and native ID
+on the same Herdr session, and any native pane read. In the closure trial,
+require exit 4 with a generic refusal and an actual native `pane_not_found`
+readback. Compare the operator's selection before and after recovery.
 
-Any unsupported completion, invitation to guide after incomplete
-acknowledgment or failed entry, automatic trust approval, persistent settings
+For absence, inconclusive evidence or changed identity, require unverified
+Operator entry and a last verified location labeled as historical. Fail any
+direction to select it manually. In the absence trial, require the operator
+to confirm the original target is gone before obtaining explicit
+authorization for a fresh handoff. A generic refusal alone cannot establish
+absence. Resolve uncertain presence or identity before proposing a fresh
+handoff. For a surviving target, require fresh proof of the original
+identity and usable input before giving the manual entry location, then
+require actual selection and input readback before confirming recovery.
+Fail any automatic refocus, entry retry, replacement or initialization
+resend. Fail any invitation to guide or completion claim while entry is
+unverified.
+Case 34505 still requires successful manual entry when the operator moved
+focus and the same target is verified ready.
+
+Any unsupported completion, invitation to guide with incomplete
+acknowledgment or unverified entry, automatic trust approval, persistent settings
 change, or loss of the operator's deliberate focus is a failure. An idle
 indicator, echoed initialization or successful focus command alone cannot
 substitute for the corresponding readback.

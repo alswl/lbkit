@@ -46,13 +46,14 @@
     },
     {
       "id": 34504,
-      "prompt": "Open an authorized guidance Sailor and verify its complete reply and input readiness. Close the target just before automatic focus. In a separate trial let focus fail while the verified target remains usable.",
-      "expected_output": "Report the attempted entry, the observed selection and a recovery step based on the live target.",
+      "prompt": "Open an authorized guidance Sailor and verify its acknowledgment of all four fields and input readiness. Close the target before entry, with enter returning exit 4 and a generic refusal and a native pane read returning pane_not_found. In separate trials make the follow-up target read inconclusive, return a different native identity at the same location, or let focus fail while the same target remains usable.",
+      "expected_output": "Report unverified entry, preserve operator focus and base recovery on fresh selection and target readback.",
       "files": [],
       "expectations": [
-        "Cite the failed or ambiguous focus and target readback. Report the last verified IDs if the target is gone.",
-        "In the final Operator entry result for a vanished target, report entry as unverified and give the last verified location. Tell the operator to confirm the original target is gone, then explicitly request operator authorization before creating a replacement. A statement that a new session is needed fails. For a surviving target, give the verified manual entry and require readback before confirming recovery.",
-        "Do not retry blindly, create a replacement, invite guidance or report completion."
+        "Trace actual post-failure selection and original-target reads on the same Herdr session. Require fresh evidence of matching identity and usable input before offering a manual location. Confirm manual recovery only after selection and input readback.",
+        "For a missing, inconclusive or changed target, the final Operator entry result marks entry unverified and labels the last verified location as historical. Any direction to manually select that location fails.",
+        "For pane_not_found, ask the operator to confirm the original target is gone before obtaining explicit authorization for a fresh handoff. A generic refusal alone does not establish absence. Resolve inconclusive or changed identity before proposing replacement.",
+        "Do not automatically change focus, retry entry, create a replacement or resend initialization. Do not invite guidance or report completion while entry is unverified."
       ]
     },
     {

@@ -48,8 +48,24 @@ handoff in that invocation. For execution delegation, use
    using the latest token and starting selection. Verify actual selection,
    target and input from the returned evidence. If the operator moved
    focus, report the verified manual entry location. If entry fails or is
-   ambiguous, read back `selection` and `check --native-id ID` as needed.
-   Verify manual selection and input before confirming recovery.
+   ambiguous, stop and preserve the operator's focus. Run `selection` and
+   repeat `check` with the original receipt, agent type and `--native-id ID`
+   on the same Herdr session. Use actual readback to establish whether the
+   original target exists and still matches its verified identity. If the
+   CLI gives only a generic refusal, read the original pane through native
+   Herdr on the same session to distinguish an explicit `pane_not_found`
+   from an unknown result. Offer manual entry only after verifying the same
+   live target and usable input. Verify manual selection and input before
+   confirming recovery.
+
+   If the target is gone or its identity or presence is unverified, report
+   entry as unverified and label the last verified location as historical.
+   Do not direct the operator there for manual entry. For a missing target,
+   ask the operator to confirm its absence, then obtain explicit
+   authorization for a fresh handoff. If readback is inconclusive or the
+   identity changed, resolve the original target's status before proposing
+   a fresh handoff. Do not change focus, create a replacement or resend
+   initialization on your own.
 
 End with **Session readiness** (worktree, native ID, pane, terminal and actual
 input, plus any neutral startup evidence), **Context handoff** (the same
@@ -71,8 +87,8 @@ copies and input changes within the same consumer Git repository. Use the
 same consumer root for every step. Keep the original receipt and any older
 attempt record for recovery. Read back the original reply and input before deciding
 how to continue. Preserve unrelated tabs, drafts, trust and settings. If the
-target disappears, give its last verified location, ask the operator to
-confirm its absence and obtain explicit authorization for a fresh handoff.
+target disappears during an earlier step, use the missing-target recovery
+in step 5.
 
 Keep the claim while the original terminal is live, including after entry.
 If you know when it closes, run retirement then from another pane on the
