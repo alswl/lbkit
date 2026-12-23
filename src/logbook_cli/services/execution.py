@@ -104,6 +104,11 @@ def record(root, log, input_file, token, dry_run):
                     None,
                 )
                 if (
+                    op and op["request"].get("delivery") == "herdr_claim"
+                    and fact["outcome"] == "started"
+                ):
+                    execution_facts.refuse("Herdr bridge start must be recorded by native pickup")
+                if (
                     op
                     and op.get("legacy_attempt_ids")
                     and fact["outcome"] == "not_started"

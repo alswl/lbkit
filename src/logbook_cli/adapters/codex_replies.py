@@ -25,6 +25,11 @@ class Reply:
 
 
 @dataclass(frozen=True)
+class ActiveTurn:
+    turn_id: str
+
+
+@dataclass(frozen=True)
 class InvalidEvidenceType:
     observed_at: datetime
 
@@ -57,13 +62,15 @@ def read_reply(
     session_id: str,
     directory: Path,
     request_id: str,
-    prompt_digest: str,
+    prompt_digest: str | None,
     not_before: datetime,
     *,
     journal_root: Path | None = None,
     decode_reply: Callable[[str, str, datetime], Reply | InvalidEvidenceType | None] | None = None,
     require_completed_turn: bool = False,
-) -> Reply | InvalidEvidenceType | None:
+    active_only: bool = False,
+    expected_turn: str | None = None,
+) -> Reply | InvalidEvidenceType | ActiveTurn | None:
     decode_reply = decode_reply or _result
     try:
         if str(uuid.UUID(session_id)) != session_id:
@@ -144,7 +151,7 @@ def read_reply(
                     kind == "task_complete"
                     and turn is not None
                     and turn_id == turn[0]
-                    and last_message is not None
+                    and not active_only and last_message is not None
                     and when is not None
                     and when >= last_message[1]
                     and payload.get("error") is None
@@ -158,6 +165,7 @@ def read_reply(
                     kind == "task_started"
                     and isinstance(turn_id, str)
                     and turn_id.strip()
+                    and (expected_turn is None or turn_id == expected_turn)
                     and when is not None
                 ):
                     turn = (turn_id, when)
@@ -176,11 +184,13 @@ def read_reply(
             if role == "user":
                 awaiting = (
                     not cwd_conflict
-                    and _digest(_text(payload, "input_text")) == prompt_digest
+                    and (
+                        prompt_digest is None or _digest(_text(payload, "input_text")) == prompt_digest
+                    )
                 )
                 if awaiting and turn is not None and when >= turn[1] >= not_before:
                     prompt_at = when
-            elif role == "assistant" and awaiting:
+            elif role == "assistant" and awaiting and not active_only:
                 phase, status = payload.get("phase"), payload.get("status")
                 if phase == "final_answer" and status == "completed" and not require_completed_turn:
                     return decode_reply(_text(payload, "output_text"), request_id, when)
@@ -193,6 +203,8 @@ def read_reply(
                     last_message = (_text(payload, "output_text"), when)
     if not verified:
         raise LbError("native Codex session metadata unavailable", EXIT_REFUSED)
+    if active_only and awaiting and prompt_at is not None and turn is not None:
+        return ActiveTurn(turn[0])
     return None
 
 
@@ -219,7 +231,8 @@ def _result(
 
 
 def read_task_result(
-    session_id, directory, operation_id, prompt_digest, not_before, result_digest, *, journal_root=None,
+    session_id, directory, operation_id, prompt_digest, not_before, result_digest, *,
+    journal_root=None, expected_turn=None,
 ):
     """Match the exact authorized prompt and completed native assistant result."""
     def decode(message, request_id, when):
@@ -234,4 +247,5 @@ def read_task_result(
     return read_reply(
         session_id, directory, operation_id, prompt_digest, not_before,
         decode_reply=decode, require_completed_turn=True, journal_root=journal_root,
+        expected_turn=expected_turn,
     )

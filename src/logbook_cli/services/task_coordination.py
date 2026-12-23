@@ -389,15 +389,25 @@ def verify_operation_reply(doc, binding, operation, ref):
         initiated = datetime.fromisoformat(operation["binding_evidence"]["verified_at"])
         if initiated.utcoffset() is None:
             raise ValueError
+        prompt_digest = operation["request"]["message_digest"]
+        native_turn = None
+        if operation["request"].get("delivery") == "herdr_claim":
+            from logbook_cli.services.herdr_pickup import WAKE_DIGEST
+
+            prompt_digest = WAKE_DIGEST
+            native_turn = operation["herdr_pickup"]["started"]["turn_id"]
         proof = codex_replies.read_task_result(
             binding["session_id"], Path(binding["work_context"]["working_directory"]),
-            operation["id"], operation["request"]["message_digest"], initiated, digest,
+            operation["id"], prompt_digest, initiated, digest, expected_turn=native_turn,
         )
     except (KeyError, OSError, TypeError, ValueError) as exc:
         raise LbError("native operation result proof unavailable", EXIT_REFUSED) from exc
     if not isinstance(proof, codex_replies.Reply):
         raise LbError("no completed native reply for the exact operation prompt and result bytes", EXIT_REFUSED)
-    return {"result_sha256": digest, "reply_sha256": proof.digest, "observed_at": proof.observed_at}
+    evidence = {"result_sha256": digest, "reply_sha256": proof.digest, "observed_at": proof.observed_at}
+    if native_turn is not None:
+        evidence["turn_id"] = native_turn
+    return evidence
 
 
 def mutate(root, log, task_id, input_file, execution_token, dry_run, action):

@@ -2306,14 +2306,25 @@ coordinator from an Orca process.
 Direct Herdr calls still require the managed Herdr caller. A local macOS
 operator can open a temporary bridge from a live authorized Herdr
 coordinator on the target's server. The bridge listens on a private Unix
-socket. It grants one Task send with fixed instruction bytes plus scoped
-inspect and observation. It accepts no client-supplied target, file path,
+socket. It grants one inert wake with protected pickup of fixed instruction
+bytes, plus scoped inspection and observation. The only native Herdr prompt
+is the fixed marker `lb-herdr-bridge-ready`. It contains no task text,
+path, operation ID, or authority. It accepts no client-supplied target, file path,
 command, execution token or operation ID.
 
 First, use the regular managed Herdr provisioning path when a seat is
 needed. The coordinator can resolve the exact pane on that server with
 `lb agent herdr find --pane-id PANE_ID --json`. The command never selects
 by display name. Record the Herdr binding through `lb task bind-execution`.
+Prepare the exact local Herdr Codex target before sending. In its existing
+native session, provide a setup instruction with the approved absolute lb
+launcher, working directory, Logbook, Task and operation ID. Ask it to
+finish setup with a visible assistant readiness reply. Tell it to run the
+pickup command below when it eventually receives the exact fixed marker.
+The initial setup contains no task body. Bridge send refuses upfront
+unless the live target is Codex and its session journal already contains
+a verifiable completed native turn.
+
 The Orca caller must be a live native agent whose original conversation and
 persistent process can prove the challenge. Use the complete descriptor
 from `lb agent orca find` as `orca_caller` in the grant file. An ordinary
@@ -2382,6 +2393,9 @@ the managed Herdr opener, the Run coordinator term and the current Task
 binding. A per-session lock excludes another bridge to the same native
 Herdr session while this bridge is active, including from another Run.
 Herdr send uses its existing guards, operation journal and replay rules.
+The binding stays fenced until pickup and attributable result are settled,
+including across bridge lifetimes. Ordinary Herdr Task sends retain their
+existing delivery behavior.
 If a connection fails during send, inspect the original operation and
 follow its recovery state.
 
@@ -2391,6 +2405,31 @@ samples. It returns facts for the operation and new result references
 attributed to the binding after an observed start. `resume_state` reports
 `pending`, `unknown`, or `submitted`.
 
+#### Pick up and finish in the original Herdr turn
+
+On the fixed wake, the target runs the preconfigured command from its bound
+working directory:
+
+```sh
+lb agent herdr bridge-pickup LOG TASK_ID --operation-id OPERATION_ID --json
+```
+
+lb checks the live Herdr caller and kernel process ancestry, current
+assignment, binding, Run policies and active native Codex wake turn. It
+commits pickup before returning the pinned body. If that response is lost,
+use the same command with `--recover` while still in the same active turn
+and process context. Recovery returns identical bytes and writes no new
+start fact. A different session, replaced assignment, changed body, or
+unrelated turn cannot recover it. Unknown wake delivery requires
+reconciliation without another send.
+
+After pickup, execute the instruction and save the result in the approved
+root. End the **same native turn** with an assistant JSON object containing
+the operation ID and the SHA-256 digest of the result bytes. The coordinator
+still verifies the artifact and records its result provenance using the
+managed completion event. The protected pickup already recorded `started`;
+do not record a separate manual start fact for this operation.
+
 In the managed Herdr coordinator, verify the exact live binding with
 `lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json`.
 Configure the exact binding as a [managed monitoring target](#agent-wait-and-event-handling)
@@ -2399,16 +2438,11 @@ with `lb agent monitoring configure` and refresh it before running
 `lb agent wait --log LOG --timeout SECONDS --expect-version MONITOR_TOKEN --json`.
 Use attributable recipient evidence to verify that the original operation
 actually began. A transport
-receipt or an idle transition alone does not establish pickup. After
-verification, record the fact using the current token from
-`lb log execution context LOG --json`:
-
-```json
-{"facts":[{"id":"start-evidence","kind":"business-action","operation_id":"reverse-operation","outcome":"started","source":{"kind":"runtime_observation","ref":"verified-runtime-evidence"}}]}
-```
+receipt or an idle transition alone does not establish pickup. Confirm the pickup fact using
+`lb log execution context LOG --json`. The native recipient's committed
+pickup supplies the start fact for this mode.
 
 ```sh
-lb log execution record LOG --input-file START_JSON --expect-version TOKEN --json
 lb task artifact LOG --stage STAGE --task TASK_TEXT --artifact RESULT_REF --json
 lb log sync-state LOG --json
 lb log execution context LOG --json
@@ -2416,7 +2450,6 @@ lb task result-source LOG TASK_ID --input-file RESULT_JSON \
   --expect-execution-version CURRENT_TOKEN --json
 ```
 
-Use the original operation ID and an actual evidence reference in START_JSON.
 Register an artifact only after verifying its contents and provenance.
 For operation-attributed results from a local Codex target, include the
 unique operation ID in the approved message and ask the recipient to write
@@ -2431,8 +2464,9 @@ exactly one assistant JSON object containing `operation_id` and
 Use the actual lowercase hex digest. Write only the JSON object in the final
 assistant reply. The file reference must resolve inside the control root.
 lb reads the existing local Codex session journal and requires that reply
-from a successfully completed turn that received the exact journaled Task
-prompt. A coordinator-supplied event and consecutive Herdr sequence alone
+from a successfully completed turn that both received the exact inert wake and
+performed native pickup. Other Task send modes retain their original
+prompt and evidence behavior. A coordinator-supplied event and consecutive Herdr sequence alone
 cannot prove this. Legacy result-source commands without an operation keep
 their existing behavior.
 RESULT_JSON contains the recorded artifact reference, current assignment

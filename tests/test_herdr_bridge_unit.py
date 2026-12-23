@@ -60,18 +60,25 @@ class HerdrBridgeTest(unittest.TestCase):
         del bridge.operate
         bridge.root, bridge.log, bridge.task_id = "/example", "log.md", "T"
         bridge.binding_id, bridge.operation_id = "B", "O"
-        bridge.binding, bridge.message, bridge.digest = {"session_id": "native"}, "/example/file", "sha"
-        bridge.scope.return_value = (None, {"identity": {}, "execution": {}})
+        bridge.binding, bridge.message, bridge.digest = {
+            "session_id": "native", "runtime_locator": {"pane_id": "pane"},
+        }, "/example/file", "sha"
+        bridge.native = {"server": "default"}
+        bridge.scope.return_value = (None, {"identity": {}, "execution": {"operations": {}}})
         with (
             patch.object(herdr_bridge.captain_handoff, "admission", return_value=nullcontext()) as admit,
             patch.object(herdr_bridge.task_coordination, "inspect", return_value={
                 "observation": {"observation_token": "obs"},
             }),
+            patch.object(herdr_bridge.captain_handoff, "live_agent", return_value=(
+                {}, {"runtime": "codex", "session_id": "native"},
+            )),
+            patch.object(herdr_bridge.herdr_pickup, "probe"),
             patch.object(herdr_bridge.transport, "send_task", return_value=Mock(code=0, value={"ok": True})) as send,
         ):
             self.assertEqual(bridge.operate("send"), {"ok": True})
             self.assertEqual(send.call_args.args[:5], ("/example", "log.md", "T", "B", "O"))
-            self.assertEqual(send.call_args.kwargs, {"message_sha256": "sha"})
+            self.assertEqual(send.call_args.kwargs, {"message_sha256": "sha", "bridge_delivery": True})
             admit.assert_called_once_with(track_delivery=True)
 
 

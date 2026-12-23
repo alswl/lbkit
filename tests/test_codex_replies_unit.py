@@ -289,16 +289,17 @@ class CodexReplyTests(TestCase):
         user = self.message("user", self.prompt, phase=None)
         start = self.event("task_started")
 
-        def check(*rows):
+        def check(*rows, expected_turn=None):
             self.journal.write_text("".join(
                 json.dumps(row) + "\n" for row in (self.session_meta, *rows)
             ))
             return read_task_result(
                 self.session, self.cwd, "op", hashlib.sha256(self.prompt.encode()).hexdigest(),
-                self.time, digest, journal_root=self.root,
+                self.time, digest, journal_root=self.root, expected_turn=expected_turn,
             )
 
-        self.assertEqual(check(start, user, reply, complete).evidence, digest)
+        self.assertEqual(check(start, user, reply, complete, expected_turn="turn-example").evidence, digest)
+        self.assertIsNone(check(start, user, reply, complete, expected_turn="different-turn"))
         self.assertIsNone(check(start, user, reply))
         self.assertIsNone(check(start, self.message("user", "different prompt"), reply, complete))
         self.assertIsNone(check(start, user, self.message("user", result), complete))

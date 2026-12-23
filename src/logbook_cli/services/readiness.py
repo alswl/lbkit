@@ -58,8 +58,25 @@ def unresolved_operation(execution, task_id, *, across_tasks=False):
 
 
 
+def unsettled_herdr_pickup(execution, task_id):
+    sources = execution["tasks"].get(task_id, {}).get("result_sources", {})
+    completed = {
+        item.get("source", {}).get("operation_id")
+        for item in sources.values() if item.get("native_evidence")
+    }
+    return any(
+        operation["request"].get("delivery") == "herdr_claim"
+        and operation["request"].get("task_id") == task_id
+        and operation["outcome"] != "not_submitted" and identifier not in completed
+        for identifier, operation in execution["operations"].items()
+    )
+
+
 def require_binding_settled(execution, task_id):
-    if unresolved_operation(execution, task_id) or unsettled_orca_operation(execution, task_id):
+    if (
+        unresolved_operation(execution, task_id) or unsettled_orca_operation(execution, task_id)
+        or unsettled_herdr_pickup(execution, task_id)
+    ):
         raise LbError("Reconcile the Task operation before changing execution binding", EXIT_REFUSED)
 
 def takeover_gap(execution, task_id, actor):

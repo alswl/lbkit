@@ -569,6 +569,18 @@ def herdr_bridge_serve(root, log, task_id, input_file, execution_token, binding_
     herdr_bridge.serve(bridge, lifetime, lambda value: click.echo(json.dumps(value)))
 
 
+@herdr_agent.command("bridge-pickup")
+@options(
+    ROOT, LOG, click.argument("task_id"), click.option("--operation-id", required=True),
+    click.option("--recover", is_flag=True), JSON,
+)
+def herdr_bridge_pickup(root, log, task_id, operation_id, recover, json):
+    """Receive the fixed instruction from its original native Herdr turn."""
+    from logbook_cli.services import herdr_pickup
+
+    finish(Result(herdr_pickup.pickup(resolve_root(root), log, task_id, operation_id, recover)), json)
+
+
 @herdr_agent.command("bridge-receipt")
 @options(click.option("--grant-id", required=True), JSON)
 def herdr_bridge_receipt(grant_id, json):

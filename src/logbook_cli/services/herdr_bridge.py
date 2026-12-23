@@ -19,11 +19,13 @@ from logbook_cli.document import EXIT_REFUSED, LbError, safe_path
 from logbook_cli.repository import read_document, require_synced
 from logbook_cli.services import (
     captain_handoff,
+    herdr_pickup,
     orca_claim,
     orca_delivery,
     orca_ownership,
     orca_peer,
     orca_resume,
+    readiness,
     run_ownership,
     task_coordination,
     transport,
@@ -69,7 +71,7 @@ class Bridge:
             and op["request"].get("task_id") == self.task_id
         }
         self.message = str(safe_path(self.doc.root, payload["message_file"], field="message_file"))
-        self.digest = sha256(Path(self.message).read_text().encode()).hexdigest()
+        self.digest = herdr_pickup.instruction_digest(self.doc.root, Path(self.message))
         self.orca_caller = payload["orca_caller"]
         if (
             not isinstance(self.orca_caller, dict)
@@ -181,16 +183,25 @@ class Bridge:
                 view = task_coordination.inspect(self.root, self.log, self.task_id, self.binding_id)
                 if action == "inspect":
                     self.scope()
-                    return view
+                    return view | {"observation": {
+                        key: value for key, value in view["observation"].items() if key != "pane_output"
+                    }}
+                if self.operation_id not in run["execution"]["operations"]:
+                    _, agent = captain_handoff.live_agent(
+                        self.native["server"], self.binding["runtime_locator"]["pane_id"],
+                    )
+                    if agent["runtime"] != "codex" or agent["session_id"] != self.binding["session_id"]:
+                        refuse("Bridge target does not have the required native Codex identity")
+                    herdr_pickup.probe(self.binding)
                 result = transport.send_task(
                     self.root, self.log, self.task_id, self.binding_id, self.operation_id,
                     unified.section_token(run, "execution"), self.binding["session_id"],
                     view["observation"]["observation_token"], self.message,
-                    message_sha256=self.digest,
+                    message_sha256=self.digest, bridge_delivery=True,
                 )
                 if result.code:
                     refuse("Herdr send requires reconciliation; read bridge status")
-                return result.value
+                return public_result(result.value)
         doc, run = self.scope()
         ex = run["execution"]
         facts = [fact for fact in ex["facts"] if fact.get("operation_id") == self.operation_id]
@@ -213,9 +224,21 @@ class Bridge:
                 ):
                     results.append(result)
         return {
-            "operation": ex["operations"].get(self.operation_id),
+            "operation": public_operation(ex["operations"].get(self.operation_id)),
             "facts": facts, "results_for_binding": results, "resume_state": self.resume_state,
         }
+
+
+def public_operation(operation):
+    if operation is None:
+        return None
+    return {key: value for key, value in operation.items() if key != "herdr_pickup"}
+
+
+def public_result(value):
+    if "operation" not in value:
+        return value
+    return {**value, "operation": public_operation(value["operation"])}
 
 
 def resume_once(bridge, directory, stop, deadline):
@@ -278,6 +301,26 @@ def require_unexpired(deadline):
         refuse("Bridge grant expired")
 
 
+def reserve_target(base, key, bridge):
+    name = f"herdr-bridge-target-{key}.json"
+    try:
+        previous = json.loads(captain_handoff.trusted_file(base / name))
+    except FileNotFoundError:
+        previous = None
+    if previous is not None:
+        doc = read_document(previous["root"], previous["log"], load_dependencies=False)
+        _, run = unified.locate(doc.root, doc.path, required=True)
+        if (
+            run["identity"] != previous["identity"]
+            or readiness.unsettled_herdr_pickup(run["execution"], previous["task_id"])
+        ):
+            refuse("Previous Herdr bridge Run has an unsettled pickup")
+    captain_handoff.save(base, {
+        "root": str(bridge.doc.root), "log": str(bridge.doc.path),
+        "identity": bridge.identity, "task_id": bridge.task_id,
+    }, name)
+
+
 def serve(bridge, lifetime, ready):
     if sys.platform != "darwin" or not 1 <= lifetime <= 600:
         refuse("Bridge requires macOS and a lifetime of 1–600 seconds")
@@ -289,6 +332,7 @@ def serve(bridge, lifetime, ready):
         tempfile.TemporaryDirectory(prefix="lb-hb-", dir="/tmp") as directory,
         socket.socket(socket.AF_UNIX) as listener,
     ):
+        reserve_target(base, key, bridge)
         endpoint = str(Path(directory) / "s")
         if len(os.fsencode(endpoint)) >= 104:
             refuse("Herdr bridge socket path exceeds the local Unix socket limit")

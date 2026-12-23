@@ -370,7 +370,7 @@ def send_task(
     expected_observation,
     message_file,
     dry_run=False,
-    *, message_sha256=None,
+    *, message_sha256=None, bridge_delivery=False,
 ):
     from logbook_cli import observation, state, unified
     from logbook_cli.document import safe_path
@@ -384,8 +384,15 @@ def send_task(
     records.single_line(operation_id, "operation_id")
     doc, task = require_synced(root, log, task_id)
     source_path = safe_path(doc.root, message_file, field="--message-file")
-    message = source_path.read_text()
-    if message_sha256 is not None and hashlib.sha256(message.encode()).hexdigest() != message_sha256:
+    if bridge_delivery:
+        from logbook_cli.services.herdr_pickup import WAKE, instruction_digest
+
+        message = WAKE
+        actual_digest = instruction_digest(doc.root, source_path)
+    else:
+        message = source_path.read_text()
+        actual_digest = hashlib.sha256(message.encode()).hexdigest()
+    if message_sha256 is not None and actual_digest != message_sha256:
         raise LbError("authorized Task message content changed", EXIT_REFUSED)
     if not message.strip():
         raise LbError("send requires nonempty message", EXIT_REFUSED)
@@ -402,6 +409,8 @@ def send_task(
             raise LbError("Task binding not found", EXIT_REFUSED)
         is_orca = binding.get("adapter", "herdr") == "orca"
         native = None if is_orca else native_binding(binding)
+        if bridge_delivery and (is_orca or message_sha256 is None):
+            raise LbError("bridge delivery requires an authorized Herdr target and instruction digest", EXIT_REFUSED)
         if is_orca:
             from logbook_cli.services.orca_claim import MAX_INSTRUCTION_BYTES
 
@@ -410,7 +419,7 @@ def send_task(
                 raise LbError("Orca instruction must be nonempty and within the size limit", EXIT_REFUSED)
             message_digest = hashlib.sha256(original).hexdigest()
         else:
-            message_digest = hashlib.sha256(message.encode()).hexdigest()
+            message_digest = actual_digest
         if expected_session != binding["session_id"]:
             raise LbError("expected session differs", EXIT_REFUSED)
         request = {
@@ -422,6 +431,8 @@ def send_task(
             "binding_digest": unified.digest(binding),
             "message_digest": message_digest,
         }
+        if bridge_delivery:
+            request["delivery"] = "herdr_claim"
         previous = ex["operations"].get(operation_id)
         if previous is not None:
             if "release_id" in previous["request"]:
@@ -475,6 +486,10 @@ def send_task(
                 ):
                     raise LbError("Task handoff is already pending on this binding", EXIT_REFUSED)
                 request["release_id"] = release["id"]
+        from logbook_cli.services.readiness import unsettled_herdr_pickup
+
+        if unsettled_herdr_pickup(ex, task_id):
+            raise LbError("Reconcile the existing Herdr bridge pickup before another send", EXIT_REFUSED)
         task_send_guard(ex, task_id, operation_id, request, released=released)
         first_start = not delivery_started(ex, task_id, request, released=released)
         if first_start:
@@ -496,6 +511,8 @@ def send_task(
         "receipt": None,
         "provenance": "adapter",
     }
+    if bridge_delivery:
+        intent["herdr_pickup"] = {"source": source_path.relative_to(doc.root).as_posix()}
 
     def persist():
         nonlocal intent_saved, index_path
