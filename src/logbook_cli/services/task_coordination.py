@@ -85,11 +85,12 @@ def bind_value(runtime, payload):
         validate_cli_launcher(context["cli_launcher"])
     if context["repository_ref"] is not None:
         records.single_line(context["repository_ref"], "repository_ref")
-    if payload["adapter"] != "herdr" or not isinstance(
-        payload["runtime_locator"], dict
-    ):
-        raise LbError("only the herdr runtime adapter is supported", EXIT_REFUSED)
-    native_binding({**payload, "subject": runtime["assignee"]})
+    if payload["adapter"] == "orca":
+        from logbook_cli.adapters import orca
+
+        orca.validate_binding(payload)
+    else:
+        native_binding({**payload, "subject": runtime["assignee"]})
     value = copy.deepcopy(payload) | {"subject": copy.deepcopy(runtime["assignee"])}
     bindings = runtime.setdefault("execution_bindings", {})
     prior = bindings.get(payload["id"])
@@ -103,10 +104,28 @@ def bind_value(runtime, payload):
     runtime["current_binding_id"] = payload["id"]
 
 
+def require_unique_orca_session(tasks, task_id, binding):
+    """Run under the shared Run writer before admitting an Orca binding."""
+    for other_id, other in tasks.items():
+        if other_id == task_id:
+            continue
+        current = other.get("execution_bindings", {}).get(other.get("current_binding_id"))
+        if (
+            current
+            and current["adapter"] == "orca"
+            and current["session_id"] == binding["session_id"]
+            and current["runtime_locator"]["environment"]
+            == binding["runtime_locator"]["environment"]
+        ):
+            raise LbError("Orca session already has a current Task binding", EXIT_REFUSED)
+
+
 def native_binding(binding):
     from logbook_cli.adapters import herdr
 
     locator = binding["runtime_locator"]
+    if binding.get("adapter", "herdr") != "herdr" or not isinstance(locator, dict):
+        raise LbError("this operation requires a Herdr binding", EXIT_REFUSED)
     keys = {"workspace_id", "tab_id", "pane_id", "agent_id", "server"}
     if set(locator) != keys:
         raise LbError(
@@ -321,6 +340,11 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
             assign_value(runtime, payload, True)
         elif action == "bind":
             bind_value(runtime, payload)
+            if payload["adapter"] == "orca":
+                from logbook_cli.adapters import orca
+
+                require_unique_orca_session(value["execution"]["tasks"], task_id, payload)
+                orca.inspect(payload)
         elif action == "result-source":
             result_value(runtime, artifact_refs(task), payload)
         prior = value["execution"]["tasks"].get(task_id)
@@ -399,10 +423,16 @@ def inspect(root, log, task_id, binding_id):
     binding = view["runtime"]["execution_bindings"].get(binding_id)
     if binding is None:
         raise LbError("binding not found", EXIT_REFUSED)
-    native, _ = herdr.resolve_binding_scope(native_binding(binding))
+    if binding["adapter"] == "orca":
+        from logbook_cli.adapters import orca
+
+        observation = orca.inspect(binding)
+    else:
+        native, _ = herdr.resolve_binding_scope(native_binding(binding))
+        observation = herdr.inspect(native)
     return {
         "binding": binding,
-        "observation": herdr.inspect(native),
+        "observation": observation,
         "sync_status": view["sync_status"],
     }
 

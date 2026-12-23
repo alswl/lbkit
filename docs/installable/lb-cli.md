@@ -2008,3 +2008,42 @@ The CLI never installs packages. HTML reads the local Mermaid bundle in
 strict mode. Terminal rendering checks each Stage separately. Inspect JSON
 `stage_outcomes`, terminal labels or browser Stage outcomes for fallback.
 The original evidence remains readable if a renderer is unavailable.
+
+### Local Orca Task binding and inspection
+
+With the official `orca` executable on the invoking process's PATH, resolve an
+explicit Orca native session in the intended local worktree:
+
+```sh
+lb agent orca find --session-id orca_session_id:SESSION \
+  --worktree-id WORKTREE_ID --working-directory /absolute/worktree --json
+```
+
+Use the native session ID and worktree ID reported by Orca. The command checks
+the worktree path and instance, runtime identity, and unique session placement.
+For a terminal it also checks the live terminal associated with that placement
+and prints its separate delivery handle. For chat the address is the native
+session ID. The worktree's display name and folder or git classification do
+not determine its identity.
+
+To record a Task binding, include the returned `adapter`, `machine`,
+`session_id`, `runtime_locator` and `work_context` in the existing
+`bind-execution` input, along with `id`, `assignment_revision`, `input_ref`,
+`basis` and `observed_at`. Provide the intended repository ref and verified
+`cli_launcher` in `work_context` where applicable. Use the current execution
+version:
+
+```sh
+lb task bind-execution LOG TASK_ID --input-file BINDING_FILE \
+  --expect-execution-version TOKEN --json
+lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json
+```
+
+The coordinator's binding write checks the live target and rejects a second
+current Task binding for the same Orca session in that Run. Inspection refuses
+changed runtime, worktree instance or recipient address. Confirm a replacement
+binding through the existing authorization flow after an identity change.
+
+These commands support discovery, binding and inspection. Orca launch,
+notification, protected claim, result collection and reclaim are outside this
+command set. The existing Herdr Task send path refuses Orca bindings.

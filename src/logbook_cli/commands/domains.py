@@ -170,6 +170,23 @@ def herdr_agent(root):
     """Provision native Herdr sessions and close explicitly owned panes."""
 
 
+@agent.group("orca")
+def orca_agent():
+    """Discover local Orca execution seats."""
+
+
+@orca_agent.command("find")
+@click.option("--session-id", required=True)
+@click.option("--worktree-id", required=True)
+@click.option("--working-directory", required=True)
+@JSON
+def orca_find(session_id, worktree_id, working_directory, json):
+    """Resolve an explicit Orca session and verify its worktree and address."""
+    from logbook_cli.adapters import orca
+
+    finish(Result(orca.locate("orca", session_id, worktree_id, working_directory)), json)
+
+
 @agent.group("observation")
 @ROOT
 def observation_commands(root):

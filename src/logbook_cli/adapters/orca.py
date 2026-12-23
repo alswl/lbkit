@@ -1,0 +1,166 @@
+"""Resolve local Orca identities using the official CLI's structured metadata."""
+
+import json
+import subprocess
+from pathlib import PurePosixPath
+
+from logbook_cli import records
+from logbook_cli.document import EXIT_REFUSED, LbError
+
+SESSION_PREFIX = "orca_session_id:"
+LOCATOR_FIELDS = {
+    "environment", "runtime_id", "worktree_id", "worktree_instance_id", "recipient"
+}
+
+
+def identity(value):
+    if isinstance(value, str) and value:
+        return value if value.startswith(SESSION_PREFIX) else SESSION_PREFIX + value
+    return None
+
+
+def validate_binding(binding):
+    locator = binding["runtime_locator"]
+    if not isinstance(locator, dict) or set(locator) != LOCATOR_FIELDS:
+        raise LbError("invalid Orca runtime_locator", EXIT_REFUSED)
+    for field in LOCATOR_FIELDS - {"recipient"}:
+        records.single_line(locator[field], field)
+    if binding["machine"] != "local" or locator["environment"] != "local":
+        raise LbError("Orca binding requires the local environment", EXIT_REFUSED)
+    session = binding["session_id"]
+    if not session.startswith(SESSION_PREFIX) or session == SESSION_PREFIX:
+        raise LbError("Orca binding requires a native session ID", EXIT_REFUSED)
+    directory = binding["work_context"]["working_directory"]
+    if not PurePosixPath(directory).is_absolute():
+        raise LbError("Orca binding requires an absolute work directory", EXIT_REFUSED)
+    recipient = locator["recipient"]
+    if not isinstance(recipient, dict) or set(recipient) != {"kind", "address"}:
+        raise LbError("invalid Orca recipient", EXIT_REFUSED)
+    address = recipient["address"]
+    records.single_line(address, "recipient address")
+    if recipient["kind"] == "terminal" and address.startswith("term_") and address != "term_":
+        return
+    if recipient["kind"] == "chat" and address == session:
+        return
+    raise LbError("Orca recipient does not match its address kind", EXIT_REFUSED)
+
+
+def request(executable, *arguments):
+    try:
+        response = subprocess.run(
+            [executable, *arguments, "--environment", "local", "--json"],
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+        envelope = json.loads(response.stdout)
+        runtime_id = envelope["_meta"]["runtimeId"]
+        result = envelope["result"]
+        if (
+            envelope["ok"] is True
+            and isinstance(runtime_id, str)
+            and runtime_id
+            and isinstance(result, dict)
+        ):
+            return runtime_id, result
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    raise LbError("Orca CLI metadata unavailable", EXIT_REFUSED)
+
+
+def rows(result, collection):
+    items = result.get(collection)
+    if not isinstance(items, list) or any(not isinstance(row, dict) for row in items):
+        raise LbError(f"Orca {collection} metadata unavailable", EXIT_REFUSED)
+    return items
+
+
+def inventory(executable, object_name, collection):
+    runtime_id, result = request(executable, object_name, "list")
+    if result.get("truncated") is not False:
+        raise LbError(f"Orca {object_name} inventory incomplete", EXIT_REFUSED)
+    return runtime_id, rows(result, collection)
+
+
+def unique(rows, field, description):
+    matches = [row for row in rows if field(row)]
+    if len(matches) != 1:
+        raise LbError(f"Orca {description} missing or ambiguous", EXIT_REFUSED)
+    return matches[0]
+
+
+def locate(executable, session, worktree_id, directory):
+    """Resolve an explicitly selected native session on one worktree instance."""
+    if identity(session) != session or session == SESSION_PREFIX:
+        raise LbError("Orca lookup requires a native session ID", EXIT_REFUSED)
+    runtime_id, worktrees = inventory(executable, "worktree", "worktrees")
+    worktree = unique(worktrees, lambda row: row.get("id") == worktree_id, "worktree")
+    instance = worktree.get("instanceId")
+    if not isinstance(instance, str) or not instance or worktree.get("path") != directory:
+        raise LbError("Orca worktree identity or directory mismatch", EXIT_REFUSED)
+
+    agent_runtime, shown = request(executable, "agent", "show", session)
+    places = rows(shown, "places")
+    if len(places) != 1 or identity(shown.get("orcaSessionId")) != session:
+        raise LbError("Orca session placement missing or ambiguous", EXIT_REFUSED)
+    agent = places[0]
+    if (
+        agent_runtime != runtime_id
+        or identity(agent.get("orcaSessionId")) != session
+        or shown.get("kind") != agent.get("kind")
+        or agent.get("worktreeId") != worktree_id
+        or agent.get("hostId") != worktree.get("hostId")
+        or not worktree.get("hostId")
+    ):
+        raise LbError("Orca session scope mismatch", EXIT_REFUSED)
+    kind = agent.get("kind")
+    if kind == "chat":
+        address = session
+    elif kind == "terminal":
+        terminal_runtime, terminals = inventory(executable, "terminal", "terminals")
+        terminal = unique(
+            terminals,
+            lambda row: row.get("worktreeId") == worktree_id
+            and isinstance(row.get("tabId"), str) and bool(row["tabId"])
+            and isinstance(row.get("leafId"), str) and bool(row["leafId"])
+            and agent.get("paneKey") == f'{row["tabId"]}:{row["leafId"]}',
+            "terminal placement",
+        )
+        if (
+            terminal_runtime != runtime_id
+            or terminal.get("worktreePath") != directory
+            or terminal.get("executionHostId") != worktree.get("hostId")
+            or terminal.get("verdict") != "live"
+            or terminal.get("connected") is not True
+            or terminal.get("writable") is not True
+            or terminal.get("orphaned") is not False
+        ):
+            raise LbError("Orca terminal is outside the verified live scope", EXIT_REFUSED)
+        address = terminal.get("handle")
+    else:
+        raise LbError("unknown Orca session kind", EXIT_REFUSED)
+
+    binding = {
+        "adapter": "orca",
+        "machine": "local",
+        "session_id": session,
+        "runtime_locator": {
+            "environment": "local",
+            "runtime_id": runtime_id,
+            "worktree_id": worktree_id,
+            "worktree_instance_id": instance,
+            "recipient": {"kind": kind, "address": address},
+        },
+        "work_context": {"repository_ref": None, "working_directory": directory},
+    }
+    validate_binding(binding)
+    return binding
+
+
+def inspect(binding, executable="orca"):
+    validate_binding(binding)
+    current = locate(
+        executable, binding["session_id"], binding["runtime_locator"]["worktree_id"],
+        binding["work_context"]["working_directory"],
+    )
+    if current["runtime_locator"] != binding["runtime_locator"]:
+        raise LbError("Orca runtime binding differs from the live target", EXIT_REFUSED)
+    return current
