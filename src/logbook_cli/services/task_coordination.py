@@ -1,6 +1,7 @@
 """Task responsibility and execution facts, independent of document projections."""
 
 import copy
+from contextlib import nullcontext
 from pathlib import PurePosixPath
 
 from logbook_cli import records, unified
@@ -334,6 +335,7 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
             and (action == "bind" or payload.get("subject", {}).get("kind") != "human")
         ):
             raise LbError("human Task cannot be delegated to an Agent", EXIT_REFUSED)
+        reservation = nullcontext()
         if action == "assign":
             assign_value(runtime, payload)
         elif action == "unassign":
@@ -342,9 +344,13 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
             bind_value(runtime, payload)
             if payload["adapter"] == "orca":
                 from logbook_cli.adapters import orca
+                from logbook_cli.services import orca_ownership
 
                 require_unique_orca_session(value["execution"]["tasks"], task_id, payload)
                 orca.inspect(payload)
+                reservation = orca_ownership.reserve(
+                    doc, value, task_id, payload, dry_run=dry_run
+                )
         elif action == "result-source":
             result_value(runtime, artifact_refs(task), payload)
         prior = value["execution"]["tasks"].get(task_id)
@@ -365,8 +371,9 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
                 )
         changed = prior != runtime
         value["execution"]["tasks"][task_id] = runtime
-        if changed and not dry_run:
-            unified.publish_run(doc.root, path, value)
+        with reservation:
+            if changed and not dry_run:
+                unified.publish_run(doc.root, path, value)
         return {
             "changed": changed,
             "task_id": task_id,

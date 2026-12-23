@@ -2011,11 +2011,13 @@ The original evidence remains readable if a renderer is unavailable.
 
 ### Local Orca Task binding and inspection
 
-With the official `orca` executable on the invoking process's PATH, resolve an
-explicit Orca native session in the intended local worktree:
+Set `ORCA_CLI_COMMAND` to the absolute path of the official executable on both
+local entry points. Supply the path as a single value, without arguments. When
+the variable is unset, lb resolves `orca` on PATH. Resolve an explicit Orca
+native session in the intended local worktree:
 
 ```sh
-lb agent orca find --session-id orca_session_id:SESSION \
+ORCA_CLI_COMMAND=/absolute/orca lb agent orca find --session-id orca_session_id:SESSION \
   --worktree-id WORKTREE_ID --working-directory /absolute/worktree --json
 ```
 
@@ -2034,13 +2036,17 @@ To record a Task binding, include the returned `adapter`, `machine`,
 version:
 
 ```sh
-lb task bind-execution LOG TASK_ID --input-file BINDING_FILE \
+ORCA_CLI_COMMAND=/absolute/orca lb task bind-execution LOG TASK_ID --input-file BINDING_FILE \
   --expect-execution-version TOKEN --json
-lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json
+ORCA_CLI_COMMAND=/absolute/orca lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json
 ```
 
 The coordinator's binding write checks the live target and rejects a second
-current Task binding for the same Orca session in that Run. Inspection refuses
+current Task binding for the same Orca session in that Run. For a new binding
+it also reserves session ownership in the local operator's private registry,
+serialized across Runs. Transfer requires a readable original Run with no
+current binding for that session. Re-submit bindings recorded before the
+registry was introduced to enroll them before cross-Run use. Inspection refuses
 changed runtime, worktree instance or recipient address. Confirm a replacement
 binding through the existing authorization flow after an identity change.
 

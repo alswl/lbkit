@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +33,14 @@ class OrcaBindingTest(unittest.TestCase):
 
     def locate(self):
         return orca.locate("orca", self.session, "worktree", self.directory)
+
+    def test_configured_executable_is_one_absolute_argument(self):
+        executable = "/Example Application/bin/orca"
+        with patch.dict(os.environ, {"ORCA_CLI_COMMAND": executable}):
+            self.assertEqual(orca.configured_executable(), executable)
+        with patch.dict(os.environ, {"ORCA_CLI_COMMAND": "orca --some-flag"}):
+            with self.assertRaisesRegex(LbError, "absolute executable"):
+                orca.configured_executable()
 
     def test_folder_to_git_revalidates_explicit_instance_and_address(self):
         with patch.object(orca, "request", side_effect=self.metadata):

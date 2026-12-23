@@ -1,6 +1,7 @@
 """Resolve local Orca identities using the official CLI's structured metadata."""
 
 import json
+import os
 import subprocess
 from pathlib import PurePosixPath
 
@@ -43,6 +44,15 @@ def validate_binding(binding):
     if recipient["kind"] == "chat" and address == session:
         return
     raise LbError("Orca recipient does not match its address kind", EXIT_REFUSED)
+
+
+def configured_executable():
+    executable = os.environ.get("ORCA_CLI_COMMAND")
+    if executable is None:
+        return "orca"
+    if not PurePosixPath(executable).is_absolute() or "\x00" in executable:
+        raise LbError("ORCA_CLI_COMMAND must be an absolute executable path", EXIT_REFUSED)
+    return executable
 
 
 def request(executable, *arguments):
@@ -155,10 +165,11 @@ def locate(executable, session, worktree_id, directory):
     return binding
 
 
-def inspect(binding, executable="orca"):
+def inspect(binding, executable=None):
     validate_binding(binding)
     current = locate(
-        executable, binding["session_id"], binding["runtime_locator"]["worktree_id"],
+        executable if executable is not None else configured_executable(),
+        binding["session_id"], binding["runtime_locator"]["worktree_id"],
         binding["work_context"]["working_directory"],
     )
     if current["runtime_locator"] != binding["runtime_locator"]:
