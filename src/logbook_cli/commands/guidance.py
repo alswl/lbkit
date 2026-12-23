@@ -155,6 +155,7 @@ READ_ONLY = frozenset(
         "skill show",
         "skill history",
         "skill usage",
+        "skill verify-execution",
     }
 )
 HOST_MEDIATED = frozenset({"host launch", "host request"})

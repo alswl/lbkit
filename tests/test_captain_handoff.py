@@ -9,6 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import click
+
+from logbook_cli.commands.guidance import register_admission
 from logbook_cli.document import LbError
 from logbook_cli.services import captain_handoff as service
 
@@ -116,6 +119,31 @@ class CaptainHandoffTest(unittest.TestCase):
             caller.return_value = CAPTAIN | {"session_id": "another"}
             with service.admission():
                 pass
+
+    def test_skill_verification_runs_during_admission_and_guidance_hold(self):
+        cli = click.Group()
+        skills = click.Group("skill")
+        cli.add_command(skills)
+        verify = click.Command("verify-execution", callback=lambda: "verified")
+        write = click.Command("record-usage", callback=lambda: self.fail("write ran"))
+        skills.add_command(verify)
+        skills.add_command(write)
+        register_admission(cli)
+
+        with (
+            patch.object(service, "authority", return_value=self.base),
+            patch.object(service, "caller", return_value=CAPTAIN),
+        ):
+            service.save(self.base, {})
+            with service.admission():
+                self.assertEqual(verify.callback(), "verified")
+                with self.assertRaisesRegex(LbError, "admission busy"):
+                    write.callback()
+
+            service.save(self.base, {self.key: self.entry})
+            self.assertEqual(verify.callback(), "verified")
+            with self.assertRaisesRegex(LbError, "advancement held"):
+                write.callback()
 
     def test_start_waits_for_prior_unattributed_admission(self):
         service.save(self.base, {})
