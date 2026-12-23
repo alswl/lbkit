@@ -2268,3 +2268,76 @@ lb task agent send LOG TASK_ID --binding-id BINDING_ID --operation-id OP \
 An Orca-origin operator can use this Herdr transport on a Run where it already
 has authority. This release does not delegate or impersonate a Herdr
 coordinator from an Orca process.
+
+### Authorize one Orca-to-Herdr operation
+
+Direct Herdr calls still require the managed Herdr caller. A local macOS
+operator can open a temporary bridge from a live authorized Herdr
+coordinator on the target's server. The bridge listens on a private Unix
+socket. It grants one Task send with fixed instruction bytes plus scoped
+inspect and observation. It accepts no client-supplied target, file path,
+command, execution token or operation ID.
+
+First, use the regular managed Herdr provisioning path when a seat is
+needed. The coordinator can resolve the exact pane on that server with
+`lb agent herdr find --pane-id PANE_ID --json`. The command never selects
+by display name. Record the Herdr binding through `lb task bind-execution`.
+The Orca caller must be a live native agent whose original conversation and
+persistent process can prove the challenge. Use the complete descriptor
+from `lb agent orca find` as `orca_caller` in the grant file. An ordinary
+Orca shell without that native agent identity cannot authorize a bridge.
+
+In the managed Herdr coordinator seat, put the following JSON in a file
+inside the control root. Replace the descriptor with the complete find
+object, including its work context and runtime locator.
+
+```json
+{
+  "orca_caller": {},
+  "operation_id": "reverse-operation",
+  "message_file": "messages/reverse-task.md"
+}
+```
+
+```sh
+lb agent herdr bridge-serve LOG TASK_ID --binding-id BINDING_ID \
+  --input-file GRANT_FILE --expect-execution-version TOKEN --lifetime 300
+```
+
+The foreground command prints a JSON object containing the socket path.
+The expiry limits new request admission. The operator can stop it with
+interrupt. Keep the coordinator and authorized Orca processes alive.
+Configure the absolute local Orca executable for the Herdr-side command with
+`settings.runtime.orca.cli_command` or `ORCA_CLI_COMMAND`.
+
+From the approved Orca agent, run:
+
+```sh
+lb agent orca herdr-bridge SOCKET prepare --json
+# Emit assistant_reply exactly in the authorized Orca conversation, then end the turn.
+lb agent orca herdr-bridge SOCKET authorize --challenge CHALLENGE --json
+lb agent orca herdr-bridge SOCKET inspect --json
+lb agent orca herdr-bridge SOCKET send --json
+lb agent orca herdr-bridge SOCKET wait --json
+lb agent orca herdr-bridge SOCKET status --json
+lb agent orca herdr-bridge SOCKET stop --json
+```
+
+The operator can resume the challenge turn in the same Orca agent. The
+bridge checks the local socket peer's kernel ancestry and process birth,
+the original native transcript and live binding. Each request revalidates
+the managed Herdr opener, the Run coordinator term and the current Task
+binding. A per-session lock excludes another bridge to the same native
+Herdr session while this bridge is active, including from another Run.
+Herdr send uses its existing guards, operation journal and replay rules.
+If a connection fails during send, inspect the original operation and
+follow its recovery state.
+
+Bridge wait is bounded to about eight seconds per call. It returns facts
+for the authorized operation and any new result references already
+attributed to its binding after an observed start. These records retain
+their existing evidentiary meaning. Run normal Herdr monitoring and result
+registration in the authorized coordinator context to produce those facts.
+The bridge does not claim completion based on an idle pane or associate
+arbitrary files with the operation. Provisioning new seats and physical
+cleanup remain managed coordinator operations and are outside the grant.

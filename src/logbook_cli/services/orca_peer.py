@@ -35,9 +35,11 @@ def read_process(pid):
     return info
 
 
-def ancestry():
+def ancestry(caller=None):
     """Walk kernel parent links, refusing an account change or recycled parent."""
-    cursor = read_process(os.getpid())
+    cursor = read_process(os.getpid() if caller is None else caller)
+    if cursor.uid != os.geteuid():
+        raise LbError("Orca calling process belongs to another account", EXIT_REFUSED)
     visited = {cursor.pid}
     while cursor.parent > 1 and cursor.parent not in visited:
         parent = read_process(cursor.parent)
@@ -50,10 +52,10 @@ def ancestry():
         cursor = parent
 
 
-def auto_anchor(native_agent):
+def auto_anchor(native_agent, *, caller=None):
     """Stop at the nearest proven provider ancestor, before system parents."""
     native = native_agent.lower().encode()
-    for process in ancestry():
+    for process in ancestry() if caller is None else ancestry(caller):
         names = {process.comm.lower(), process.name.lower()}
         if native in names or any(
             name in names for name in (
@@ -67,12 +69,12 @@ def auto_anchor(native_agent):
     )
 
 
-def anchor(pid, binding):
+def process_anchor(pid, caller=None):
     """Pin an ancestor by its own kernel birth timestamp, session and terminal."""
-    if type(pid) is not int or pid <= 1 or pid == os.getpid():
+    if type(pid) is not int or pid <= 1 or pid == (os.getpid() if caller is None else caller):
         raise LbError("Orca anchor must be a persistent caller ancestor", EXIT_REFUSED)
     try:
-        candidate = next((process for process in ancestry() if process.pid == pid), None)
+        candidate = next((process for process in (ancestry() if caller is None else ancestry(caller)) if process.pid == pid), None)
         if candidate is None:
             raise LbError("Orca anchor is outside caller ancestry", EXIT_REFUSED)
         session = os.getsid(pid)
@@ -82,18 +84,23 @@ def anchor(pid, binding):
             or newest.uid != candidate.uid or newest.tty != candidate.tty
         ):
             raise LbError("Orca process anchor was replaced", EXIT_REFUSED)
-        recipient = binding["runtime_locator"]["recipient"]
-        ambient = os.environ.get("ORCA_TERMINAL_HANDLE")
-        if recipient["kind"] == "terminal" and ambient and ambient != recipient["address"]:
-            raise LbError("Orca terminal context does not match the binding", EXIT_REFUSED)
-        if os.path.realpath(os.getcwd()) != binding["work_context"]["working_directory"]:
-            raise LbError("Orca caller directory does not match the binding", EXIT_REFUSED)
     except OSError as exc:
         raise LbError("Orca process anchor disappeared", EXIT_REFUSED) from exc
     return {
         "pid": pid, "session": session, "uid": candidate.uid, "tty": candidate.tty,
         "birth": [candidate.seconds, candidate.microseconds],
     }
+
+
+def anchor(pid, binding):
+    verified = process_anchor(pid)
+    recipient = binding["runtime_locator"]["recipient"]
+    ambient = os.environ.get("ORCA_TERMINAL_HANDLE")
+    if recipient["kind"] == "terminal" and ambient and ambient != recipient["address"]:
+        raise LbError("Orca terminal context does not match the binding", EXIT_REFUSED)
+    if os.path.realpath(os.getcwd()) != binding["work_context"]["working_directory"]:
+        raise LbError("Orca caller directory does not match the binding", EXIT_REFUSED)
+    return verified
 
 
 def require_anchor(stored, binding):

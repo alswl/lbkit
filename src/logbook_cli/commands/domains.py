@@ -526,6 +526,62 @@ EXECUTION_TOKEN = click.option(
 )
 
 
+@herdr_agent.command("find")
+@options(click.option("--pane-id", required=True), JSON)
+def herdr_find(pane_id, json):
+    """Resolve one exact pane on the calling managed Herdr server."""
+    from logbook_cli.document import EXIT_REFUSED, LbError
+    from logbook_cli.services import captain_handoff, run_ownership
+
+    caller = run_ownership.caller()
+    pane, identity = captain_handoff.live_agent(caller["server"], pane_id)
+    if not pane.get("workspace_id") or not pane.get("tab_id"):
+        raise LbError("Herdr pane placement unavailable", EXIT_REFUSED)
+    finish(Result({
+        "machine": "local", "adapter": "herdr", "session_id": identity["session_id"],
+        "runtime_locator": {
+            "server": caller["server"], "pane_id": pane_id,
+            "workspace_id": pane["workspace_id"], "tab_id": pane["tab_id"],
+            "agent_id": identity["agent_id"],
+        },
+    }), json)
+
+
+@herdr_agent.command("bridge-serve")
+@options(ROOT, LOG, click.argument("task_id"), INPUT, EXECUTION_TOKEN,
+         click.option("--binding-id", required=True),
+         click.option("--lifetime", type=click.IntRange(1, 600), default=180))
+def herdr_bridge_serve(root, log, task_id, input_file, execution_token, binding_id, lifetime):
+    """Authorize one fixed Orca-to-Herdr Task operation until expiry."""
+    import json
+    from pathlib import Path
+
+    from logbook_cli.document import EXIT_REFUSED, LbError, safe_path
+    from logbook_cli.services import captain_handoff, herdr_bridge
+
+    base = Path(resolve_root(root)).resolve()
+    try:
+        payload = json.loads(safe_path(base, input_file, field="--input-file").read_bytes())
+    except ValueError as exc:
+        raise LbError("Herdr bridge grant must be JSON", EXIT_REFUSED) from exc
+    with captain_handoff.admission():
+        bridge = herdr_bridge.Bridge(base, log, task_id, binding_id, execution_token, payload)
+    herdr_bridge.serve(bridge, lifetime, lambda value: click.echo(json.dumps(value)))
+
+
+@orca_agent.command("herdr-bridge")
+@options(
+    click.argument("endpoint"),
+    click.argument("action", type=click.Choice(["prepare", "authorize", "inspect", "send", "status", "wait", "stop"])),
+    click.option("--challenge"), JSON,
+)
+def orca_herdr_bridge(endpoint, action, challenge, json):
+    """Use a scoped bridge from its authorized Orca session."""
+    from logbook_cli.services import herdr_bridge
+
+    finish(Result(herdr_bridge.client(endpoint, action, challenge)), json)
+
+
 def register_orca_lifecycle():
     from logbook_cli.services import orca_claim, orca_lifecycle
 

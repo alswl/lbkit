@@ -370,6 +370,7 @@ def send_task(
     expected_observation,
     message_file,
     dry_run=False,
+    *, message_sha256=None,
 ):
     from logbook_cli import observation, state, unified
     from logbook_cli.document import safe_path
@@ -384,6 +385,8 @@ def send_task(
     doc, task = require_synced(root, log, task_id)
     source_path = safe_path(doc.root, message_file, field="--message-file")
     message = source_path.read_text()
+    if message_sha256 is not None and hashlib.sha256(message.encode()).hexdigest() != message_sha256:
+        raise LbError("authorized Task message content changed", EXIT_REFUSED)
     if not message.strip():
         raise LbError("send requires nonempty message", EXIT_REFUSED)
     with unified.writer(doc.root, doc.path, dry_run):

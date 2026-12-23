@@ -158,7 +158,10 @@ READ_ONLY = frozenset(
         "skill verify-execution",
     }
 )
-HOST_MEDIATED = frozenset({"host launch", "host request"})
+HOST_MEDIATED = frozenset({
+    "host launch", "host request",
+    "agent herdr bridge-serve", "agent orca herdr-bridge",
+})
 
 
 def protect(callback, *, track_delivery=False):
