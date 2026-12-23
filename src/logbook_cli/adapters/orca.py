@@ -205,15 +205,23 @@ def notification_command(executable, address, notice, output, sender, *, resume=
     """Construct shell startup code with no work content or caller override."""
     import shlex
 
-    body = (
-        "Continue the prepared lb operation in this conversation. Use the existing "
-        "challenge and original notice metadata; do not prepare or start another task."
-        if resume else (
+    if resume == "bridge":
+        body = (
+            "Continue the prepared lb Herdr bridge challenge in this conversation. "
+            "Use the original socket and challenge to authorize, then inspect and send "
+            "the fixed operation. Do not prepare another challenge."
+        )
+    elif resume:
+        body = (
+            "Continue the prepared lb operation in this conversation. Use the existing "
+            "challenge and original notice metadata; do not prepare or start another task."
+        )
+    else:
+        body = (
             f"lb-orca-notice {notice}\n"
             "In the assigned Logbook, run lb agent orca claim-context with this notice "
             "and the Orca message ID. Use only the Logbook already assigned to your seat."
         )
-    )
     argv = [
         executable, "orchestration", "send", "--environment", "local", "--type",
         "dispatch", "--to", address, "--subject",

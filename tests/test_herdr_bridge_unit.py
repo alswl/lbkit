@@ -1,5 +1,11 @@
+import tempfile
+import time
 import unittest
 from contextlib import nullcontext
+from hashlib import sha256
+from pathlib import Path
+from threading import Event, Lock
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from logbook_cli.document import LbError
@@ -13,6 +19,8 @@ class HerdrBridgeTest(unittest.TestCase):
         bridge.executable = "/orca"
         bridge.authorized = None
         bridge.pending = {}
+        bridge.pending_lock = Lock()
+        bridge.resume_state = "pending"
         bridge.stopped = False
         bridge.scope = Mock()
         bridge.peer = Mock(return_value={"pid": 10})
@@ -65,3 +73,63 @@ class HerdrBridgeTest(unittest.TestCase):
             self.assertEqual(send.call_args.args[:5], ("/example", "log.md", "T", "B", "O"))
             self.assertEqual(send.call_args.kwargs, {"message_sha256": "sha"})
             admit.assert_called_once_with(track_delivery=True)
+
+
+    def test_completed_challenge_wakes_once_even_when_receipt_is_unknown(self):
+        bridge = self.bridge()
+        old = {"kind": "message", "role": "user", "text": "earlier"}
+        reply = {"kind": "message", "role": "assistant", "text": "challenge"}
+        baseline = herdr_bridge.orca_claim.prefix({"entries": [old]})
+        bridge.pending[sha256(b"challenge").hexdigest()] = ({"pid": 10}, baseline)
+        snapshot = {"session_id": "orca_session_id:seat", "state": "done", "entries": [old, reply]}
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(herdr_bridge.orca, "transcript", return_value=snapshot),
+            patch.object(herdr_bridge.orca, "inspect"),
+            patch.object(herdr_bridge.orca_peer, "live_anchor", return_value=True),
+            patch.object(herdr_bridge.orca, "notification", side_effect=LbError("unknown", 4)) as notify,
+        ):
+            directory = Path(temporary)
+            stop = Event()
+            deadline = time.monotonic() + 3
+            self.assertTrue(herdr_bridge.resume_once(bridge, directory, stop, deadline))
+            self.assertTrue(herdr_bridge.resume_once(bridge, directory, stop, deadline))
+            self.assertEqual(bridge.resume_state, "unknown")
+            self.assertTrue((directory / "resume").is_dir())
+            notify.assert_called_once()
+            self.assertEqual(notify.call_args.kwargs["resume"], "bridge")
+
+    def test_wait_is_a_read_only_snapshot_under_a_live_run_writer(self):
+        bridge = self.bridge()
+        del bridge.operate
+        bridge.task_id, bridge.binding_id, bridge.operation_id = "T", "B", "O"
+        bridge.previous_results = set()
+        run = {"execution": {"facts": [], "operations": {"O": {"outcome": "submitted"}}}}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            doc = SimpleNamespace(root=root, path=root / "log.md")
+            bridge.scope.return_value = doc, run
+            with (
+                patch.object(herdr_bridge.unified.state, "directory", return_value=root / "state"),
+                patch("logbook_cli.services.workflow_pairs.guard_structural_write"),
+                patch.object(herdr_bridge.task_coordination, "show_snapshot", return_value={}),
+                patch.object(herdr_bridge.captain_handoff, "admission") as admission,
+                herdr_bridge.unified.writer(root, doc.path),
+            ):
+                result = bridge.operate("wait")
+                self.assertEqual(result["operation"]["outcome"], "submitted")
+                admission.assert_not_called()
+
+    def test_client_wait_polls_short_requests_and_rejects_overlong_socket(self):
+        with (
+            patch.object(herdr_bridge, "client_request", side_effect=[
+                {"results_for_binding": []}, {"results_for_binding": ["result"]},
+            ]) as request,
+            patch.object(herdr_bridge.time, "sleep"),
+        ):
+            self.assertEqual(herdr_bridge.client("/tmp/lb/s", "wait", None),
+                             {"results_for_binding": ["result"]})
+            self.assertEqual(request.call_count, 2)
+            with self.assertRaisesRegex(LbError, "socket path"):
+                herdr_bridge.client("/" + "é" * 80, "status", None)
+            self.assertEqual(request.call_count, 2)

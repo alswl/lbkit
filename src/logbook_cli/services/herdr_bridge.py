@@ -10,6 +10,7 @@ import time
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
+from threading import Event, Lock, Thread
 
 from logbook_cli import unified
 from logbook_cli.adapters import orca
@@ -20,6 +21,7 @@ from logbook_cli.services import (
     orca_claim,
     orca_ownership,
     orca_peer,
+    orca_resume,
     run_ownership,
     task_coordination,
     transport,
@@ -85,6 +87,8 @@ class Bridge:
         self.executable = orca.configured_executable(self.doc.root)
         orca.inspect(self.orca_caller, self.executable)
         self.pending = {}
+        self.pending_lock = Lock()
+        self.resume_state = "pending"
         self.authorized = None
         self.stopped = False
 
@@ -138,10 +142,12 @@ class Bridge:
             snapshot = orca.transcript(self.orca_caller, self.executable)
             challenge = token_urlsafe(32)
             marker = "lb-herdr-bridge " + challenge
-            if len(self.pending) >= 16:
-                refuse("Bridge preparation capacity reached")
+            baseline = orca_claim.preparation_prefix(snapshot)
             digest = sha256(marker.encode()).hexdigest()
-            self.pending[digest] = (peer, orca_claim.preparation_prefix(snapshot))
+            with self.pending_lock:
+                if len(self.pending) >= 16:
+                    refuse("Bridge preparation capacity reached")
+                self.pending[digest] = (peer, baseline)
             return {"challenge": challenge, "assistant_reply": marker}
         if action == "authorize":
             if self.authorized is not None or not isinstance(req["challenge"], str):
@@ -158,8 +164,9 @@ class Bridge:
                 self.orca_caller["session_id"], marker,
             )
             self.peer(pid, peer)
-            self.authorized = peer
-            self.pending.clear()
+            with self.pending_lock:
+                self.authorized = peer
+                self.pending.clear()
             return {"authorized": True}
         if self.authorized is None:
             refuse("Bridge caller must prove control of the authorized Orca session")
@@ -186,28 +193,77 @@ class Bridge:
                 if result.code:
                     refuse("Herdr send requires reconciliation; read bridge status")
                 return result.value
-        deadline = time.monotonic() + (8 if action == "wait" else 0)
-        while True:
-            with captain_handoff.admission():
-                doc, run = self.scope()
-                ex = run["execution"]
-                facts = [
-                    fact for fact in ex["facts"] if fact.get("operation_id") == self.operation_id
-                ]
-                recorded = task_coordination.show_snapshot(doc, run, self.task_id).get("results", [])
-                started = any(
-                    fact["kind"] == "business-action" and fact["outcome"] == "started"
-                    for fact in facts
-                )
-                results = [
-                    result for result in recorded
-                    if ((result.get("provenance") or {}).get("source") or {}).get("binding_id")
-                    == self.binding_id and unified.digest(result) not in self.previous_results
-                ] if started else []
-                operation = ex["operations"].get(self.operation_id)
-                if results or time.monotonic() >= deadline:
-                    return {"operation": operation, "facts": facts, "results_for_binding": results}
-            time.sleep(0.25)
+        doc, run = self.scope()
+        ex = run["execution"]
+        facts = [fact for fact in ex["facts"] if fact.get("operation_id") == self.operation_id]
+        recorded = task_coordination.show_snapshot(doc, run, self.task_id).get("results", [])
+        started = any(
+            fact["kind"] == "business-action" and fact["outcome"] == "started" for fact in facts
+        )
+        results = [
+            result for result in recorded
+            if ((result.get("provenance") or {}).get("source") or {}).get("binding_id")
+            == self.binding_id and unified.digest(result) not in self.previous_results
+        ] if started else []
+        return {
+            "operation": ex["operations"].get(self.operation_id),
+            "facts": facts, "results_for_binding": results, "resume_state": self.resume_state,
+        }
+
+
+def resume_once(bridge, directory, stop, deadline):
+    """Wake only for a completed challenge, at most once per running grant."""
+    with bridge.pending_lock:
+        if bridge.authorized is not None or bridge.resume_state != "pending":
+            return True
+        pending = list(bridge.pending.items())
+    if not pending:
+        return False
+    try:
+        bridge.scope()
+        binding = bridge.orca_caller
+        snapshot = orca.transcript(binding, bridge.executable)
+        for digest, (peer, baseline) in pending:
+            ticket = {"kind": "started", "prepared": {"baseline": baseline}, "reply_sha256": digest}
+            if not orca_peer.live_anchor(peer) or not orca_resume.matching_reply(
+                snapshot, ticket, binding["session_id"],
+            ):
+                continue
+            orca.inspect(binding, bridge.executable)
+            bridge.scope()
+            if not orca_peer.live_anchor(peer):
+                continue
+            with bridge.pending_lock:
+                if (
+                    stop.is_set() or time.monotonic() >= deadline or bridge.authorized is not None
+                    or bridge.resume_state != "pending" or bridge.pending.get(digest) != (peer, baseline)
+                ):
+                    return True
+                delivery = directory / "resume"
+                delivery.mkdir(mode=0o700)
+                bridge.resume_state = "unknown"
+            captain_handoff.sync_registry(directory)
+            orca.notification(
+                bridge.executable, binding, digest, delivery,
+                lambda origin: captain_handoff.save(delivery, origin, "origin"),
+                resume="bridge",
+            )
+            origin = json.loads(captain_handoff.trusted_file(delivery / "origin"))
+            receipt = orca.notification_receipt(digest, delivery, origin)
+            captain_handoff.save(delivery, receipt, "submitted")
+            bridge.resume_state = "submitted"
+            return True
+    except (LbError, OSError, KeyError, TypeError, ValueError):
+        # No attempt is retried after an intent exists, even if its receipt is lost.
+        return bridge.resume_state != "pending"
+    return False
+
+
+def watch(bridge, directory, stop, deadline):
+    while not stop.is_set() and time.monotonic() < deadline:
+        if resume_once(bridge, directory, stop, deadline):
+            return
+        stop.wait(0.5)
 
 
 def serve(bridge, lifetime, ready):
@@ -218,46 +274,55 @@ def serve(bridge, lifetime, ready):
                           bridge.binding["session_id"]])
     with (
         captain_handoff.lock(base, f"herdr-bridge-{key}.lock"),
-        tempfile.TemporaryDirectory(prefix="lb-hb-") as directory,
+        tempfile.TemporaryDirectory(prefix="lb-hb-", dir="/tmp") as directory,
         socket.socket(socket.AF_UNIX) as listener,
     ):
         endpoint = str(Path(directory) / "s")
+        if len(os.fsencode(endpoint)) >= 104:
+            refuse("Herdr bridge socket path exceeds the local Unix socket limit")
         listener.bind(endpoint)
         os.chmod(endpoint, 0o600)
         listener.listen()
         listener.settimeout(0.5)
         ready({"socket": endpoint, "lifetime": lifetime})
         deadline = time.monotonic() + lifetime
-        while not bridge.stopped and time.monotonic() < deadline:
-            try:
-                connection, _ = listener.accept()
-            except TimeoutError:
-                continue
-            with connection:
-                if time.monotonic() >= deadline:
-                    break
-                connection.settimeout(3)
+        stop = Event()
+        worker = Thread(target=watch, args=(bridge, Path(directory), stop, deadline))
+        worker.start()
+        try:
+            while not bridge.stopped and time.monotonic() < deadline:
                 try:
-                    pid = struct.unpack("i", connection.getsockopt(0, 2, 4))[0]
-                    with connection.makefile("rb") as stream:
-                        raw = stream.readline(8193)
-                    if len(raw) > 8192 or not raw.endswith(b"\n"):
-                        refuse("Invalid or oversized bridge request")
+                    connection, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                with connection:
                     if time.monotonic() >= deadline:
-                        refuse("Bridge grant expired")
-                    value = bridge.request(pid, json.loads(raw))
-                    reply = {"ok": True, "value": value}
-                except LbError as exc:
-                    reply = {"ok": False, "error": exc.message, "code": exc.code}
-                except (OSError, ValueError, KeyError, TypeError):
-                    reply = {"ok": False, "error": "Bridge request or host evidence unavailable", "code": 4}
-                try:
-                    connection.sendall(json.dumps(reply).encode() + b"\n")
-                except OSError:
-                    pass
+                        break
+                    connection.settimeout(3)
+                    try:
+                        pid = struct.unpack("i", connection.getsockopt(0, 2, 4))[0]
+                        with connection.makefile("rb") as stream:
+                            raw = stream.readline(8193)
+                        if len(raw) > 8192 or not raw.endswith(b"\n"):
+                            refuse("Invalid or oversized bridge request")
+                        if time.monotonic() >= deadline:
+                            refuse("Bridge grant expired")
+                        value = bridge.request(pid, json.loads(raw))
+                        reply = {"ok": True, "value": value}
+                    except LbError as exc:
+                        reply = {"ok": False, "error": exc.message, "code": exc.code}
+                    except (OSError, ValueError, KeyError, TypeError):
+                        reply = {"ok": False, "error": "Bridge request or host evidence unavailable", "code": 4}
+                    try:
+                        connection.sendall(json.dumps(reply).encode() + b"\n")
+                    except OSError:
+                        pass
+        finally:
+            stop.set()
+            worker.join()
 
 
-def client(endpoint, action, challenge):
+def client_request(endpoint, action, challenge):
     request = {"action": action}
     if challenge is not None:
         request["challenge"] = challenge
@@ -275,3 +340,16 @@ def client(endpoint, action, challenge):
     if not reply["ok"]:
         raise LbError(reply["error"], reply["code"])
     return reply["value"]
+
+
+def client(endpoint, action, challenge):
+    if not os.path.isabs(endpoint) or len(os.fsencode(endpoint)) >= 104:
+        refuse("Herdr bridge requires a valid absolute Unix socket path")
+    if action != "wait":
+        return client_request(endpoint, action, challenge)
+    deadline = time.monotonic() + 8
+    while True:
+        value = client_request(endpoint, "wait", challenge)
+        if value["results_for_binding"] or time.monotonic() >= deadline:
+            return value
+        time.sleep(0.25)

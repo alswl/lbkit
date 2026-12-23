@@ -2310,6 +2310,13 @@ interrupt. Keep the coordinator and authorized Orca processes alive.
 Configure the absolute local Orca executable for the Herdr-side command with
 `settings.runtime.orca.cli_command` or `ORCA_CLI_COMMAND`.
 
+After opening the grant, deliver its printed socket path once to the
+approved native Orca agent in an ordinary operator message. Give the agent
+the absolute lb executable and the commands below. Its first action is
+`prepare`; the message only identifies the endpoint and workflow. The
+endpoint alone grants no execution permission. This is an explicit operator
+handoff, with no test-supplied identity or transcript reply.
+
 From the approved Orca agent, run:
 
 ```sh
@@ -2323,8 +2330,15 @@ lb agent orca herdr-bridge SOCKET status --json
 lb agent orca herdr-bridge SOCKET stop --json
 ```
 
-The operator can resume the challenge turn in the same Orca agent. The
-bridge checks the local socket peer's kernel ancestry and process birth,
+After the agent emits the exact assistant reply and ends that turn, the
+bridge verifies the completed response in the same native transcript and
+automatically sends one fixed Orca continuation notice from a dedicated
+sender. The continuation carries neither the challenge nor the socket path.
+The agent uses its original context to authorize and proceed. No operator
+message is needed after preparation. A lost or uncertain continuation
+remains unknown and is never re-sent.
+
+The bridge checks the local socket peer's kernel ancestry and process birth,
 the original native transcript and live binding. Each request revalidates
 the managed Herdr opener, the Run coordinator term and the current Task
 binding. A per-session lock excludes another bridge to the same native
@@ -2333,11 +2347,43 @@ Herdr send uses its existing guards, operation journal and replay rules.
 If a connection fails during send, inspect the original operation and
 follow its recovery state.
 
-Bridge wait is bounded to about eight seconds per call. It returns facts
-for the authorized operation and any new result references already
-attributed to its binding after an observed start. These records retain
-their existing evidentiary meaning. Run normal Herdr monitoring and result
-registration in the authorized coordinator context to produce those facts.
-The bridge does not claim completion based on an idle pane or associate
-arbitrary files with the operation. Provisioning new seats and physical
-cleanup remain managed coordinator operations and are outside the grant.
+Bridge wait polls short read-only status requests for about eight seconds
+per call. It does not hold a Run writer or Captain admission lock between
+samples. It returns facts for the operation and new result references
+attributed to the binding after an observed start. `resume_state` reports
+`pending`, `unknown`, or `submitted`.
+
+In the managed Herdr coordinator, verify the exact live binding with
+`lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json`.
+Use the existing configured Herdr monitoring and attributable recipient
+evidence to verify that the original operation actually began. A transport
+receipt or an idle transition alone does not establish pickup. After
+verification, record the fact using the current token from
+`lb log execution context LOG --json`:
+
+```json
+{"facts":[{"id":"start-evidence","kind":"business-action","operation_id":"reverse-operation","outcome":"started","source":{"kind":"runtime_observation","ref":"verified-runtime-evidence"}}]}
+```
+
+```sh
+lb log execution record LOG --input-file START_JSON --expect-version TOKEN --json
+lb task artifact LOG --stage STAGE --task TASK_TEXT --artifact RESULT_REF --json
+lb log sync-state LOG --json
+lb log execution context LOG --json
+lb task result-source LOG TASK_ID --input-file RESULT_JSON \
+  --expect-execution-version CURRENT_TOKEN --json
+```
+
+Use the original operation ID and an actual evidence reference in START_JSON.
+Register an artifact only after verifying its contents and provenance.
+RESULT_JSON contains the recorded artifact reference, the verified binding
+and the observation time:
+
+```json
+{"ref":"RESULT_REF","source":{"binding_id":"BINDING_ID"},"observed_at":"2000-01-01T00:00:00Z"}
+```
+
+Use the actual observation time. Once this record is visible, the Orca
+caller's bridge wait returns the new binding-attributed result reference.
+Provisioning and physical cleanup remain managed coordinator operations
+outside the grant.
