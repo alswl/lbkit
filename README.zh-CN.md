@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-lbkit 提供可复用的 Logbook 协作技能、Markdown 契约和 `lb` 命令行工具，帮助人和智能体共同交付项目。当前版本见 [VERSION](VERSION)，也可运行 `bin/lb --version` 查看。
+lbkit 提供可复用的 Logbook 协作技能、Markdown 契约和 `lb` 命令行工具，帮助人和智能体共同交付项目。当前版本见 [VERSION](VERSION)，也可运行 `bin/lb --version` 查看。发布记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 概览
 
@@ -110,6 +110,23 @@ bin/lb log context LOG --json
 
 任务内容和状态[以 Markdown 为准](docs/installable/document-state.md#read-and-edit)。编辑文档和执行 `log sync-state` 无需调用方提供版本令牌。写入注册表、执行记录或监控状态时，仍需使用各自上下文中的最新令牌。运行时操作还会核验目标身份，报告部分成功的结果。文件事务无法回滚外部操作。
 
+### 选择运行时
+
+默认使用 Herdr。选用 Orca 时，在 `lbkit.yaml` 中设置 `settings.runtime.adapter: orca`。lb 调用本机官方 Orca CLI。可用 `settings.runtime.orca.cli_command` 指定绝对路径，也可通过进程级的 `ORCA_CLI_COMMAND` 覆盖，或将 `orca` 放在 PATH 中。通过配置启动还需要为该智能体明确填写 Orca 映射。详见[配置契约](docs/installable/configuration.md)。
+
+在宿主仓库根目录运行以下命令，可核对构建身份、解析配置和查看帮助，不启动运行时或修改项目状态。
+
+```sh
+bin/lb --build-identity
+bin/lb config resolve --runtime orca --json
+bin/lb agent herdr --help
+bin/lb agent orca --help
+```
+
+Captain 可以把同一 Logbook 的不同任务派给 Herdr 和 Orca 中的不同 Sailor。发送按各任务已核验的目标绑定选择运行时。获授权的 Herdr Captain 可通过 [Orca 通知协议](docs/installable/lb-cli.md#orca-notification-transport)派给本机 Orca Sailor。获授权的 Orca 调用方可通过[单次操作桥接](docs/installable/lb-cli.md#authorize-one-orca-to-herdr-operation)派给 Herdr Sailor，此时须有在线的托管 Herdr 协调器。两条路径都要求核验原生身份并可访问本机运行时，且继续受现有 Run 权限约束。
+
+发现会话或投递失败时，先核对解析后的配置与构建身份，再核验原生会话和任务绑定。投递结果未知时，按原操作核对后再决定是否重试。详见 [Orca 绑定与检查](docs/installable/lb-cli.md#local-orca-task-binding-and-inspection)和 [Herdr 工作流](skills/lb-push/references/herdr.md)。
+
 ### 等待 Herdr 会话
 
 使用托管的 Observation 持久化事件，以便恢复。先读取上下文。只有在目标缺失或发生变化，且已有监听器退出后，才需要重新配置。
@@ -144,6 +161,24 @@ sequenceDiagram
 ```
 
 两次观察之间由进程等待，模型负责处理返回的事件。事件可能表示任务受阻，或会话身份仍需核验。实现见[等待服务](src/logbook_cli/services/agent_wait.py)和[观察状态处理逻辑](src/logbook_cli/wait_state.py)。
+
+### Admiral 指导交接
+
+Admiral 明确要求直接指导 Sailor 时，Captain 可将操作焦点切到该 Sailor 已核验的本机 Herdr 窗格。暂停适用于同一本机操作员配置下该 Captain 的各个 Run 和仓库。Admiral 签署交还后，由原 Captain 核对会话，将恢复的指导记录到绑定的任务，再继续推进。
+
+开始前应同步任务，确认当前本机 Herdr 绑定和 Sailor 就绪回执。所有可写启动器须使用同一本机操作员配置，并登记由 Admiral 独占控制的 OpenSSH 签名密钥。用 `bin/lb agent guidance-handoff --help` 查看命令，具体流程见[交接技能](skills/lb-guidance-handoff/SKILL.md)和 [CLI 手册](docs/installable/lb-cli.md#captain-guidance-handoff)。
+
+### Stacks 元数据
+
+在宿主仓库根目录创建 `stacks/catalog.yaml`，并在 `stacks/cards/` 下添加 Markdown 卡片，即可选用 Stacks。目录登记用于提供证据的主 Logbook，卡片记录工具、资源及试用或验证观察。添加卡片后，在宿主仓库根目录运行以下命令，将 `CARD_ID` 替换为 `find` 返回的标识。
+
+```sh
+bin/lb stack find
+bin/lb stack resources CARD_ID
+bin/lb stack check
+```
+
+`find` 查找卡片，`resources` 列出资源入口，`check` 校验源文件并报告过期产物。用 `bin/lb stack build` 刷新 `stacks/index.json` 和 `stacks/README.md` 的托管区块。其余内容由宿主仓库维护。目录、卡片示例、查询条件和证据规则见 [Stacks 契约](docs/installable/stacks.md)。
 
 ### 升级使用 lbkit 的仓库
 

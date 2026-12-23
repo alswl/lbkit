@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for human–agent collaborative delivery. Current version: see [VERSION](VERSION) (`bin/lb --version`).
+Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for human–agent collaborative delivery. Current version: see [VERSION](VERSION) (`bin/lb --version`). See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Overview
 
@@ -116,6 +116,23 @@ bin/lb log context LOG --json
 
 [Markdown is authoritative](docs/installable/document-state.md#read-and-edit) for Task content and state. Document edits and `log sync-state` require no caller version token. Registry, execution and monitoring writes still need current tokens from their respective contexts. Runtime operations also verify their target identities and report partial outcomes; external effects are not a file transaction.
 
+### Choose a runtime
+
+Herdr is the default. To opt in to Orca, set `settings.runtime.adapter: orca` in `lbkit.yaml`. lb uses the official local Orca CLI. Set `settings.runtime.orca.cli_command` to its absolute path, use the per-process `ORCA_CLI_COMMAND` override, or put `orca` on PATH. Configured launch also requires an explicit Orca mapping on the agent entry. See the [configuration contract](docs/installable/configuration.md).
+
+From the consuming repository root, these commands inspect the build, resolve configuration and show command help without starting either runtime or changing project state.
+
+```sh
+bin/lb --build-identity
+bin/lb config resolve --runtime orca --json
+bin/lb agent herdr --help
+bin/lb agent orca --help
+```
+
+A Captain can dispatch tasks in the same Logbook to different Sailors in Herdr and Orca. Task send follows each verified target binding. An authorized Herdr Captain can dispatch to a local Orca Sailor through the [Orca notification protocol](docs/installable/lb-cli.md#orca-notification-transport). An authorized Orca caller can dispatch to a Herdr Sailor through the [one-operation bridge](docs/installable/lb-cli.md#authorize-one-orca-to-herdr-operation) with a live managed Herdr coordinator. Both paths require verified native identities and local runtime access. Existing Run authority still applies.
+
+For discovery or delivery failures, check the resolved configuration and build identity, then verify the native session and Task binding. Reconcile an unknown send using its original operation before retrying. See [Orca binding and inspection](docs/installable/lb-cli.md#local-orca-task-binding-and-inspection) and the [Herdr workflow](skills/lb-push/references/herdr.md).
+
 ### Herdr waiting
 
 Use managed Observation for durable event recovery. Read context first; configure
@@ -159,6 +176,42 @@ sequenceDiagram
 ```
 
 The process waits between observations; the model handles the returned events. An observation may indicate a blocker or an identity gap, rather than a completed business result. See the [wait service](src/logbook_cli/services/agent_wait.py) and [observation reducer](src/logbook_cli/wait_state.py).
+
+### Admiral guidance handoff
+
+When Admiral explicitly asks to guide a Sailor directly, Captain can transfer
+operator focus to that Sailor's verified local Herdr pane. The hold pauses that
+Captain's advancement across runs and repositories under the same local operator
+profile. Admiral signs the return, then the original Captain reconciles the
+conversation and records the recovered guidance on the bound Task before resuming.
+
+Before starting, use a synchronized Task with a current local Herdr Sailor
+binding and a verified Sailor readiness receipt. Align all write-capable
+launchers under the same local operator profile and enroll an OpenSSH signing
+key under Admiral's exclusive control. Run `bin/lb agent guidance-handoff --help`
+to discover the commands. Follow the [handoff skill](skills/lb-guidance-handoff/SKILL.md)
+and [CLI handoff reference](docs/installable/lb-cli.md#captain-guidance-handoff)
+for enrollment, starting the hold, signed return and recovery.
+
+### Stacks metadata
+
+Opt in from the consuming repository root by creating `stacks/catalog.yaml`
+and adding Markdown cards under `stacks/cards/`. The catalog registers main
+Logbooks for card evidence, and cards describe tools, resources and observed
+trials or verifications. Run these commands from the consuming repository root
+after adding cards. Replace `CARD_ID` with an ID returned by `find`.
+
+```sh
+bin/lb stack find
+bin/lb stack resources CARD_ID
+bin/lb stack check
+```
+
+`find` lists matching cards, `resources` lists their entry points, and `check`
+validates the source and reports stale generated outputs. Run `bin/lb stack build`
+to refresh `stacks/index.json` and the managed section of `stacks/README.md`.
+The rest of that README stays consumer-owned. See the [Stacks contract](docs/installable/stacks.md)
+for catalog and card examples, query filters and evidence rules.
 
 ### Upgrading consumers
 
