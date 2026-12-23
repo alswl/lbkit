@@ -226,10 +226,13 @@ class AttemptStorageTests(unittest.TestCase):
         guidance = seat.Seat.__new__(seat.Seat)
         guidance.socket = SOCKET
         guidance.caller = "w1:p1"
-        caller = {"pane_id": guidance.caller, "terminal_id": "calling-terminal"}
-        live_panes = [caller, TARGET]
-        snapshot = {"result": {"snapshot": {"panes": live_panes}}}
-        guidance.call = Mock(return_value=snapshot)
+        guidance.caller_identity = TARGET | {
+            "pane_id": guidance.caller,
+            "terminal_id": "calling-terminal",
+        }
+        live_panes = [guidance.caller_identity, TARGET]
+        inventory = {"type": "pane_list", "panes": live_panes}
+        guidance.call = Mock(return_value={"id": "cli:pane:list", "result": inventory})
         other = TARGET | {"terminal_id": "other-terminal"}
         for target in (TARGET, other):
             with seat.prompt_attempt(self.root, SOCKET, target, receipt, False):
@@ -242,6 +245,41 @@ class AttemptStorageTests(unittest.TestCase):
             ):
                 self.fail("active terminal became eligible again")
         live_panes.pop()
+        for response in (
+            {"result": {"snapshot": {"panes": live_panes, "truncated": True}}},
+            {"id": "cli:pane:list", "result": inventory | {"truncated": True}},
+            {
+                "id": "cli:pane:list",
+                "result": inventory
+                | {
+                    "panes": [
+                        guidance.caller_identity | {"terminal_id": "different-caller"}
+                    ]
+                },
+            },
+            {
+                "id": "cli:pane:list",
+                "result": inventory
+                | {"panes": [*live_panes, TARGET | {"terminal_id": "replacement"}]},
+            },
+            {
+                "id": "cli:pane:list",
+                "result": inventory
+                | {
+                    "panes": [
+                        *live_panes,
+                        TARGET
+                        | {"workspace_id": "w2", "tab_id": "w2:t1", "pane_id": "w2:p1"},
+                    ]
+                },
+            },
+        ):
+            with self.subTest(response=response):
+                guidance.call.return_value = response
+                with self.assertRaises(LbError):
+                    guidance.retire(self.root, TARGET, False)
+                self.assertEqual(len(list(self.directory.iterdir())), 2)
+        guidance.call.return_value = {"id": "cli:pane:list", "result": inventory}
         self.assertTrue(guidance.retire(self.root, TARGET, False))
         self.assertEqual(len(list(self.directory.iterdir())), 1)
         self.assertTrue(guidance.retire(self.root, other, False))
@@ -280,17 +318,54 @@ class AttemptStorageTests(unittest.TestCase):
         guidance = seat.Seat.__new__(seat.Seat)
         guidance.socket = SOCKET
         guidance.caller = "w1:p1"
-        snapshot = {"panes": [{"pane_id": guidance.caller}]}
-        guidance.call = Mock(return_value={"result": {"snapshot": snapshot}})
+        guidance.caller_identity = TARGET | {
+            "pane_id": guidance.caller,
+            "terminal_id": "calling-terminal",
+        }
+        inventory = {
+            "type": "pane_list",
+            "panes": [
+                {
+                    key: value
+                    for key, value in guidance.caller_identity.items()
+                    if key != "terminal_id"
+                }
+            ],
+        }
+        guidance.call = Mock(return_value={"id": "cli:pane:list", "result": inventory})
         with self.assertRaisesRegex(LbError, "Reconcile"):
             guidance.retire(self.root, TARGET, False)
         guidance.call.assert_not_called()
         with self.assertRaisesRegex(LbError, "terminal_id"):
             guidance.retire(self.root, TARGET, True)
         self.assertTrue(self.directory.exists())
-        snapshot["panes"][0]["terminal_id"] = "calling-terminal"
+        inventory["panes"][0] = guidance.caller_identity
         self.assertTrue(guidance.retire(self.root, TARGET, True))
         self.assertFalse(self.directory.exists())
+
+    def test_retirement_preserves_duplicate_keys_in_record_and_staging(self):
+        with seat.prompt_attempt(
+            self.root, SOCKET, TARGET, self.root / "receipt", False
+        ):
+            pass
+        (record,) = self.directory.iterdir()
+        original = record.read_bytes()
+        damaged = original.replace(
+            b'"context": true', b'"context": false, "context": true'
+        )
+        self.assertNotEqual(original, damaged)
+        for candidate in (record, record.with_suffix(".tmp")):
+            with self.subTest(candidate=candidate.suffix):
+                candidate.write_bytes(damaged)
+                candidate.chmod(0o600)
+                verify = Mock()
+                with self.assertRaisesRegex(LbError, "duplicate JSON key"):
+                    seat.retire_attempt(self.root, SOCKET, TARGET, verify, True)
+                verify.assert_not_called()
+                self.assertEqual(candidate.read_bytes(), damaged)
+                if candidate != record:
+                    self.assertEqual(record.read_bytes(), original)
+                record.write_bytes(original)
 
     def test_staged_record_refuses_send_and_requires_verified_retirement(self):
         receipt = self.root / "receipt"

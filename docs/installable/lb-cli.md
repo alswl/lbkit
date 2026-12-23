@@ -1615,15 +1615,16 @@ Keep the receipt and claim throughout the original terminal's lifetime, even
 after successful entry. When the terminal has been closed in the ordinary
 course of the conversation, run
 `lb --root ROOT agent guidance-seat [--session SESSION] retire --receipt FILE`
-from another pane on the same server and workspace. This command verifies
-the terminal's absence from the live pane inventory under the same lock and
-automatically removes only this target's validated record and the state
-directory if empty. The old receipt still has to match a live terminal before
+from another pane on the same server and workspace. Under the same lock, it
+verifies the calling pane's identity in a complete server-wide pane list and
+requires both the original pane ID and terminal ID to be absent. It removes
+only this target's validated records and the state directory if empty. The old receipt still has to match a live terminal before
 any send. Repeated retirement of an already removed record is harmless. For
 an interrupted attempt, first reconcile the original readback with the
 operator, then add `--reconciled` after the original terminal is gone.
-Unavailable or incomplete inventory, invalid files and live terminals
-preserve the claim. If you know when the terminal closed, run `retire`
+Unavailable or incomplete inventory, a reused pane ID, a live terminal in
+any workspace, or invalid attempt files preserve the claim. A duplicate JSON
+key invalidates the record that contains it, including a staging record. If you know when the terminal closed, run `retire`
 then for immediate cleanup.
 
 After a later successful `turn`, the CLI can retire other confirmed records

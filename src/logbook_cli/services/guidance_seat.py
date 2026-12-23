@@ -298,6 +298,13 @@ def attempt_name(key):
     return f"{digest}.json"
 
 
+def unique_attempt_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        refuse(f"Invalid guidance attempt record: duplicate JSON key. {RECOVERY}")
+    return fields
+
+
 def load_attempt(path, *, canonical=False):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -310,20 +317,15 @@ def load_attempt(path, *, canonical=False):
             refuse(f"Invalid guidance attempt record. {RECOVERY}")
         raw = stream.read(65537)
     try:
-        record = json.loads(raw)
+        record = json.loads(raw, object_pairs_hook=unique_attempt_fields)
     except RecursionError:
         refuse(f"Invalid guidance attempt record. {RECOVERY}")
     stages = record.get("stages") if isinstance(record, dict) else None
     if (
         not isinstance(stages, dict)
         or not stages
-        or (
-            canonical
-            and (
-                set(record) != {"target", "stages"}
-                or json.dumps(record).encode() != raw
-            )
-        )
+        or set(record) != {"target", "stages"}
+        or (canonical and json.dumps(record).encode() != raw)
         or any(
             stage not in ("neutral", "context", "legacy") or type(confirmed) is not bool
             for stage, confirmed in stages.items()
@@ -732,7 +734,7 @@ class Seat:
                 )
         return identity, gap, reply, visible, current
 
-    def retirement_inventory(self, target):
+    def retirement_inventory(self, current=None):
         # Read all workspaces so a terminal moved out of this workspace remains visible.
         response = self.call("pane", "list", process_timeout=2)
         result = object_at(response, "result")
@@ -759,35 +761,27 @@ class Seat:
                 )
             identities[pane_id] = {name: pane[name] for name in TARGET}
             terminals.add(terminal)
-        if (
-            identities.get(self.caller) != self.caller_identity
-            or identities.get(target["pane_id"]) != target
-            or target["workspace_id"] != self.workspace
+        if identities.get(self.caller) != self.caller_identity:
+            refuse(
+                "Calling pane missing or changed in the verified workspace inventory."
+            )
+        if current is not None and (
+            current["workspace_id"] != self.workspace
+            or identities.get(current["pane_id"]) != current
         ):
             refuse(
-                "Calling pane or current target missing from the verified workspace inventory."
+                "Current target missing or changed in the verified workspace inventory."
             )
         return identities
 
     def retire(self, root, target, reconciled):
         def verify_terminal_lost():
-            result = object_at(self.call("api", "snapshot"), "result", "snapshot")
-            panes = result.get("panes")
-            if not isinstance(panes, list) or not panes:
-                refuse("Cannot verify the live pane inventory for retirement.")
-            terminals = {}
-            for pane in panes:
-                if not isinstance(pane, dict):
-                    refuse("Cannot verify the live pane inventory for retirement.")
-                pane_id = field(pane, "pane_id", "result.snapshot.panes")
-                if pane_id in terminals:
-                    refuse("Duplicate pane in the live inventory for retirement.")
-                terminals[pane_id] = field(pane, "terminal_id", "result.snapshot.panes")
-            if self.caller not in terminals:
-                refuse("Calling pane missing from the live inventory for retirement.")
-            if target["terminal_id"] in terminals.values():
+            panes = self.retirement_inventory()
+            if target["pane_id"] in panes or any(
+                pane["terminal_id"] == target["terminal_id"] for pane in panes.values()
+            ):
                 refuse(
-                    "Original guidance terminal is still present. Keep its attempt record."
+                    "Original guidance pane or terminal is still present. Keep its attempt record."
                 )
 
         return retire_attempt(
