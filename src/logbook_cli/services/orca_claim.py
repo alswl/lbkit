@@ -12,12 +12,48 @@ MAX_INSTRUCTION_BYTES = 1024 * 1024
 
 def prefix(snapshot, count=None):
     entries = snapshot["entries"][:count]
-    return {"count": len(entries), "sha256": unified.digest(entries)}
+    return {
+        "count": len(entries), "sha256": unified.digest(entries),
+        "limited": snapshot.get("limited", False), "source": snapshot.get("source"),
+        "rows": [unified.digest(entry) for entry in entries],
+    }
+
+
+def continuation_offset(snapshot, baseline):
+    """Find the end of the pinned interval in a complete or sliding window."""
+    entries = snapshot["entries"]
+    if baseline.get("source") is not None and snapshot.get("source") != baseline["source"]:
+        raise LbError("Orca transcript source changed", EXIT_REFUSED)
+    if not snapshot.get("limited") and not baseline.get("limited"):
+        count = baseline["count"]
+        if count <= len(entries) and unified.digest(entries[:count]) == baseline["sha256"]:
+            return count
+    elif snapshot.get("limited") and baseline.get("rows"):
+        previous = baseline["rows"]
+        current = [unified.digest(entry) for entry in entries]
+        for size in range(min(len(previous), len(current)), 1, -1):
+            shared = previous[-size:]
+            if shared != current[:size]:
+                continue
+            # Without native entry IDs, short or recurring text is not an anchor.
+            if len(set(shared)) < 2 or any(
+                sum(rows[i:i + size] == shared for i in range(len(rows) - size + 1)) != 1
+                for rows in (previous, current)
+            ):
+                break
+            return size
+    raise LbError(
+        "Orca transcript does not strictly extend the verified prefix or retain a unique suffix",
+        EXIT_REFUSED,
+    )
 
 
 def preparation_prefix(snapshot):
     if snapshot["state"] != "working":
-        return prefix(snapshot)
+        baseline = prefix(snapshot)
+        if baseline["limited"] and len(set(baseline["rows"])) < 2:
+            raise LbError("Orca limited transcript lacks a stable overlap anchor", EXIT_REFUSED)
+        return baseline
     # The current tool turn can append to its own rows after this command returns.
     # Keep the last published user boundary, not the in-flight assistant tail.
     boundaries = [
@@ -25,7 +61,10 @@ def preparation_prefix(snapshot):
     ]
     if not boundaries:
         raise LbError("Orca working transcript has no stable user boundary", EXIT_REFUSED)
-    return prefix(snapshot, boundaries[-1])
+    baseline = prefix(snapshot, boundaries[-1])
+    if baseline["limited"] and len(set(baseline["rows"])) < 2:
+        raise LbError("Orca limited transcript lacks a stable overlap anchor", EXIT_REFUSED)
+    return baseline
 
 
 def initial(source, challenge=None, baseline=None):
@@ -89,9 +128,7 @@ def require_reply(snapshot, baseline, session_id, expected):
     if baseline is None or snapshot["session_id"] != session_id:
         raise LbError("Orca assistant transcript evidence is unavailable", EXIT_REFUSED)
     entries = snapshot["entries"]
-    offset = baseline["count"]
-    if offset >= len(entries) or unified.digest(entries[:offset]) != baseline["sha256"]:
-        raise LbError("Orca transcript does not strictly extend the verified prefix", EXIT_REFUSED)
+    offset = continuation_offset(snapshot, baseline)
     matches = [index for index, entry in enumerate(entries) if entry["text"] == expected]
     if len(matches) != 1 or matches[0] < offset:
         raise LbError("Orca challenge response is missing, ambiguous or replayed", EXIT_REFUSED)
@@ -335,10 +372,7 @@ def prepare(root, log, notice, message_id, execution_token, anchor_pid, result_f
     baseline = preparation_prefix(snapshot)
     if result_file is not None:
         claimed = claim["started"]["prefix"]
-        if (
-            baseline["count"] < claimed["count"]
-            or unified.digest(snapshot["entries"][:claimed["count"]]) != claimed["sha256"]
-        ):
+        if continuation_offset(snapshot, claimed) > baseline["count"]:
             raise LbError("Orca result transcript changed since pickup", EXIT_REFUSED)
     challenge = token_urlsafe(32)
     if result_file is None:

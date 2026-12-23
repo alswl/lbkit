@@ -77,7 +77,7 @@ class OrcaClaimTest(unittest.TestCase):
         self.assertIsNone(self.operation["claim"]["started"])
 
     def test_truncation_changed_prefix_and_duplicate_challenge_refuse(self):
-        with self.assertRaisesRegex(LbError, "incomplete"):
+        with self.assertRaisesRegex(LbError, "empty and limited"):
             orca.transcript_snapshot({
                 "orcaSessionId": "original", "limited": True, "entries": [],
             }, self.session)
@@ -188,3 +188,57 @@ class OrcaClaimTest(unittest.TestCase):
             finished, orca_claim.preparation_prefix(snapshot), self.session, self.started_entry["text"],
         )
         self.assertEqual(evidence["position"], 2)
+
+
+    def test_sliding_windows_allow_claim_and_result_with_contiguous_overlap(self):
+        history = [self.old | {"text": f"older-{i}"} for i in range(100)]
+        def window(entries):
+            return orca.transcript_snapshot({
+                "orcaSessionId": "original", "limited": True, "state": "done",
+                "source": "transcript", "entries": entries[-100:],
+            }, self.session)
+
+        operation = self.operation | {
+            "claim": orca_claim.initial("instructions", self.challenge, window(history)),
+        }
+        claimed_window = window(history + [self.started_entry])
+        started, body = self.accept(operation=operation, reply=claimed_window)
+        self.assertEqual(body, "private instruction\r\n")
+
+        later = history + [self.started_entry, self.old | {"text": "continue"}]
+        prepared = window(later)
+        self.assertEqual(orca_claim.continuation_offset(prepared, started["claim"]["started"]["prefix"]), 99)
+        result = "finished"
+        digest = sha256(result.encode()).hexdigest()
+        started["claim"]["result_preparation"] = {
+            "baseline": orca_claim.preparation_prefix(prepared), "sha256": digest,
+            "challenge_sha256": sha256(self.challenge.encode()).hexdigest(),
+        }
+        result_entry = self.started_entry | {
+            "text": orca_claim.marker(started, self.challenge, "result", digest),
+        }
+        completed = orca_claim.complete(
+            self.run, started, self.session, self.challenge, window(later + [result_entry]), result,
+        )
+        self.assertEqual(orca_claim.status(completed), "result")
+
+    def test_limited_window_rejects_lost_ambiguous_or_replayed_interval(self):
+        a, b = self.old | {"text": "A"}, self.old | {"text": "B"}
+        baseline = self.snapshot(a, b) | {"limited": True}
+        proof = orca_claim.prefix(baseline)
+        for entries in (
+            [b, self.started_entry],
+            [a, b, a, b, self.started_entry],
+            [a, b, self.started_entry | {"role": "user"}],
+        ):
+            with self.subTest(entries=entries), self.assertRaises(LbError):
+                orca_claim.require_reply(
+                    self.snapshot(*entries) | {"limited": True}, proof,
+                    self.session, self.started_entry["text"],
+                )
+        recorded = orca_claim.prefix(self.snapshot(a, self.started_entry) | {"limited": True})
+        with self.assertRaisesRegex(LbError, "replayed"):
+            orca_claim.require_reply(
+                self.snapshot(a, self.started_entry, b) | {"limited": True}, recorded,
+                self.session, self.started_entry["text"],
+            )

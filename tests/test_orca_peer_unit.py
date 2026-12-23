@@ -38,8 +38,8 @@ class OrcaPeerTest(unittest.TestCase):
         agent = SimpleNamespace(pid=9, comm=b"codex", name=b"codex")
         with patch.object(orca_peer, "ancestry", return_value=iter([shell, agent])):
             self.assertEqual(orca_peer.auto_anchor("codex"), 9)
-        with patch.object(orca_peer, "ancestry", return_value=iter([agent, agent])):
-            with self.assertRaisesRegex(LbError, "ambiguous"):
+        with patch.object(orca_peer, "ancestry", return_value=iter([shell])):
+            with self.assertRaisesRegex(LbError, "unavailable"):
                 orca_peer.auto_anchor("codex")
 
     def test_ttyless_command_can_use_the_same_persistent_ancestor(self):
@@ -55,3 +55,24 @@ class OrcaPeerTest(unittest.TestCase):
             self.assertEqual(orca_peer.anchor(9, self.binding), {
                 "pid": 9, "session": 8, "uid": 501, "tty": 7, "birth": [2, 3],
             })
+
+
+    def test_auto_selection_never_reads_system_parent_after_native_match(self):
+        caller = SimpleNamespace(pid=12, parent=9, uid=501, seconds=2, microseconds=0)
+        native = SimpleNamespace(pid=9, parent=3, uid=501, seconds=1, microseconds=0,
+                                 comm=b"codex", name=b"codex")
+
+        def process(pid):
+            if pid == caller.pid:
+                return caller
+            if pid == native.pid:
+                return native
+            raise LbError("system ancestor is unreadable", 4)
+
+        with (
+            patch.object(orca_peer, "read_process", side_effect=process) as lookup,
+            patch.object(orca_peer.os, "getpid", return_value=12),
+            patch.object(orca_peer.os, "geteuid", return_value=501),
+        ):
+            self.assertEqual(orca_peer.auto_anchor("codex"), 9)
+            self.assertEqual([call.args[0] for call in lookup.call_args_list], [12, 9])

@@ -382,7 +382,7 @@ def launch(
 
 
 def transcript(binding, executable):
-    """Read a complete, explicitly addressed Orca agent conversation."""
+    """Read the official newest-entry window for an explicitly addressed conversation."""
     runtime_id, result = request(executable, "agent", "read", binding["session_id"], "--limit", "100")
     if runtime_id != binding["runtime_locator"]["runtime_id"]:
         raise LbError("Orca transcript runtime changed", EXIT_REFUSED)
@@ -392,9 +392,9 @@ def transcript(binding, executable):
 def transcript_snapshot(result, session_id):
     if (
         identity(result.get("orcaSessionId")) != session_id
-        or result.get("limited") is not False
+        or type(result.get("limited")) is not bool
     ):
-        raise LbError("Orca transcript is incomplete or from another session", EXIT_REFUSED)
+        raise LbError("Orca transcript window is invalid or from another session", EXIT_REFUSED)
     entries = rows(result, "entries")
     if len(entries) > 100 or any(
         not isinstance(entry.get("kind"), str)
@@ -404,7 +404,12 @@ def transcript_snapshot(result, session_id):
         for entry in entries
     ):
         raise LbError("Orca transcript entries cannot be authenticated", EXIT_REFUSED)
-    return {"session_id": session_id, "state": result.get("state"), "entries": entries}
+    if result["limited"] and not entries:
+        raise LbError("Orca transcript window is empty and limited", EXIT_REFUSED)
+    return {
+        "session_id": session_id, "state": result.get("state"), "entries": entries,
+        "limited": result["limited"], "source": result.get("source"),
+    }
 
 
 def native_agent(binding, executable):

@@ -51,19 +51,20 @@ def ancestry():
 
 
 def auto_anchor(native_agent):
-    """Select one persistent provider process using actual names in the ancestry."""
+    """Stop at the nearest proven provider ancestor, before system parents."""
     native = native_agent.lower().encode()
-    matches = []
     for process in ancestry():
         names = {process.comm.lower(), process.name.lower()}
-        if any(name == native or name.startswith(native + b"-") for name in names):
-            matches.append(process.pid)
-    if len(matches) != 1:
-        raise LbError(
-            "Orca agent ancestor is missing or ambiguous; use --anchor-pid for the "
-            "persistent agent process in the caller's ancestry", EXIT_REFUSED,
-        )
-    return matches[0]
+        if native in names or any(
+            name in names for name in (
+                native + b"-aarch64-apple-darwin", native + b"-x86_64-apple-darwin",
+            )
+        ):
+            return process.pid
+    raise LbError(
+        "Orca agent ancestor is unavailable; use --anchor-pid for the persistent "
+        "agent process in the caller's ancestry", EXIT_REFUSED,
+    )
 
 
 def anchor(pid, binding):

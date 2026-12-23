@@ -2102,8 +2102,8 @@ Never consume another session's inbox.
 
 Run these commands from the bound worktree directory, with the same
 `ORCA_CLI_COMMAND` and control root as the sender. In each preparation pass,
-lb automatically picks the unique persistent native agent process in the
-calling process's Darwin ancestry. Result preparation reuses that process.
+lb picks the nearest matching native agent process in the calling
+process's Darwin ancestry and stops at that ancestor. Result preparation reuses that process.
 The kernel verifies the ancestor's birth time, account, session and terminal
 identity across calls. The tool command itself can have a different process
 session or lack a controlling terminal. A supplied ambient Orca terminal
@@ -2166,8 +2166,12 @@ and `unverified` require inspection. lb issues no force-close against these
 handles.
 
 The result uses a new challenge and binds the exact result bytes by digest.
-The official transcript must be complete and strictly extend its verified
-prefix. During preparation in a working turn, lb pins the prefix through
+Orca returns up to its newest 100 transcript entries. A complete
+conversation must strictly extend its earlier verified prefix. A limited
+window must retain a unique, contiguous overlap between the saved suffix
+and the new window's beginning, with at least two distinct entries. Older
+rows can fall out before that overlap. Missing or ambiguous overlap refuses
+the challenge. During preparation in a working turn, lb pins the prefix through
 its latest user entry so unfinished tool output can settle. lb recognizes one exact new assistant message and rejects tool
 entries, user input, duplicates and rewritten or limited snapshots. When a
 new turn is already working, a later user entry must show that the
