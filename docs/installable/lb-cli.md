@@ -2114,8 +2114,12 @@ lb agent orca claim-prepare LOG --notice NOTICE --message-id MESSAGE_ID \
 
 Emit the returned `assistant_reply` exactly as visible assistant text in
 the original Orca conversation and end that turn. Do not put it only in a
-tool output or ask a different session to echo it. Resume in the same
-execution context. Use the current token from `claim-context` if necessary.
+tool output or ask a different session to echo it. Preparation schedules a
+local observer for up to 180 seconds. After verifying the completed reply
+in the original transcript, it uses a dedicated Orca shell to wake that
+same bound seat with a fixed continuation notice. Resume in the same
+execution context and use the current token from `claim-context` if
+necessary. An operator message is unnecessary for a successful wake.
 
 ```sh
 lb agent orca claim LOG --notice NOTICE --message-id MESSAGE_ID \
@@ -2142,6 +2146,11 @@ lb agent orca result LOG --notice NOTICE --message-id MESSAGE_ID \
   --challenge RESULT_CHALLENGE --result-file RESULT_FILE \
   --expect-execution-version TOKEN --json
 ```
+
+Result preparation schedules the same automatic continuation for the
+result phase. Each phase records its wake intent before the native send.
+An uncertain wake is retained and is never sent again automatically.
+Wake notices contain no instruction, result, challenge, or Logbook path.
 
 The result uses a new challenge and binds the exact result bytes by digest.
 The official transcript must be complete and strictly extend its verified

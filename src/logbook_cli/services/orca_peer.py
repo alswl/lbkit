@@ -83,3 +83,17 @@ def require_anchor(stored, binding):
     if anchor(stored["pid"], binding) != stored:
         raise LbError("Orca process anchor changed after preparation", EXIT_REFUSED)
     return binding["session_id"]
+
+
+def live_anchor(stored):
+    try:
+        pid = stored["pid"]
+        info = read_process(pid)
+        return (
+            os.getsid(pid) == stored["session"]
+            and info.uid == stored["uid"]
+            and info.tty == stored["tty"]
+            and [info.seconds, info.microseconds] == stored["birth"]
+        )
+    except (LbError, OSError):
+        return False

@@ -94,7 +94,10 @@ def launch(root, log, agent, worktree_id, working_directory, operation_id,
             if previous is None:
                 unified.publish_run(doc.root, path, run)
 
-        evidence = orca.launch(executable, mapping, selector, working_directory, runtime, native_retry)
+        evidence = orca.launch(
+            executable, mapping, selector, working_directory, runtime, native_retry,
+            worktree_id=worktree_id,
+        )
         with unified.writer(doc.root, doc.path):
             path, run = unified.locate(doc.root, doc.path, required=True)
             launches = run["execution"]["orca_launches"]

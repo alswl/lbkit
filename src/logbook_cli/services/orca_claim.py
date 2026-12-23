@@ -273,6 +273,7 @@ def prepare(root, log, notice, message_id, execution_token, anchor_pid, result_f
         orca_delivery,
         orca_ownership,
         orca_peer,
+        orca_resume,
     )
 
     doc = read_document(root, log)
@@ -327,21 +328,25 @@ def prepare(root, log, notice, message_id, execution_token, anchor_pid, result_f
                 raise LbError("Orca process anchor changed before challenge commit", EXIT_REFUSED)
             updated = operation | {"claim": updated_claim}
             digest = sha256(challenge.encode()).hexdigest()
+            assistant_reply = marker(updated, challenge, kind, result_digest)
             captain_handoff.save(
                 orca_delivery.receipt_dir(notice), {
                     "operation_sha256": unified.digest(operation),
                     "run_id": run["identity"]["run_id"],
                     "log": str(doc.path),
+                    "message_id": message_id,
+                    "reply_sha256": sha256(assistant_reply.encode()).hexdigest(),
                     "peer": peer,
                     "kind": kind,
                     "prepared": updated_claim,
                 }, "challenge-" + digest,
             )
-            return {
-                "operation_id": operation["id"], "challenge": challenge,
-                "assistant_reply": marker(updated, challenge, kind, result_digest),
-                "version_token": unified.section_token(run, "execution"),
-            }
+    orca_resume.schedule(doc.root, doc.path, notice, digest)
+    return {
+        "operation_id": operation["id"], "challenge": challenge,
+        "assistant_reply": assistant_reply, "resume_scheduled": True,
+        "version_token": execution_token,
+    }
 
 
 def receive(root, log, notice, message_id, execution_token, challenge, result_file=None):

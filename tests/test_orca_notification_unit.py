@@ -42,3 +42,13 @@ class OrcaNotificationTest(unittest.TestCase):
             (path / "receipt").write_text("partial")
             with self.assertRaisesRegex(LbError, "unknown"):
                 orca.notification_receipt("notice", path, origin)
+
+
+    def test_resume_shell_contains_no_notice_or_challenge(self):
+        command = orca.notification_command(
+            "/Example/bin/orca", "term_example", "secret-notice",
+            "/example/receipt", "/example/sender", resume=True,
+        )
+        self.assertNotIn("secret-notice", command)
+        self.assertNotIn("--from", command)
+        self.assertIn("Continue the prepared lb operation", command)

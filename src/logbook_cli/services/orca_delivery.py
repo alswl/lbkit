@@ -5,6 +5,7 @@ import math
 import os
 import shutil
 import stat
+import subprocess
 import time
 import uuid
 
@@ -55,7 +56,11 @@ def send_notification(
                 read = task_coordination.launcher_reader(
                     launcher, context["working_directory"], False, None
                 )
-                sender, recipient = cli_identity(), task_coordination.read_identity(read)
+                sender = cli_identity()
+                try:
+                    recipient = task_coordination.read_identity(read)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise LbError("Orca recipient launcher could not report its build identity", EXIT_REFUSED) from exc
                 if not sender.implementation or sender != recipient:
                     raise transport.BuildRefusal(sender, recipient)
                 transport.verify_skills_with_reader(

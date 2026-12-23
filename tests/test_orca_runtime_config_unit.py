@@ -75,3 +75,9 @@ class OrcaRuntimeConfigTest(unittest.TestCase):
         with patch.dict(os.environ, {"ORCA_CLI_COMMAND": "orca"}):
             with self.assertRaisesRegex(LbError, "absolute"):
                 orca.configured_executable(self.root)
+
+
+    def test_runtime_resolve_accepts_the_cli_string_root(self):
+        result = configuration.resolve(str(self.root), "worker", runtime_adapter="orca")
+        self.assertEqual(result["runtime_adapter"], "orca")
+        self.assertEqual(result["orca_launch_mapping"]["agent_id"], "codex")

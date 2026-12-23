@@ -35,14 +35,18 @@ class OrcaLifecycleTest(unittest.TestCase):
     def test_launch_retries_only_the_native_operation_in_same_context(self):
         envelope = {
             "ok": True, "_meta": {"runtimeId": "host"},
-            "result": {"launch": {
-                "operationId": "native-op", "outcome": {"kind": "terminal", "handle": "term_one"},
-            }},
+            "result": {
+                "operationId": "native-op", "worktreeId": "worktree",
+                "outcome": {"kind": "terminal", "handle": "term_one", "paneKey": "tab:pane"},
+                "receipt": {"mode": "terminal", "preferred": "terminal", "reason": "explicit",
+                            "detail": "requested terminal"},
+            },
         }
         process = Mock(returncode=0, stdout=json.dumps(envelope))
         with patch.object(orca.subprocess, "run", return_value=process) as execute:
             receipt = orca.launch(
                 "/tools/orca", self.mapping, "id:worktree", "/worktree", "host", "native-op",
+                worktree_id="worktree",
             )
         argv = execute.call_args.args[0]
         self.assertEqual(argv, [
@@ -117,7 +121,8 @@ class OrcaLifecycleTest(unittest.TestCase):
                 stack.enter_context(patch(f"logbook_cli.{name}", return_value=value))
             publish = stack.enter_context(patch.object(unified, "publish_run"))
 
-            def uncertain(*args):
+            def uncertain(*args, **kwargs):
+                self.assertEqual(kwargs["worktree_id"], "W")
                 self.assertEqual(publish.call_count, 1)
                 self.assertEqual(run["execution"]["orca_launches"]["launch"]["status"], "unknown")
                 return {"status": "unknown", "native_operation_id": "official"}
@@ -126,7 +131,7 @@ class OrcaLifecycleTest(unittest.TestCase):
 
             def start(operation, retry):
                 return orca_lifecycle.launch(
-                    root, "log.md", "worker", "W", "/work", operation,
+                    str(root), "log.md", "worker", "W", "/work", operation,
                     unified.section_token(run, "execution"), False, retry,
                 )
 

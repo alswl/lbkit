@@ -222,8 +222,9 @@ def validate(value, name=NAME):
     return value
 
 
-def read(root: Path, name=NAME):
+def read(root: str | Path, name=NAME):
     """Return path, bytes and value; a missing skills file reads as empty with no bytes."""
+    root = Path(root)
     if (root / name).is_symlink():
         refuse(f"{name} must not be a symlink")
     if name == SKILLS_NAME and not (root / name).exists():

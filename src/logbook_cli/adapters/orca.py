@@ -201,18 +201,24 @@ def worktree_selector(executable, binding):
     raise LbError("Orca worktree has no verified exact CLI selector", EXIT_REFUSED)
 
 
-def notification_command(executable, address, notice, output, sender):
+def notification_command(executable, address, notice, output, sender, *, resume=False):
     """Construct shell startup code with no work content or caller override."""
     import shlex
 
-    argv = [
-        executable, "orchestration", "send", "--environment", "local", "--type",
-        "dispatch", "--to", address, "--subject", "lb task available",
-        "--body", (
+    body = (
+        "Continue the prepared lb operation in this conversation. Use the existing "
+        "challenge and original notice metadata; do not prepare or start another task."
+        if resume else (
             f"lb-orca-notice {notice}\n"
             "In the assigned Logbook, run lb agent orca claim-context with this notice "
             "and the Orca message ID. Use only the Logbook already assigned to your seat."
-        ), "--json", "--full",
+        )
+    )
+    argv = [
+        executable, "orchestration", "send", "--environment", "local", "--type",
+        "dispatch", "--to", address, "--subject",
+        "lb continue prepared operation" if resume else "lb task available",
+        "--body", body, "--json", "--full",
     ]
     shell = (
         'test -n "$ORCA_TERMINAL_HANDLE" || exit 1; '
@@ -222,7 +228,7 @@ def notification_command(executable, address, notice, output, sender):
     return shlex.join(["/bin/sh", "-c", shell])
 
 
-def notification(executable, binding, notice, directory, record_sender):
+def notification(executable, binding, notice, directory, record_sender, *, resume=False):
     """Use a dedicated Orca shell and retain its original send receipt."""
     selector = worktree_selector(executable, binding)
     output, sender = directory / "receipt", directory / "sender"
@@ -230,7 +236,7 @@ def notification(executable, binding, notice, directory, record_sender):
         executable, "terminal", "create", "--worktree", selector, "--command",
         notification_command(
             executable, binding["runtime_locator"]["recipient"]["address"],
-            notice, output, sender,
+            notice, output, sender, resume=resume,
         ),
     )
     terminal = result.get("terminal")
@@ -283,7 +289,7 @@ def launch_arguments(mapping, selector, retry_launch=None):
     return args
 
 
-def launch(executable, mapping, selector, directory, runtime_id, retry_launch=None):
+def launch(executable, mapping, selector, directory, runtime_id, retry_launch=None, *, worktree_id=None):
     """Return only durable launch evidence or a runtime-supplied recovery ID."""
     try:
         process = subprocess.run(
@@ -305,6 +311,8 @@ def launch(executable, mapping, selector, directory, runtime_id, retry_launch=No
             return {"status": "unknown"}
         result = envelope["result"]
         receipt = result.get("launch", result)
+        if worktree_id is not None and receipt.get("worktreeId") != worktree_id:
+            return {"status": "unknown"}
         outcome = receipt["outcome"]
         kind, handle = outcome["kind"], outcome["handle"]
         if kind not in {"terminal", "chat"} or not isinstance(handle, str) or not handle:
