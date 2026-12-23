@@ -284,8 +284,7 @@ def attempt_lock(root, socket, target):
             if os.path.lexists(directory):
                 require_private(directory.lstat(), stat.S_ISDIR)
             key = [machine_id(), socket, *(target[name] for name in TARGET)]
-            digest = hashlib.sha256(json.dumps(key).encode()).hexdigest()
-            yield directory / f"{digest}.json", key
+            yield directory / attempt_name(key), key
         finally:
             os.close(fd)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
@@ -294,27 +293,52 @@ def attempt_lock(root, socket, target):
         )
 
 
-def read_attempt(path, key):
+def attempt_name(key):
+    digest = hashlib.sha256(json.dumps(key).encode()).hexdigest()
+    return f"{digest}.json"
+
+
+def load_attempt(path, *, canonical=False):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return {}
+        return None
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         require_private(info, stat.S_ISREG)
         if info.st_nlink != 1 or info.st_size > 65536:
             refuse(f"Invalid guidance attempt record. {RECOVERY}")
-        record = json.load(stream)
+        raw = stream.read(65537)
+    try:
+        record = json.loads(raw)
+    except RecursionError:
+        refuse(f"Invalid guidance attempt record. {RECOVERY}")
     stages = record.get("stages") if isinstance(record, dict) else None
     if (
         not isinstance(stages, dict)
         or not stages
-        or record.get("target") != key
+        or (
+            canonical
+            and (
+                set(record) != {"target", "stages"}
+                or json.dumps(record).encode() != raw
+            )
+        )
         or any(
             stage not in ("neutral", "context", "legacy") or type(confirmed) is not bool
             for stage, confirmed in stages.items()
         )
     ):
+        refuse(f"Invalid guidance attempt record. {RECOVERY}")
+    return record["target"], stages, info
+
+
+def read_attempt(path, key):
+    record = load_attempt(path)
+    if record is None:
+        return {}
+    observed, stages, _ = record
+    if observed != key:
         refuse(f"Invalid guidance attempt record. {RECOVERY}")
     return stages
 
@@ -348,7 +372,9 @@ def write_attempt(path, key, stages):
 
 
 @contextmanager
-def prompt_attempt(root, socket, target, receipt, neutral, prepare=None):
+def prompt_attempt(
+    root, socket, target, receipt, neutral, prepare=None, inventory=None
+):
     """Persist one claim per target and phase before sending to Herdr."""
     phase = "neutral" if neutral else "context"
     with attempt_lock(root, socket, target) as (path, key):
@@ -368,6 +394,80 @@ def prompt_attempt(root, socket, target, receipt, neutral, prepare=None):
         yield evidence
         stages[phase] = True
         write_attempt(path, key, stages)
+        if inventory is not None:
+            sweep_confirmed(path, key, inventory)
+
+
+def sweep_confirmed(current, key, inventory):
+    """Best-effort retirement while the caller holds the repository lock."""
+    candidates = []
+    try:
+        for path in current.parent.iterdir():
+            if path == current or not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
+                continue
+            try:
+                record = load_attempt(path, canonical=True)
+                if record is None:
+                    continue
+                owned, stages, info = record
+                if (
+                    not isinstance(owned, list)
+                    or len(owned) != len(key)
+                    or owned[:3] != key[:3]
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                    or not set(stages) <= {"neutral", "context"}
+                    or not all(stages.values())
+                    or path.name != attempt_name(owned)
+                    or os.path.lexists(path.with_suffix(".tmp"))
+                ):
+                    continue
+                target = dict(zip(TARGET, owned[2:], strict=True))
+                validate_inventory_target(target)
+                candidates.append((path, target, info))
+            except (LbError, OSError, ValueError):
+                continue
+        if not candidates:
+            return
+        panes = inventory()
+    except (LbError, OSError, ValueError, RecursionError):
+        return
+
+    terminals = {pane["terminal_id"] for pane in panes.values()}
+    removed = False
+    for path, target, info in candidates:
+        if target["pane_id"] in panes or target["terminal_id"] in terminals:
+            continue
+        try:
+            latest = path.lstat()
+            if (
+                os.path.samestat(latest, info)
+                and latest.st_ctime_ns == info.st_ctime_ns
+                and not os.path.lexists(path.with_suffix(".tmp"))
+            ):
+                path.unlink()
+                removed = True
+        except OSError:
+            continue
+    if removed:
+        try:
+            sync_directory(current.parent)
+        except OSError:
+            pass
+
+
+def validate_inventory_target(target):
+    for name in TARGET:
+        value = field(target, name, "pane inventory identity")
+        if any(
+            character.isspace() or not character.isprintable() for character in value
+        ):
+            refuse("Invalid pane inventory identity.")
+    herdr.validate_binding(
+        {
+            **{name: target[name] for name in LOCATION},
+            "observed_at": "2000-01-01T00:00:00Z",
+        }
+    )
 
 
 def retire_attempt(root, socket, target, verify_terminal_lost, reconciled):
@@ -496,6 +596,7 @@ class Seat:
                 refuse(f"calling Herdr {key} unavailable")
             field(pane, key, "result.pane", expected)
         self.caller = caller
+        self.caller_identity = {name: pane.get(name) for name in TARGET}
         self.workspace = pane["workspace_id"]
 
     def call(self, *args, **kwargs):
@@ -583,7 +684,13 @@ class Seat:
             return before, gap
 
         with prompt_attempt(
-            root, self.socket, target, receipt_path, context is None, prepare
+            root,
+            self.socket,
+            target,
+            receipt_path,
+            context is None,
+            prepare,
+            inventory=lambda: self.retirement_inventory(target),
         ) as (
             before,
             gap,
@@ -624,6 +731,43 @@ class Seat:
                     "Read back this turn before any further submission."
                 )
         return identity, gap, reply, visible, current
+
+    def retirement_inventory(self, target):
+        # Read all workspaces so a terminal moved out of this workspace remains visible.
+        response = self.call("pane", "list", process_timeout=2)
+        result = object_at(response, "result")
+        if (
+            set(response) != {"id", "result"}
+            or set(result) != {"type", "panes"}
+            or response.get("id") != "cli:pane:list"
+            or result.get("type") != "pane_list"
+        ):
+            refuse("Unexpected Herdr pane inventory response.")
+        panes = result.get("panes")
+        if not isinstance(panes, list):
+            refuse("Cannot verify the live pane inventory for retirement.")
+        identities = {}
+        terminals = set()
+        for pane in panes:
+            if not isinstance(pane, dict):
+                refuse("Cannot verify the live pane inventory for retirement.")
+            validate_inventory_target(pane)
+            pane_id, terminal = pane["pane_id"], pane["terminal_id"]
+            if pane_id in identities or terminal in terminals:
+                refuse(
+                    "Duplicate pane or terminal in the live inventory for retirement."
+                )
+            identities[pane_id] = {name: pane[name] for name in TARGET}
+            terminals.add(terminal)
+        if (
+            identities.get(self.caller) != self.caller_identity
+            or identities.get(target["pane_id"]) != target
+            or target["workspace_id"] != self.workspace
+        ):
+            refuse(
+                "Calling pane or current target missing from the verified workspace inventory."
+            )
+        return identities
 
     def retire(self, root, target, reconciled):
         def verify_terminal_lost():

@@ -1623,8 +1623,19 @@ any send. Repeated retirement of an already removed record is harmless. For
 an interrupted attempt, first reconcile the original readback with the
 operator, then add `--reconciled` after the original terminal is gone.
 Unavailable or incomplete inventory, invalid files and live terminals
-preserve the claim. Retirement is an explicit lifecycle step after terminal
-closure. It does not close panes or require a background watcher.
+preserve the claim. If you know when the terminal closed, run `retire`
+then for immediate cleanup.
+
+After a later successful `turn`, the CLI can retire other confirmed records
+in the same consumer repository, machine, server and workspace under the
+existing lock. It requires a complete server-wide pane list containing the
+verified caller and current target, so a terminal moved to another workspace
+stays protected. An old record is eligible only if its pane and terminal
+are both absent, its owner-private file and target identity validate, and
+there is no interrupted write. Missing inventory, a cleanup error, or a
+suspicious record leaves cleanup to a later attempt or explicit retirement
+without failing the confirmed turn. `check` and `selection` are read-only.
+Cleanup never closes terminals and runs without a background process.
 
 Keep the original creation response and any legacy `FILE.attempts` sidecar.
 The CLI imports records it finds beside the resolved receipt when attempting

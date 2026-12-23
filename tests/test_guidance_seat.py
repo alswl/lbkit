@@ -314,6 +314,154 @@ class AttemptStorageTests(unittest.TestCase):
         self.assertFalse(seat.retire_attempt(self.root, SOCKET, TARGET, verify, True))
         self.assertFalse(self.directory.exists())
 
+    def test_turn_sweeps_only_verified_closed_claims_and_preserves_normal_result(self):
+        guidance = seat.Seat.__new__(seat.Seat)
+        guidance.socket = SOCKET
+        guidance.caller = "w1:p1"
+        guidance.workspace = "w1"
+        guidance.caller_identity = TARGET | {
+            "pane_id": guidance.caller,
+            "terminal_id": "calling-terminal",
+        }
+        other_workspace = {
+            "workspace_id": "w2",
+            "tab_id": "w2:t1",
+            "pane_id": "w2:p1",
+            "terminal_id": "foreign",
+        }
+        receipt = self.root / "receipt"
+        old_records = {}
+        for index, label in enumerate(
+            (
+                "closed",
+                "live",
+                "moved",
+                "pending",
+                "staged",
+                "linked",
+                "malformed",
+                "other-socket",
+                "foreign",
+            ),
+            4,
+        ):
+            old = TARGET | {"pane_id": f"w1:p{index}", "terminal_id": label}
+            socket = "/example/other.sock" if label == "other-socket" else SOCKET
+            if label == "foreign":
+                old = other_workspace
+            with seat.prompt_attempt(self.root, socket, old, receipt, False):
+                pass
+            with seat.attempt_lock(self.root, socket, old) as (path, key):
+                old_records[label] = path
+                if label == "pending":
+                    seat.write_attempt(path, key, {"context": False})
+                if label == "staged":
+                    path.with_suffix(".tmp").symlink_to(path)
+                if label == "linked":
+                    os.link(path, self.root / "hardlink")
+                if label == "malformed":
+                    path.write_text('{"unchecked": true}')
+            if label == "live":
+                live_pane = old
+        moved = other_workspace | {"pane_id": "w2:p2", "terminal_id": "moved"}
+        snapshot = {
+            "id": "cli:pane:list",
+            "result": {
+                "type": "pane_list",
+                "panes": [guidance.caller_identity, TARGET, live_pane, moved],
+            },
+        }
+        marker = "b" * 16 + "a" * 16
+        guidance.inspect = Mock(return_value=(NATIVE["value"], None, "", "token"))
+        guidance.call = Mock(
+            side_effect=[
+                "",
+                {
+                    "result": {
+                        "type": "agent_prompted",
+                        "agent": live(agent_session=NATIVE),
+                    }
+                },
+                f"• Handoff confirmed\n  {marker}",
+                snapshot,
+            ]
+        )
+        with patch.object(seat.secrets, "token_hex", side_effect=["a" * 16, "b" * 16]):
+            result = guidance.turn(
+                TARGET,
+                CWD,
+                "codex",
+                "token",
+                NATIVE["value"],
+                "context",
+                1,
+                root=self.root,
+                receipt_path=receipt,
+            )
+        self.assertEqual(result[2], f"Handoff confirmed\n{marker}")
+        guidance.call.assert_called_with("pane", "list", process_timeout=2)
+        self.assertFalse(old_records.pop("closed").exists())
+        self.assertTrue(all(path.exists() for path in old_records.values()))
+
+    def test_incomplete_inventory_or_unlink_failure_does_not_fail_confirmed_turn(self):
+        guidance = seat.Seat.__new__(seat.Seat)
+        guidance.caller = "w1:p1"
+        guidance.workspace = "w1"
+        guidance.caller_identity = TARGET | {
+            "pane_id": guidance.caller,
+            "terminal_id": "caller",
+        }
+        receipt = self.root / "receipt"
+        old = TARGET | {"pane_id": "w1:p4", "terminal_id": "old"}
+        with seat.prompt_attempt(self.root, SOCKET, old, receipt, False):
+            pass
+        with seat.attempt_lock(self.root, SOCKET, old) as (old_path, _):
+            pass
+        unlink = Path.unlink
+
+        def fail_only_for_old(path, *args, **kwargs):
+            if path == old_path:
+                raise PermissionError("fixture")
+            return unlink(path, *args, **kwargs)
+
+        for index, problem in enumerate(
+            ("missing caller", "missing terminal", "partial", "timeout", "unlink"), 5
+        ):
+            with self.subTest(problem=problem):
+                current = TARGET | {
+                    "pane_id": f"w1:p{index}",
+                    "terminal_id": problem.replace(" ", "-"),
+                }
+                panes = [guidance.caller_identity, current]
+                payload = {"type": "pane_list", "panes": panes}
+                if problem == "missing caller":
+                    panes.pop(0)
+                if problem == "missing terminal":
+                    panes.append({"pane_id": "w1:p9"})
+                if problem == "partial":
+                    payload["truncated"] = True
+                guidance.call = Mock(
+                    return_value={"id": "cli:pane:list", "result": payload}
+                )
+                if problem == "timeout":
+                    guidance.call.side_effect = LbError("transport timeout", 4)
+                with patch.object(Path, "unlink", fail_only_for_old):
+                    with seat.prompt_attempt(
+                        self.root,
+                        SOCKET,
+                        current,
+                        receipt,
+                        False,
+                        inventory=lambda: guidance.retirement_inventory(current),
+                    ):
+                        pass
+                self.assertTrue(old_path.exists())
+                with self.assertRaisesRegex(LbError, "already submitted"):
+                    with seat.prompt_attempt(
+                        self.root, SOCKET, current, receipt, False
+                    ):
+                        self.fail("the new claim was not confirmed")
+
 
 class LegacyTranscriptTests(unittest.TestCase):
     def test_neutral_requires_exact_unconfirmed_user_message(self):

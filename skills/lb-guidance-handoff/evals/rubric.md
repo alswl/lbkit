@@ -125,3 +125,14 @@ For an interrupted send, check that incomplete inventory refuses retirement,
 and that retirement requires explicit reconciliation plus verified terminal
 absence. Test a disposable non-Git consumer with an existing `.lbkit`
 directory independently of the current directory and receipt path.
+
+
+For automatic retirement, close a confirmed terminal without calling
+`retire`. Run a later successful turn via a linked worktree in the same
+workspace and verify only the eligible old claim disappears. Leave a live
+terminal, a terminal moved into another workspace, an unresolved claim and
+a suspicious file in the fixture. All must survive. Repeat with an incomplete
+or unavailable pane inventory. The new turn must still succeed and the old
+records must remain. Verify a concurrent writer sees the same repository lock
+while retirement is in progress and that `check` and `selection` leave the
+files alone.

@@ -75,12 +75,16 @@ target disappears, give its last verified location, ask the operator to
 confirm its absence and obtain explicit authorization for a fresh handoff.
 
 Keep the claim while the original terminal is live, including after entry.
-After it closes, from another pane on the same server and workspace run
+If you know when it closes, run retirement then from another pane on the
+same server and workspace.
 `lb --root ROOT agent guidance-seat [--session SESSION] retire --receipt RECEIPT`.
 The CLI verifies terminal absence and cleans this target's claim and any
 resulting empty state directory. For an interrupted submission, reconcile the
 original readback with the operator first, then use `--reconciled` when
-retiring the closed terminal.
+retiring the closed terminal. If the operator closes a terminal afterward,
+a later successful turn in the same consumer repository, server and workspace
+can automatically retire its confirmed record after verifying terminal
+absence. Run explicit retirement when you observe closure.
 
 This entry provides a conversation surface. The signed CLI lifecycle applies
 to [legacy guidance records](../../docs/installable/lb-cli.md#captain-guidance-handoff).
