@@ -4,8 +4,9 @@ import time
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
+from secrets import token_urlsafe
 
-from logbook_cli import execution, state, unified
+from logbook_cli import execution, records, state, unified
 from logbook_cli.adapters import codex_replies
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.repository import require_synced
@@ -13,6 +14,28 @@ from logbook_cli.services import orca_claim, orca_ownership, orca_peer, run_owne
 
 WAKE = "lb-herdr-bridge-ready"
 WAKE_DIGEST = sha256(WAKE.encode()).hexdigest()
+
+
+def new_wake():
+    token = token_urlsafe(32)
+    return token, sha256(token.encode()).hexdigest()
+
+
+def revoked(operation):
+    return (
+        operation.get("request", {}).get("delivery") == "herdr_claim"
+        and operation.get("herdr_pickup", {}).get("revoked") is not None
+    )
+
+
+def redact_wake(value, wake):
+    if isinstance(value, str):
+        return value.replace(wake, "[bridge correlation redacted]")
+    if isinstance(value, dict):
+        return {redact_wake(key, wake): redact_wake(item, wake) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_wake(item, wake) for item in value]
+    return value
 
 
 def instruction_digest(root, path):
@@ -26,7 +49,7 @@ def instruction_digest(root, path):
     return sha256(data).hexdigest()
 
 
-def probe(binding):
+def probe(binding, ready_text=None):
     """Refuse before a native send unless the bound local Codex journal is readable."""
     try:
         directory = Path(binding["work_context"]["working_directory"])
@@ -37,11 +60,13 @@ def probe(binding):
             require_completed_turn=True,
             decode_reply=lambda text, _, when: (
                 codex_replies.Reply("passed", when.isoformat(), sha256(text.encode()).hexdigest(), "")
-                if text.strip() else None
+                if text.strip() and (ready_text is None or text == ready_text) else None
             ),
+            continue_after_no_match=True,
         )
-        if capability is None:
+        if not isinstance(capability, codex_replies.Reply):
             raise ValueError
+        return capability.observed_at
     except (KeyError, OSError, ValueError, LbError) as exc:
         raise LbError("Herdr bridge target lacks verified local Codex result evidence", EXIT_REFUSED) from exc
 
@@ -62,9 +87,15 @@ def bound_caller(binding):
 def active_turn(binding, operation):
     try:
         initialized = datetime.fromisoformat(operation["binding_evidence"]["verified_at"])
+        claim = operation["herdr_pickup"]
+        digest = claim.get("wake_sha256")
+        if digest is None:
+            if not claim.get("started"):
+                raise LbError("Uncorrelated historical Herdr wake must be revoked", EXIT_REFUSED)
+            digest = WAKE_DIGEST
         observed = codex_replies.read_reply(
             binding["session_id"], Path(binding["work_context"]["working_directory"]),
-            operation["id"], WAKE_DIGEST, initialized, active_only=True,
+            operation["id"], digest, initialized, active_only=True,
         )
     except (KeyError, OSError, TypeError, ValueError) as exc:
         raise LbError("Herdr pickup native turn is unavailable", EXIT_REFUSED) from exc
@@ -96,6 +127,8 @@ def pickup(root, log, task_id, operation_id, recover=False):
     while True:
         _, run = unified.locate(doc.root, doc.path, required=True)
         operation, binding = scope(run, task_id, operation_id)
+        if revoked(operation):
+            raise LbError("Herdr pickup was revoked", EXIT_REFUSED)
         peer = bound_caller(binding)
         if operation["outcome"] == "submitted":
             break
@@ -107,7 +140,12 @@ def pickup(root, log, task_id, operation_id, recover=False):
         fresh, task = require_synced(root, log, task_id)
         path, run = unified.locate(doc.root, doc.path, required=True)
         current, current_binding = scope(run, task_id, operation_id)
-        if current != operation or current_binding != binding or bound_caller(binding) != peer:
+        if revoked(current):
+            raise LbError("Herdr pickup was revoked", EXIT_REFUSED)
+        if (
+            current != operation or current_binding != binding or bound_caller(binding) != peer
+            or active_turn(binding, current) != turn
+        ):
             raise LbError("Herdr pickup scope changed", EXIT_REFUSED)
         orca_claim.require_actionable(fresh, task, task_id)
         execution.require_delegation(fresh, owner=binding["subject"]["subject_id"], task_id=task_id)
@@ -130,3 +168,52 @@ def pickup(root, log, task_id, operation_id, recover=False):
             })
             unified.publish_run(fresh.root, path, run)
     return {"operation_id": operation_id, "instruction": instruction, "recovered": recover}
+
+
+def revoke(root, log, task_id, operation_id, execution_token, basis):
+    records.single_line(basis, "basis")
+    doc, _ = require_synced(root, log, task_id)
+    caller = run_ownership.caller()
+    with unified.retry_writer(doc.root, doc.path):
+        path, run = unified.locate(doc.root, doc.path, required=True)
+        if unified.section_token(run, "execution") != execution_token:
+            raise LbError("execution version conflict; reread Run", EXIT_REFUSED)
+        run_ownership.require_coordinator(run)
+        operation, binding = scope(run, task_id, operation_id)
+        if (
+            run_ownership.caller() != caller or caller["server"] != binding["runtime_locator"]["server"]
+            or binding["machine"] != "local"
+        ):
+            raise LbError("Herdr bridge revoke requires a coordinator on the target server", EXIT_REFUSED)
+        claim = operation["herdr_pickup"]
+        if operation["outcome"] != "submitted" or claim.get("started") is not None:
+            raise LbError("Only a submitted unclaimed Herdr wake can be revoked", EXIT_REFUSED)
+        if not revoked(operation):
+            run["execution"]["operations"][operation_id] = operation | {
+                "herdr_pickup": claim | {"revoked": {
+                    "basis": basis, "actor": caller, "at": datetime.now(timezone.utc).isoformat(),
+                }},
+            }
+            unified.publish_run(doc.root, path, run)
+        return {"operation_id": operation_id, "revoked": True,
+                "version_token": unified.section_token(run, "execution")}
+
+
+def ready(root, log, task_id, binding_id, ready_text):
+    from logbook_cli.services import captain_handoff
+
+    doc, _ = require_synced(root, log, task_id)
+    _, run = unified.locate(doc.root, doc.path, required=True)
+    caller = run_ownership.caller()
+    run_ownership.require_coordinator(run)
+    binding = orca_ownership.active_binding(run["execution"], task_id)
+    if (
+        not binding or binding.get("adapter", "herdr") != "herdr"
+        or binding["id"] != binding_id or binding["machine"] != "local"
+        or binding["runtime_locator"]["server"] != caller["server"]
+    ):
+        raise LbError("Readiness requires the current local Herdr target", EXIT_REFUSED)
+    _, agent = captain_handoff.live_agent(caller["server"], binding["runtime_locator"]["pane_id"])
+    if agent["runtime"] != "codex" or agent["session_id"] != binding["session_id"]:
+        raise LbError("Herdr target lacks the bound native Codex identity", EXIT_REFUSED)
+    return {"ready": True, "session_id": binding["session_id"], "observed_at": probe(binding, ready_text)}

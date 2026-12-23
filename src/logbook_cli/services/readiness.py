@@ -33,6 +33,8 @@ def unsettled_orca_operation(execution, task_id, binding_id=None):
 
 
 def unresolved_operation(execution, task_id, *, across_tasks=False):
+    from logbook_cli.services.herdr_pickup import revoked
+
     observed = {
         fact["operation_id"]: fact["outcome"]
         for fact in execution.get("facts", ())
@@ -45,6 +47,7 @@ def unresolved_operation(execution, task_id, *, across_tasks=False):
             op["outcome"] == "submitted"
             and execution_records.operation_task(op) == task_id
             and op.get("provenance") != "takeover"
+            and not revoked(op)
             and op["request"].get("action") != "self-check"
             and (
                 op.get("legacy_attempt_ids")
@@ -59,6 +62,8 @@ def unresolved_operation(execution, task_id, *, across_tasks=False):
 
 
 def unsettled_herdr_pickup(execution, task_id):
+    from logbook_cli.services.herdr_pickup import revoked
+
     sources = execution["tasks"].get(task_id, {}).get("result_sources", {})
     completed = {
         item.get("source", {}).get("operation_id")
@@ -68,6 +73,7 @@ def unsettled_herdr_pickup(execution, task_id):
         operation["request"].get("delivery") == "herdr_claim"
         and operation["request"].get("task_id") == task_id
         and operation["outcome"] != "not_submitted" and identifier not in completed
+        and not revoked(operation)
         for identifier, operation in execution["operations"].items()
     )
 

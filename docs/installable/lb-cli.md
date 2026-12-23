@@ -2308,8 +2308,9 @@ operator can open a temporary bridge from a live authorized Herdr
 coordinator on the target's server. The bridge listens on a private Unix
 socket. It grants one inert wake with protected pickup of fixed instruction
 bytes, plus scoped inspection and observation. The only native Herdr prompt
-is the fixed marker `lb-herdr-bridge-ready`. It contains no task text,
-path, operation ID, or authority. It accepts no client-supplied target, file path,
+is a fresh opaque random correlation value. It contains no task text,
+path, operation ID, or authority. lb stores only its digest and redacts
+any echo from the local transport receipt. It accepts no client-supplied target, file path,
 command, execution token or operation ID.
 
 First, use the regular managed Herdr provisioning path when a seat is
@@ -2319,9 +2320,19 @@ by display name. Record the Herdr binding through `lb task bind-execution`.
 Prepare the exact local Herdr Codex target before sending. In its existing
 native session, provide a setup instruction with the approved absolute lb
 launcher, working directory, Logbook, Task and operation ID. Ask it to
-finish setup with a visible assistant readiness reply. Tell it to run the
-pickup command below when it eventually receives the exact fixed marker.
-The initial setup contains no task body. Bridge send refuses upfront
+finish setup with a visible assistant readiness reply. Tell it to run the pickup command below when it receives an opaque bridge
+wake, then end the setup turn with a single exact readiness phrase, such as
+`lb-herdr-ready-example`. The initial setup contains no task body.
+The managed coordinator can verify that completed assistant reply directly
+from the native journal, even when terminal screen output is unavailable:
+
+```sh
+lb agent herdr bridge-ready LOG TASK_ID --binding-id BINDING_ID \
+  --ready-text lb-herdr-ready-example --json
+```
+
+Use a fresh agreed phrase for each setup. A user or tool echo does not
+establish readiness. Bridge send refuses upfront
 unless the live target is Codex and its session journal already contains
 a verifiable completed native turn.
 
@@ -2407,7 +2418,7 @@ attributed to the binding after an observed start. `resume_state` reports
 
 #### Pick up and finish in the original Herdr turn
 
-On the fixed wake, the target runs the preconfigured command from its bound
+On the opaque wake, the target runs the preconfigured command from its bound
 working directory:
 
 ```sh
@@ -2416,12 +2427,30 @@ lb agent herdr bridge-pickup LOG TASK_ID --operation-id OPERATION_ID --json
 
 lb checks the live Herdr caller and kernel process ancestry, current
 assignment, binding, Run policies and active native Codex wake turn. It
+rechecks the matching wake digest and current turn under the Run writer. It
 commits pickup before returning the pinned body. If that response is lost,
 use the same command with `--recover` while still in the same active turn
 and process context. Recovery returns identical bytes and writes no new
 start fact. A different session, replaced assignment, changed body, or
 unrelated turn cannot recover it. Unknown wake delivery requires
 reconciliation without another send.
+
+A managed coordinator may permanently revoke a submitted wake that has
+never been picked up:
+
+```sh
+lb agent herdr bridge-revoke LOG TASK_ID --operation-id OPERATION_ID \
+  --expect-execution-version TOKEN --basis 'Authorized cancellation' --json
+```
+
+Revocation retains the receipt and records actor, time and basis. It shares
+the Run writer with first pickup. If pickup won, revocation refuses. If
+revocation won, the original wake and any replay can never release the body.
+A revoked operation permits subsequent authorized binding or dispatch work
+and does not make its original operation ID reusable. Outstanding
+uncorrelated historical wakes must be revoked before resubmission under a
+new operation ID. Previously started records retain their original proof
+requirements.
 
 After pickup, execute the instruction and save the result in the approved
 root. End the **same native turn** with an assistant JSON object containing

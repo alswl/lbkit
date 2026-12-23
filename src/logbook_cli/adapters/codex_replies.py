@@ -70,6 +70,7 @@ def read_reply(
     require_completed_turn: bool = False,
     active_only: bool = False,
     expected_turn: str | None = None,
+    continue_after_no_match: bool = False,
 ) -> Reply | InvalidEvidenceType | ActiveTurn | None:
     decode_reply = decode_reply or _result
     try:
@@ -157,7 +158,9 @@ def read_reply(
                     and payload.get("error") is None
                     and payload.get("last_agent_message") == last_message[0]
                 ):
-                    return decode_reply(last_message[0], request_id, when)
+                    decoded = decode_reply(last_message[0], request_id, when)
+                    if decoded is not None or not continue_after_no_match:
+                        return decoded
                 awaiting = False
                 turn = prompt_at = last_message = None
                 cwd_conflict = False

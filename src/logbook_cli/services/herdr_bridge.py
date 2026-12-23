@@ -232,7 +232,10 @@ class Bridge:
 def public_operation(operation):
     if operation is None:
         return None
-    return {key: value for key, value in operation.items() if key != "herdr_pickup"}
+    value = {key: value for key, value in operation.items() if key != "herdr_pickup"}
+    if "request" in operation and herdr_pickup.revoked(operation):
+        value["pickup_status"] = "revoked"
+    return value
 
 
 def public_result(value):
@@ -412,7 +415,11 @@ def client(endpoint, action, challenge):
     deadline = time.monotonic() + 8
     while True:
         value = client_request(endpoint, "wait", challenge)
-        if value["results_for_binding"] or time.monotonic() >= deadline:
+        if (
+            value["results_for_binding"]
+            or (value.get("operation") or {}).get("pickup_status") == "revoked"
+            or time.monotonic() >= deadline
+        ):
             return value
         time.sleep(0.25)
 

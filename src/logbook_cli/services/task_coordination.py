@@ -394,7 +394,7 @@ def verify_operation_reply(doc, binding, operation, ref):
         if operation["request"].get("delivery") == "herdr_claim":
             from logbook_cli.services.herdr_pickup import WAKE_DIGEST
 
-            prompt_digest = WAKE_DIGEST
+            prompt_digest = operation["herdr_pickup"].get("wake_sha256", WAKE_DIGEST)
             native_turn = operation["herdr_pickup"]["started"]["turn_id"]
         proof = codex_replies.read_task_result(
             binding["session_id"], Path(binding["work_context"]["working_directory"]),

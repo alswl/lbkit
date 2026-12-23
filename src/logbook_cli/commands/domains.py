@@ -581,6 +581,30 @@ def herdr_bridge_pickup(root, log, task_id, operation_id, recover, json):
     finish(Result(herdr_pickup.pickup(resolve_root(root), log, task_id, operation_id, recover)), json)
 
 
+@herdr_agent.command("bridge-revoke")
+@options(
+    ROOT, LOG, click.argument("task_id"), click.option("--operation-id", required=True),
+    EXECUTION_TOKEN, BASIS, JSON,
+)
+def herdr_bridge_revoke(root, log, task_id, operation_id, execution_token, basis, json):
+    """Permanently revoke one submitted, unclaimed Herdr bridge wake."""
+    from logbook_cli.services import herdr_pickup
+
+    finish(Result(herdr_pickup.revoke(
+        resolve_root(root), log, task_id, operation_id, execution_token, basis,
+    )), json)
+
+
+@herdr_agent.command("bridge-ready")
+@options(ROOT, LOG, click.argument("task_id"), click.option("--binding-id", required=True),
+         click.option("--ready-text", help="Exact completed native assistant readiness response."), JSON)
+def herdr_bridge_ready(root, log, task_id, binding_id, ready_text, json):
+    """Verify readiness from the bound native Codex journal."""
+    from logbook_cli.services import herdr_pickup
+
+    finish(Result(herdr_pickup.ready(resolve_root(root), log, task_id, binding_id, ready_text)), json)
+
+
 @herdr_agent.command("bridge-receipt")
 @options(click.option("--grant-id", required=True), JSON)
 def herdr_bridge_receipt(grant_id, json):

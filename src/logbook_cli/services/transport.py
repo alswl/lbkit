@@ -321,6 +321,8 @@ def task_send_guard(ex, task_id, operation_id, request, *, released=False):
 
 def delivery_started(ex, task_id, request, *, released=False):
     """Establish first action separately from transport and protect replay."""
+    from logbook_cli.services.herdr_pickup import revoked
+
     outcomes = {
         fact["operation_id"]: fact["outcome"]
         for fact in ex.get("facts", ())
@@ -332,7 +334,7 @@ def delivery_started(ex, task_id, request, *, released=False):
         if (
             execution.operation_task(op) != task_id
             or op["outcome"] != "submitted"
-            or prior.get("action") == "self-check"
+            or prior.get("action") == "self-check" or revoked(op)
         ):
             continue
         if op.get("provenance") == "takeover":
@@ -376,6 +378,7 @@ def send_task(
     from logbook_cli.document import safe_path
     from logbook_cli.repository import require_synced
     from logbook_cli.services.dependencies import effective
+    from logbook_cli.services.herdr_pickup import revoked
     from logbook_cli.services.readiness import require_ready
     from logbook_cli.services.run_ownership import require_coordinator, transport_fence
     from logbook_cli.services.task_coordination import native_binding
@@ -385,9 +388,13 @@ def send_task(
     doc, task = require_synced(root, log, task_id)
     source_path = safe_path(doc.root, message_file, field="--message-file")
     if bridge_delivery:
-        from logbook_cli.services.herdr_pickup import WAKE, instruction_digest
+        from logbook_cli.services.herdr_pickup import (
+            instruction_digest,
+            new_wake,
+            redact_wake,
+        )
 
-        message = WAKE
+        message, wake_digest = new_wake()
         actual_digest = instruction_digest(doc.root, source_path)
     else:
         message = source_path.read_text()
@@ -479,7 +486,7 @@ def send_task(
                         EXIT_REFUSED,
                     )
                 if any(
-                    op["outcome"] != "not_submitted"
+                    op["outcome"] != "not_submitted" and not revoked(op)
                     and op["request"].get("release_id") == release["id"]
                     and op["request"].get("binding_id") == binding_id
                     for op in ex["operations"].values()
@@ -512,7 +519,9 @@ def send_task(
         "provenance": "adapter",
     }
     if bridge_delivery:
-        intent["herdr_pickup"] = {"source": source_path.relative_to(doc.root).as_posix()}
+        intent["herdr_pickup"] = {
+            "source": source_path.relative_to(doc.root).as_posix(), "wake_sha256": wake_digest,
+        }
 
     def persist():
         nonlocal intent_saved, index_path
@@ -587,6 +596,8 @@ def send_task(
             dry_run,
             before_mutation=persist,
         )
+        if bridge_delivery:
+            result = redact_wake(result, message)
         if dry_run:
             return Result(result | {"record_saved": False, "verified_skills": verified_skills})
         if not intent_saved:

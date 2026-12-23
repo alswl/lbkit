@@ -600,6 +600,7 @@ class TaskTransportTests(unittest.TestCase):
             ),
             patch("logbook_cli.document.safe_path", return_value=message_file),
             patch("logbook_cli.services.herdr_pickup.instruction_digest", return_value=body_digest),
+            patch("logbook_cli.services.herdr_pickup.new_wake", return_value=("random-marker", "marker-digest")),
             patch("logbook_cli.unified.writer", side_effect=lambda *a: nullcontext()),
             patch("logbook_cli.unified.publish_run") as publish,
             patch(
@@ -674,7 +675,7 @@ class TaskTransportTests(unittest.TestCase):
 
                     def submit(*args, before_mutation):
                         before_mutation()
-                        return {"receipt": {"id": "receipt"}}
+                        return {"receipt": {"id": "receipt", "echo": "random-marker"}} if bridge_delivery else {"receipt": {"id": "receipt"}}
 
                     host.side_effect = submit
 
@@ -704,11 +705,13 @@ class TaskTransportTests(unittest.TestCase):
                 elif expect_submission:
                     self.assertEqual(send().value["operation"]["outcome"], "submitted")
                     if bridge_delivery:
-                        self.assertEqual(host.call_args.args[4], "lb-herdr-bridge-ready")
+                        self.assertEqual(host.call_args.args[4], "random-marker")
                         message_file.read_text.assert_not_called()
                         operation = envelope["execution"]["operations"]["operation"]
                         self.assertEqual(operation["request"]["delivery"], "herdr_claim")
                         self.assertEqual(operation["request"]["message_digest"], body_digest)
+                        self.assertEqual(operation["herdr_pickup"]["wake_sha256"], "marker-digest")
+                        self.assertNotIn("random-marker", json.dumps(operation))
                     pinned = host.call_args.args[0]
                     self.assertEqual(
                         envelope["execution"].get("monitoring_dispatches"),

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from logbook_cli.adapters.codex_replies import (
     InvalidEvidenceType,
+    Reply,
     read_reply,
     read_task_result,
 )
@@ -310,3 +311,24 @@ class CodexReplyTests(TestCase):
         self.assertIsNone(check(start, user, self.message("assistant", altered), self.event(
             "task_complete", last_agent_message=altered,
         )))
+
+
+    def test_readiness_can_find_exact_later_completed_assistant_turn(self):
+        marker = "ready-for-grant"
+        rows = []
+        for turn, response in (("previous", "other"), ("current", marker)):
+            rows.extend([
+                self.event("task_started", turn_id=turn),
+                self.message("user", "readiness check", phase=None),
+                self.message("assistant", response),
+                self.event("task_complete", turn_id=turn, last_agent_message=response),
+            ])
+        self.lookup(*rows)
+        proof = read_reply(
+            self.session, self.cwd, "", None, self.time, journal_root=self.root,
+            decode_reply=lambda text, _, when: (
+                Reply("passed", when.isoformat(), "digest", "") if text == marker else None
+            ),
+            require_completed_turn=True, continue_after_no_match=True,
+        )
+        self.assertIsInstance(proof, Reply)
