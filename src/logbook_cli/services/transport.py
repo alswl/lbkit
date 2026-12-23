@@ -89,10 +89,17 @@ def verify_execution_skills(scope, binding, pinned, observation, ssh_target):
         return None
     from logbook_cli.services.task_coordination import recipient_reader
 
-    cwd, repository, names = scope
+    cwd, _, _ = scope
     read = recipient_reader(
         pinned, observation, cwd, binding["work_context"].get("cli_launcher"), ssh_target
     )
+    return verify_skills_with_reader(scope, read)
+
+
+def verify_skills_with_reader(scope, read):
+    if scope is None:
+        return None
+    cwd, repository, names = scope
     try:
         result = read("skill", "verify-execution", "--root", cwd, "--repository",
                       repository, "--json", "--", *names)
@@ -314,6 +321,8 @@ def task_send_guard(ex, task_id, operation_id, request, *, released=False):
 
 def delivery_started(ex, task_id, request, *, released=False):
     """Establish first action separately from transport and protect replay."""
+    from logbook_cli.services.herdr_pickup import revoked
+
     outcomes = {
         fact["operation_id"]: fact["outcome"]
         for fact in ex.get("facts", ())
@@ -325,7 +334,7 @@ def delivery_started(ex, task_id, request, *, released=False):
         if (
             execution.operation_task(op) != task_id
             or op["outcome"] != "submitted"
-            or prior.get("action") == "self-check"
+            or prior.get("action") == "self-check" or revoked(op)
         ):
             continue
         if op.get("provenance") == "takeover":
@@ -363,11 +372,13 @@ def send_task(
     expected_observation,
     message_file,
     dry_run=False,
+    *, message_sha256=None, bridge_delivery=False,
 ):
-    from logbook_cli import observation, unified
+    from logbook_cli import observation, state, unified
     from logbook_cli.document import safe_path
     from logbook_cli.repository import require_synced
     from logbook_cli.services.dependencies import effective
+    from logbook_cli.services.herdr_pickup import revoked
     from logbook_cli.services.readiness import require_ready
     from logbook_cli.services.run_ownership import require_coordinator, transport_fence
     from logbook_cli.services.task_coordination import native_binding
@@ -375,7 +386,21 @@ def send_task(
 
     records.single_line(operation_id, "operation_id")
     doc, task = require_synced(root, log, task_id)
-    message = safe_path(doc.root, message_file, field="--message-file").read_text()
+    source_path = safe_path(doc.root, message_file, field="--message-file")
+    if bridge_delivery:
+        from logbook_cli.services.herdr_pickup import (
+            instruction_digest,
+            new_wake,
+            redact_wake,
+        )
+
+        message, wake_digest = new_wake()
+        actual_digest = instruction_digest(doc.root, source_path)
+    else:
+        message = source_path.read_text()
+        actual_digest = hashlib.sha256(message.encode()).hexdigest()
+    if message_sha256 is not None and actual_digest != message_sha256:
+        raise LbError("authorized Task message content changed", EXIT_REFUSED)
     if not message.strip():
         raise LbError("send requires nonempty message", EXIT_REFUSED)
     with unified.writer(doc.root, doc.path, dry_run):
@@ -389,8 +414,20 @@ def send_task(
         binding = runtime.get("execution_bindings", {}).get(binding_id)
         if binding is None:
             raise LbError("Task binding not found", EXIT_REFUSED)
-        native = native_binding(binding)
-        if expected_session != native["session_id"]:
+        is_orca = binding.get("adapter", "herdr") == "orca"
+        native = None if is_orca else native_binding(binding)
+        if bridge_delivery and (is_orca or message_sha256 is None):
+            raise LbError("bridge delivery requires an authorized Herdr target and instruction digest", EXIT_REFUSED)
+        if is_orca:
+            from logbook_cli.services.orca_claim import MAX_INSTRUCTION_BYTES
+
+            original = state.read_regular(doc.root, source_path, limit=MAX_INSTRUCTION_BYTES)
+            if len(original) > MAX_INSTRUCTION_BYTES or not original.strip():
+                raise LbError("Orca instruction must be nonempty and within the size limit", EXIT_REFUSED)
+            message_digest = hashlib.sha256(original).hexdigest()
+        else:
+            message_digest = actual_digest
+        if expected_session != binding["session_id"]:
             raise LbError("expected session differs", EXIT_REFUSED)
         request = {
             "task_id": task_id,
@@ -399,8 +436,10 @@ def send_task(
             "recipient": binding["subject"]["subject_id"],
             "session_id": binding["session_id"],
             "binding_digest": unified.digest(binding),
-            "message_digest": hashlib.sha256(message.encode()).hexdigest(),
+            "message_digest": message_digest,
         }
+        if bridge_delivery:
+            request["delivery"] = "herdr_claim"
         previous = ex["operations"].get(operation_id)
         if previous is not None:
             if "release_id" in previous["request"]:
@@ -447,17 +486,29 @@ def send_task(
                         EXIT_REFUSED,
                     )
                 if any(
-                    op["outcome"] != "not_submitted"
+                    op["outcome"] != "not_submitted" and not revoked(op)
                     and op["request"].get("release_id") == release["id"]
                     and op["request"].get("binding_id") == binding_id
                     for op in ex["operations"].values()
                 ):
                     raise LbError("Task handoff is already pending on this binding", EXIT_REFUSED)
                 request["release_id"] = release["id"]
+        from logbook_cli.services.readiness import unsettled_herdr_pickup
+
+        if unsettled_herdr_pickup(ex, task_id):
+            raise LbError("Reconcile the existing Herdr bridge pickup before another send", EXIT_REFUSED)
         task_send_guard(ex, task_id, operation_id, request, released=released)
         first_start = not delivery_started(ex, task_id, request, released=released)
         if first_start:
             require_ready(doc, envelope, task_id, binding["subject"]["subject_id"])
+    if is_orca:
+        from logbook_cli.services import orca_delivery
+
+        return orca_delivery.send_notification(
+            doc, task_id, binding, operation_id, request, execution_token,
+            expected_observation, first_start, dry_run,
+            source_path.relative_to(doc.root).as_posix(),
+        )
     intent_saved = False
     index_path = None
     intent = {
@@ -467,6 +518,10 @@ def send_task(
         "receipt": None,
         "provenance": "adapter",
     }
+    if bridge_delivery:
+        intent["herdr_pickup"] = {
+            "source": source_path.relative_to(doc.root).as_posix(), "wake_sha256": wake_digest,
+        }
 
     def persist():
         nonlocal intent_saved, index_path
@@ -541,6 +596,8 @@ def send_task(
             dry_run,
             before_mutation=persist,
         )
+        if bridge_delivery:
+            result = redact_wake(result, message)
         if dry_run:
             return Result(result | {"record_saved": False, "verified_skills": verified_skills})
         if not intent_saved:

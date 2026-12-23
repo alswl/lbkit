@@ -2008,3 +2008,512 @@ The CLI never installs packages. HTML reads the local Mermaid bundle in
 strict mode. Terminal rendering checks each Stage separately. Inspect JSON
 `stage_outcomes`, terminal labels or browser Stage outcomes for fallback.
 The original evidence remains readable if a renderer is unavailable.
+
+### Local Orca Task binding and inspection
+
+Configure the absolute executable path with `settings.runtime.orca.cli_command`
+or override it for each local entry point using `ORCA_CLI_COMMAND`. Supply the
+path as a single value without arguments. If neither is set, lb resolves
+`orca` on PATH. Resolve an explicit Orca
+native session in the intended local worktree:
+
+```sh
+ORCA_CLI_COMMAND=/absolute/orca lb agent orca find --session-id orca_session_id:SESSION \
+  --worktree-id WORKTREE_ID --working-directory /absolute/worktree --json
+```
+
+Use the native session ID and worktree ID reported by Orca. The command checks
+the worktree path and instance, runtime identity, and unique session placement.
+For a terminal it also checks the live terminal associated with that placement
+and prints its separate delivery handle. For chat the address is the native
+session ID. The worktree's display name and folder or git classification do
+not determine its identity.
+
+To record a Task binding, include the returned `adapter`, `machine`,
+`session_id`, `runtime_locator` and `work_context` in the existing
+`bind-execution` input, along with `id`, `assignment_revision`, `input_ref`,
+`basis` and `observed_at`. Provide the intended repository ref and verified
+`cli_launcher` in `work_context` where applicable. Use the current execution
+version:
+
+```sh
+ORCA_CLI_COMMAND=/absolute/orca lb task bind-execution LOG TASK_ID --input-file BINDING_FILE \
+  --expect-execution-version TOKEN --json
+ORCA_CLI_COMMAND=/absolute/orca lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json
+```
+
+The coordinator's binding write checks the live target and rejects a second
+current Task binding for the same Orca session in that Run. For a new binding
+it also reserves session ownership in the local operator's private registry,
+serialized across Runs. Transfer requires a readable original Run with no
+current binding for that session. Re-submit bindings recorded before the
+registry was introduced to enroll them before cross-Run use. Inspection refuses
+changed runtime, worktree instance or recipient address. Confirm a replacement
+binding through the existing authorization flow after an identity change.
+
+### Orca notification transport
+
+For a verified Orca binding, the existing Task send command accepts the
+`observation_token` from `lb task agent inspect` as its expected observation:
+
+```sh
+lb task agent send LOG TASK_ID --binding-id BINDING_ID --operation-id OPERATION_ID \
+  --expect-execution-version TOKEN --expected-session orca_session_id:SESSION \
+  --expected-observation OBSERVATION_TOKEN --message-file MESSAGE_FILE --json
+lb agent wait --log LOG --operation-id OPERATION_ID --expect-version EXECUTION_TOKEN \
+  --timeout 10 --json
+```
+
+Use the same `ORCA_CLI_COMMAND` setting as for discovery. The existing
+coordinator and execution checks apply. lb saves the Run intent before
+starting a short-lived Orca terminal on the exact worktree. Its shell invokes
+official `orchestration send --type dispatch` using its own ambient sender
+identity. The notification contains a random correlation value and a fixed
+subject. The task file contents remain local and the Run stores their digest.
+The correlation value grants no access to that file. The dedicated sender
+uses the official worktree identity selector. From inside its own shell,
+it rechecks the launch receipt, runtime, workspace instance, and the
+recipient's live native identity and unique placement before invoking send.
+These readbacks and native mail are separate calls. A runtime change between
+the last check and enqueue can still deliver the inert notice to a reused
+address. The native CLI provides no conditional enqueue on a session
+incarnation. Body access and pickup are protected by the separate Run
+transaction and its fresh native session verification.
+
+The operation wait uses the current execution token in this mode. It reads
+the private receipt captured by the original sender shell and can recover a
+submitted receipt after interruption. `submitted` means Orca accepted the
+notification. It supplies no evidence of pickup, turn execution or completion.
+When the evidence is missing, the operation remains unknown, and retrying
+cannot create a second delivery. The receiver's mailbox is untouched by wait.
+
+Existing Herdr sends and managed monitoring use their original paths.
+
+For an Orca operation, `lb agent wait --log LOG --operation-id OPERATION_ID
+--expect-version EXECUTION_TOKEN --timeout SECONDS --business started --json`
+waits for a recorded business event. Use `--business result` to wait past
+pickup for a result. The execution token is checked on entry. While waiting,
+lb follows the original immutable request and checks that its binding still
+grants access. Ordinary polling is read-only. If a durable receipt for an
+unknown operation appears, lb briefly takes the Run writer and revalidates
+the receipt's operation and coordinator authority before saving it.
+Expiry returns the last observed state without promoting a
+transport receipt to pickup or completion.
+
+### Receive an Orca Task in its assigned session
+
+The dispatch notice contains `lb-orca-notice NOTICE` and startup guidance.
+Use the Logbook and coordinator scope already assigned to this seat.
+Read the notification in the receiving agent's own Orca context and use its
+original Orca message ID. A forwarded notice has a different message ID.
+Never consume another session's inbox.
+
+Run these commands from the bound worktree directory, with the same
+`ORCA_CLI_COMMAND` and control root as the sender. In each preparation pass,
+lb picks the nearest matching native agent process in the calling
+process's Darwin ancestry and stops at that ancestor. Result preparation reuses that process.
+The kernel verifies the ancestor's birth time, account, session and terminal
+identity across calls. The tool command itself can have a different process
+session or lack a controlling terminal. A supplied ambient Orca terminal
+handle must match the binding. If automatic selection is ambiguous, start
+with `ps -o pid=,ppid=,comm= -p "$$"` and follow PPIDs with
+`ps -o pid=,ppid=,comm= -p PID`. Pass `--anchor-pid PID` only for the
+persistent native agent ancestor. Keep it alive across both turns.
+
+```sh
+lb agent orca claim-context LOG --notice NOTICE --message-id MESSAGE_ID --json
+lb agent orca claim-prepare LOG --notice NOTICE --message-id MESSAGE_ID \
+  --expect-execution-version TOKEN --json
+```
+
+Emit the returned `assistant_reply` exactly as visible assistant text in
+the original Orca conversation and end that turn. Do not put it only in a
+tool output or ask a different session to echo it. Preparation schedules a
+local observer for up to 180 seconds. After verifying the completed reply
+in the original transcript, it uses a dedicated Orca shell to wake that
+same bound seat with a fixed continuation notice. Resume in the same
+execution context and use the current token from `claim-context` if
+necessary. An operator message is unnecessary for a successful wake.
+
+```sh
+lb agent orca claim LOG --notice NOTICE --message-id MESSAGE_ID \
+  --challenge CHALLENGE --expect-execution-version TOKEN --json
+```
+
+`claim-context` waits up to 30 seconds by default for the same notice's
+original message receipt to appear in the Run. Use `--timeout 0` for an
+immediate read. A native notification can arrive before the receipt
+publisher finishes. If publication was interrupted, the coordinator runs
+`lb agent wait --log LOG --operation-id OPERATION_ID --expect-version CURRENT_TOKEN --timeout 30 --json`
+to reconcile the original sender receipt. An absent receipt remains unknown.
+Neither side sends the notice again.
+
+Only a successful claim returns the instruction and records `started`.
+Preparation stores a private challenge digest and transcript prefix, with
+no change to the Run's claim state. The claim checks the immutable
+notice, original message, binding, assignment, owner, process anchor and
+original instruction bytes under the Run writer. A repeated claim cannot start the operation again. If pickup committed and
+its response was lost, fetch a fresh token and explicitly recover the
+same response from the original process context:
+
+```sh
+lb agent orca claim-recover LOG --notice NOTICE --message-id MESSAGE_ID \
+  --challenge CHALLENGE --expect-execution-version CURRENT_TOKEN --json
+```
+
+Recovery reports `recovered: true`, writes no new fact and leaves the
+operation ID intact. Resume that operation where it stopped. Do not repeat
+work that already ran. Recovery refuses a changed binding, challenge,
+instruction, peer or completed operation. A reopened hard dependency also
+blocks recovery. The launch bootstrap takes the recovery branch when the
+same operation shows `started` and its instruction response was lost. Assign, unassign, rebind and
+release all refuse while that Task's operation is unsettled.
+
+After following that instruction, save the result as a file in the
+authorized repository. Prepare and record it using the same notice and
+persistent ancestor:
+
+```sh
+lb agent orca result-prepare LOG --notice NOTICE --message-id MESSAGE_ID \
+  --result-file RESULT_FILE \
+  --expect-execution-version TOKEN --json
+# Emit assistant_reply exactly in the original conversation, then end that turn.
+lb agent orca result LOG --notice NOTICE --message-id MESSAGE_ID \
+  --challenge RESULT_CHALLENGE --result-file RESULT_FILE \
+  --expect-execution-version TOKEN --json
+```
+
+Result preparation schedules the same automatic continuation for the
+result phase. Each phase records its wake intent before the native send.
+An uncertain wake is retained and is never sent again automatically.
+Wake notices contain no instruction, result, challenge, or Logbook path.
+The notification and both wake shells replace their startup shell, atomically
+save the transport response and exit. Receipts report `sender_cleanup` from
+Orca readback. Business wait exposes the per-phase `resume_cleanup` that has
+been recorded. `resume_receipts` shows `unknown` or the original submitted
+receipt recovered read-only, even if the post-send summary was interrupted.
+`absent` means the sender handle no longer appears in a
+complete inventory of the matching runtime. `retained`, `identity_changed`
+and `unverified` require inspection. lb issues no force-close against these
+handles.
+
+The result uses a new challenge and binds the exact result bytes by digest.
+Orca returns up to its newest 100 transcript entries. A complete
+conversation must strictly extend its earlier verified prefix. A limited
+window must retain a unique, contiguous overlap between the saved suffix
+and the new window's beginning, with at least two distinct entries. Older
+rows can fall out before that overlap. Missing or ambiguous overlap refuses
+the challenge. During preparation in a working turn, lb pins the prefix through
+its latest user entry so unfinished tool output can settle. lb recognizes one exact new assistant message and rejects tool
+entries, user input, duplicates and rewritten or limited snapshots. When a
+new turn is already working, a later user entry must show that the
+assistant reply belongs to earlier history. The index is a position in a
+verified snapshot and carries no native turn-ID semantics.
+
+This protocol trusts the local operator, the official Orca service and the
+integrity of local Run, transcript and challenge state. It distinguishes
+unrelated processes using kernel ancestry, even if they know the notice or
+copy environment values. A process with arbitrary write access as the
+operator can modify local authority state or impersonate that operator.
+That adversary requires OS-level separation and a broker outside its write
+authority. Keep local state and seat processes within the existing host
+protection boundary. Receipt and business wait do not inspect recipient
+inboxes.
+
+### Configured local Orca launch and control release
+
+An available entry in `lbkit.yaml` can opt in to Orca launch through an
+`orca` mapping. For example, add the following mapping inside the selected
+`agents` entry, using values supported by the selected Orca installation.
+
+```yaml
+orca:
+  agent_id: codex
+  model: example-model
+  effort: high
+  surface: terminal
+```
+
+All four values are explicit. The regular launcher, its arguments, and the
+agent's regular model keep their existing meaning. Orca launch never resolves
+a shell function into a native agent ID. The optional mapping is compatible
+with the existing `0.2.0` configuration. Existing settings require no edit
+to keep using the Herdr commands.
+
+Set `ORCA_CLI_COMMAND` in the invoking process if the official executable is
+outside PATH. Use the exact worktree ID and its absolute working directory.
+Launch validates that the mapped ID is registered in that workspace. For an
+active, synchronized Run with the current execution token and authorized
+coordinator, use:
+
+```sh
+lb agent orca launch LOG --agent WORKER --worktree-id WORKTREE_ID \
+  --working-directory /absolute/worktree --operation-id LAUNCH_ID \
+  --expect-execution-version TOKEN --dry-run --json
+lb agent orca launch LOG --agent WORKER --worktree-id WORKTREE_ID \
+  --working-directory /absolute/worktree --operation-id LAUNCH_ID \
+  --expect-execution-version TOKEN --json
+lb agent orca launch-status LOG --operation-id LAUNCH_ID --json
+```
+
+Launch records intent before invoking Orca. The default native launch prompt
+contains the assigned Logbook, control root, working directory and the exact
+absolute lb and Orca commands. It includes no Task instructions. The receiver
+first emits exactly `lb-orca-ready` and ends the launch turn. Its bootstrap
+defines one own-inbox check on each mail wake and the full prepare, reply,
+claim and result sequence. No separate bootstrap message is needed.
+
+The launch receipt records the returned address, surface and prompt outcome.
+Wait for the exact visible assistant readiness marker before the first
+dispatch. Confirm it in the bound session using
+`orca agent read orca_session_id:SESSION --limit 100 --environment local --json`
+with the configured Orca executable. Use `launch.request.cli_launcher` as
+the local lb launcher when preparing the Task binding. A
+`bootstrap_unverified` status retains the created address for inspection. Use an independently observed native session
+ID with `lb agent orca find` before binding it. A surface fallback is reported
+as `surface_mismatch`. An unknown launch blocks fresh launches in the same
+worktree within that Run. Only if `launch-status` records an official
+`native_operation_id`, repeat the original lb launch command with the current
+token and `--retry-launch`. lb forwards the recorded ID using Orca's
+`--retry-launch`. When the ID is unavailable, inspect the owning workspace
+and retain the unknown state.
+
+Once the Task's operations on that binding are settled, use
+`lb agent orca release LOG TASK_ID --binding-id BINDING_ID
+--expect-execution-version TOKEN --json` to release its current lb control.
+This checks the cross-Run reservation and live native binding and keeps the
+historical binding. An unknown delivery or a pending business outcome blocks
+release. The command leaves the native Orca session open. The available
+terminal close interface does not take an expected session or incarnation.
+
+Orca discovery and configured lifecycle commands require no Herdr service
+for a Run without an existing Herdr coordinator identity. An existing
+Herdr-owned Run continues to require its authorized native coordinator.
+For a Herdr target, inspect the existing Task binding with
+`lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json`, then use
+the regular guarded send on that binding from the authorized controller:
+```sh
+lb task agent send LOG TASK_ID --binding-id BINDING_ID --operation-id OP \
+  --expect-execution-version TOKEN --expected-session SESSION \
+  --expected-observation OBSERVATION_TOKEN --message-file FILE --json
+```
+An Orca-origin operator can use this Herdr transport on a Run where it already
+has authority. This release does not delegate or impersonate a Herdr
+coordinator from an Orca process.
+
+### Authorize one Orca-to-Herdr operation
+
+Direct Herdr calls still require the managed Herdr caller. A local macOS
+operator can open a temporary bridge from a live authorized Herdr
+coordinator on the target's server. The bridge listens on a private Unix
+socket. It grants one inert wake with protected pickup of fixed instruction
+bytes, plus scoped inspection and observation. The only native Herdr prompt
+is a fresh opaque random correlation value. It contains no task text,
+path, operation ID, or authority. lb stores only its digest and redacts
+any echo from the local transport receipt. It accepts no client-supplied target, file path,
+command, execution token or operation ID.
+
+First, use the regular managed Herdr provisioning path when a seat is
+needed. The coordinator can resolve the exact pane on that server with
+`lb agent herdr find --pane-id PANE_ID --json`. The command never selects
+by display name. Record the Herdr binding through `lb task bind-execution`.
+Prepare the exact local Herdr Codex target before sending. In its existing
+native session, provide a setup instruction with the approved absolute lb
+launcher, working directory, Logbook, Task and operation ID. Ask it to
+finish setup with a visible assistant readiness reply. Tell it to run the pickup command below when it receives an opaque bridge
+wake, then end the setup turn with a single exact readiness phrase, such as
+`lb-herdr-ready-example`. The initial setup contains no task body.
+The managed coordinator can verify that completed assistant reply directly
+from the native journal, even when terminal screen output is unavailable:
+
+```sh
+lb agent herdr bridge-ready LOG TASK_ID --binding-id BINDING_ID \
+  --ready-text lb-herdr-ready-example --json
+```
+
+Use a fresh agreed phrase for each setup. A user or tool echo does not
+establish readiness. Bridge send refuses upfront
+unless the live target is Codex and its session journal already contains
+a verifiable completed native turn.
+
+The Orca caller must be a live native agent whose original conversation and
+persistent process can prove the challenge. Use the complete descriptor
+from `lb agent orca find` as `orca_caller` in the grant file. An ordinary
+Orca shell without that native agent identity cannot authorize a bridge.
+
+In the managed Herdr coordinator seat, put the following JSON in a file
+inside the control root. Replace the descriptor with the complete find
+object, including its work context and runtime locator.
+
+```json
+{
+  "orca_caller": {},
+  "operation_id": "reverse-operation",
+  "message_file": "messages/reverse-task.md"
+}
+```
+
+```sh
+lb agent herdr bridge-serve LOG TASK_ID --binding-id BINDING_ID \
+  --input-file GRANT_FILE --expect-execution-version TOKEN --lifetime 300
+```
+
+The foreground command prints a JSON object containing the socket path
+and `grant_id`. The original Herdr opener can read back the continuation
+after a lost response using
+`lb agent herdr bridge-receipt --grant-id GRANT_ID --json`. The receipt
+files live in the operator's private authority and survive listener exit.
+A missing receipt after the intent returns `unknown` and does not resend.
+The expiry limits new request admission. A request admitted before the
+deadline can finish its existing operation. The operator can stop it with
+interrupt. Keep the coordinator and authorized Orca processes alive.
+Configure the absolute local Orca executable for the Herdr-side command with
+`settings.runtime.orca.cli_command` or `ORCA_CLI_COMMAND`.
+
+After opening the grant, deliver its printed socket path once to the
+approved native Orca agent in an ordinary operator message. Give the agent
+the absolute lb executable and the commands below. Its first action is
+`prepare`; the message only identifies the endpoint and workflow. The
+endpoint alone grants no execution permission. This is an explicit operator
+handoff, with no test-supplied identity or transcript reply.
+
+From the approved Orca agent, run:
+
+```sh
+lb agent orca herdr-bridge SOCKET prepare --json
+# Emit assistant_reply exactly in the authorized Orca conversation, then end the turn.
+lb agent orca herdr-bridge SOCKET authorize --challenge CHALLENGE --json
+lb agent orca herdr-bridge SOCKET inspect --json
+lb agent orca herdr-bridge SOCKET send --json
+lb agent orca herdr-bridge SOCKET wait --json
+lb agent orca herdr-bridge SOCKET status --json
+lb agent orca herdr-bridge SOCKET stop --json
+```
+
+After the agent emits the exact assistant reply and ends that turn, the
+bridge verifies the completed response in the same native transcript and
+automatically sends one fixed Orca continuation notice from a dedicated
+sender. The continuation carries neither the challenge nor the socket path.
+The agent uses its original context to authorize and proceed. No operator
+message is needed after preparation. A lost or uncertain continuation
+remains unknown and is never re-sent.
+
+The bridge checks the local socket peer's kernel ancestry and process birth,
+the original native transcript and live binding. Each request revalidates
+the managed Herdr opener, the Run coordinator term and the current Task
+binding. A per-session lock excludes another bridge to the same native
+Herdr session while this bridge is active, including from another Run.
+Herdr send uses its existing guards, operation journal and replay rules.
+The binding stays fenced until pickup and attributable result are settled,
+including across bridge lifetimes. Ordinary Herdr Task sends retain their
+existing delivery behavior.
+If a connection fails during send, inspect the original operation and
+follow its recovery state.
+
+Bridge wait polls short read-only status requests for about eight seconds
+per call. It does not hold a Run writer or Captain admission lock between
+samples. It returns facts for the operation and new result references
+attributed to the binding after an observed start. `resume_state` reports
+`pending`, `unknown`, or `submitted`.
+
+#### Pick up and finish in the original Herdr turn
+
+On the opaque wake, the target runs the preconfigured command from its bound
+working directory:
+
+```sh
+lb agent herdr bridge-pickup LOG TASK_ID --operation-id OPERATION_ID --json
+```
+
+lb checks the live Herdr caller and kernel process ancestry, current
+assignment, binding, Run policies and active native Codex wake turn. It
+rechecks the matching wake digest and current turn under the Run writer. It
+commits pickup before returning the pinned body. If that response is lost,
+use the same command with `--recover` while still in the same active turn
+and process context. Recovery returns identical bytes and writes no new
+start fact. A different session, replaced assignment, changed body, or
+unrelated turn cannot recover it. Unknown wake delivery requires
+reconciliation without another send.
+
+A managed coordinator may permanently revoke a submitted wake that has
+never been picked up:
+
+```sh
+lb agent herdr bridge-revoke LOG TASK_ID --operation-id OPERATION_ID \
+  --expect-execution-version TOKEN --basis 'Authorized cancellation' --json
+```
+
+Revocation retains the receipt and records actor, time and basis. It shares
+the Run writer with first pickup. If pickup won, revocation refuses. If
+revocation won, the original wake and any replay can never release the body.
+A revoked operation permits subsequent authorized binding or dispatch work
+and does not make its original operation ID reusable. Outstanding
+uncorrelated historical wakes must be revoked before resubmission under a
+new operation ID. Previously started records retain their original proof
+requirements.
+
+After pickup, execute the instruction and save the result in the approved
+root. End the **same native turn** with an assistant JSON object containing
+the operation ID and the SHA-256 digest of the result bytes. The coordinator
+still verifies the artifact and records its result provenance using the
+managed completion event. The protected pickup already recorded `started`;
+do not record a separate manual start fact for this operation.
+
+In the managed Herdr coordinator, verify the exact live binding with
+`lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json`.
+Configure the exact binding as a [managed monitoring target](#agent-wait-and-event-handling)
+before sending. Use the token from `lb agent monitoring context LOG --json`
+with `lb agent monitoring configure` and refresh it before running
+`lb agent wait --log LOG --timeout SECONDS --expect-version MONITOR_TOKEN --json`.
+Use attributable recipient evidence to verify that the original operation
+actually began. A transport
+receipt or an idle transition alone does not establish pickup. Confirm the pickup fact using
+`lb log execution context LOG --json`. The native recipient's committed
+pickup supplies the start fact for this mode.
+
+```sh
+lb task artifact LOG --stage STAGE --task TASK_TEXT --artifact RESULT_REF --json
+lb log sync-state LOG --json
+lb log execution context LOG --json
+lb task result-source LOG TASK_ID --input-file RESULT_JSON \
+  --expect-execution-version CURRENT_TOKEN --json
+```
+
+Register an artifact only after verifying its contents and provenance.
+For operation-attributed results from a local Codex target, include the
+unique operation ID in the approved message and ask the recipient to write
+the result file, compute its SHA-256, and end the same native turn with
+exactly one assistant JSON object containing `operation_id` and
+`result_sha256`. For example:
+
+```json
+{"operation_id":"reverse-operation","result_sha256":"SHA256_OF_RESULT_BYTES"}
+```
+
+Use the actual lowercase hex digest. Write only the JSON object in the final
+assistant reply. The file reference must resolve inside the control root.
+lb reads the existing local Codex session journal and requires that reply
+from a successfully completed turn that both received the exact inert wake and
+performed native pickup. Other Task send modes retain their original
+prompt and evidence behavior. A coordinator-supplied event and consecutive Herdr sequence alone
+cannot prove this. Legacy result-source commands without an operation keep
+their existing behavior.
+RESULT_JSON contains the recorded artifact reference, current assignment
+revision, original operation ID, and the saved managed Event ID. Select the
+`settled` Event with a native completion position contiguous with the send
+baseline. If the event was recorded before the send receipt appeared, use
+that original Event ID. lb compares its stored position with the original
+operation receipt and suppresses a duplicate settled notification. A gap,
+another operation's event, or an idle state without native completion
+cannot establish result provenance.
+
+```json
+{"ref":"RESULT_REF","source":{"binding_id":"BINDING_ID","operation_id":"reverse-operation","assignment_revision":1,"event_id":"MANAGED_EVENT_ID"},"observed_at":"2000-01-01T00:00:00Z"}
+```
+
+Use the actual observation time. Once this record is visible, the Orca
+caller's bridge wait returns only the result explicitly attributed to that
+operation and assignment. Historical binding-only provenance remains readable
+and writable through the existing format, with no bridge completion credit.
+Provisioning and physical cleanup remain managed coordinator operations
+outside the grant.

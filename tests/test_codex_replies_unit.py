@@ -6,7 +6,12 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from logbook_cli.adapters.codex_replies import InvalidEvidenceType, read_reply
+from logbook_cli.adapters.codex_replies import (
+    InvalidEvidenceType,
+    Reply,
+    read_reply,
+    read_task_result,
+)
 from logbook_cli.document import LbError
 
 
@@ -275,3 +280,55 @@ class CodexReplyTests(TestCase):
                 journal_root=self.root,
             )
         self.assertIsNone(self.lookup())
+
+
+    def test_operation_result_requires_matching_prompt_result_and_terminal_turn(self):
+        digest = hashlib.sha256(b"result bytes").hexdigest()
+        result = json.dumps({"operation_id": "op", "result_sha256": digest})
+        reply = self.message("assistant", result)
+        complete = self.event("task_complete", last_agent_message=result)
+        user = self.message("user", self.prompt, phase=None)
+        start = self.event("task_started")
+
+        def check(*rows, expected_turn=None):
+            self.journal.write_text("".join(
+                json.dumps(row) + "\n" for row in (self.session_meta, *rows)
+            ))
+            return read_task_result(
+                self.session, self.cwd, "op", hashlib.sha256(self.prompt.encode()).hexdigest(),
+                self.time, digest, journal_root=self.root, expected_turn=expected_turn,
+            )
+
+        self.assertEqual(check(start, user, reply, complete, expected_turn="turn-example").evidence, digest)
+        self.assertIsNone(check(start, user, reply, complete, expected_turn="different-turn"))
+        self.assertIsNone(check(start, user, reply))
+        self.assertIsNone(check(start, self.message("user", "different prompt"), reply, complete))
+        self.assertIsNone(check(start, user, self.message("user", result), complete))
+        self.assertIsNone(check(start, user, reply, self.event(
+            "task_complete", turn_id="other", last_agent_message=result,
+        )))
+        altered = json.dumps({"operation_id": "op", "result_sha256": "different"})
+        self.assertIsNone(check(start, user, self.message("assistant", altered), self.event(
+            "task_complete", last_agent_message=altered,
+        )))
+
+
+    def test_readiness_can_find_exact_later_completed_assistant_turn(self):
+        marker = "ready-for-grant"
+        rows = []
+        for turn, response in (("previous", "other"), ("current", marker)):
+            rows.extend([
+                self.event("task_started", turn_id=turn),
+                self.message("user", "readiness check", phase=None),
+                self.message("assistant", response),
+                self.event("task_complete", turn_id=turn, last_agent_message=response),
+            ])
+        self.lookup(*rows)
+        proof = read_reply(
+            self.session, self.cwd, "", None, self.time, journal_root=self.root,
+            decode_reply=lambda text, _, when: (
+                Reply("passed", when.isoformat(), "digest", "") if text == marker else None
+            ),
+            require_completed_turn=True, continue_after_no_match=True,
+        )
+        self.assertIsInstance(proof, Reply)

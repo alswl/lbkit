@@ -150,6 +150,7 @@ READ_ONLY = frozenset(
         "task execution-check",
         "task authority-challenge",
         "task agent inspect",
+        "agent orca claim-context",
         "task next",
         "skill list",
         "skill show",
@@ -158,7 +159,10 @@ READ_ONLY = frozenset(
         "skill verify-execution",
     }
 )
-HOST_MEDIATED = frozenset({"host launch", "host request"})
+HOST_MEDIATED = frozenset({
+    "host launch", "host request",
+    "agent herdr bridge-serve", "agent orca herdr-bridge",
+})
 
 
 def protect(callback, *, track_delivery=False):
