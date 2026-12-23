@@ -147,18 +147,32 @@ def persisted_receipt(notice):
         raise LbError("Orca notification outcome unknown; do not resend", EXIT_REFUSED) from exc
 
 
+def read_resume_receipt(directory, notice):
+    """Read back a receipt without changing state or attempting another send."""
+    try:
+        origin = json.loads(captain_handoff.trusted_file(directory / "origin"))
+        return {"state": "submitted", "receipt": orca.notification_receipt(notice, directory, origin)}
+    except (KeyError, LbError, OSError, TypeError, ValueError):
+        return {"state": "unknown"}
+
+
+def resume_receipts(notice):
+    try:
+        directory = receipt_dir(notice)
+    except (LbError, OSError):
+        return {}
+    return {
+        phase: read_resume_receipt(directory / ("resume-" + phase), notice)
+        for phase in ("started", "result")
+        if (directory / ("resume-" + phase)).is_dir()
+    }
+
+
 def resume_cleanup(notice):
-    observed = {}
-    for phase in ("started", "result"):
-        try:
-            directory = receipt_dir(notice) / ("resume-" + phase)
-            if not directory.is_dir():
-                continue
-            record = json.loads(captain_handoff.trusted_file(directory / "submitted"))
-            observed[phase] = record["sender_cleanup"]
-        except (KeyError, LbError, OSError, TypeError, ValueError):
-            observed[phase] = "unverified"
-    return observed
+    return {
+        phase: value.get("receipt", {}).get("sender_cleanup", "unverified")
+        for phase, value in resume_receipts(notice).items()
+    }
 
 
 def wait_notification(root, log, operation_id, token, timeout, dry_run, *, business=None):
@@ -203,6 +217,7 @@ def wait_notification(root, log, operation_id, token, timeout, dry_run, *, busin
             "operation": operation, "version_token": current_token,
             "business_status": outcome, "dry_run": dry_run,
             "resume_cleanup": resume_cleanup(operation["notification"]["notice"]),
+            "resume_receipts": resume_receipts(operation["notification"]["notice"]),
         }
         if (
             dry_run or outcome in {"result", "not_submitted", "binding_revoked"}

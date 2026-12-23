@@ -158,6 +158,12 @@ def observe(context, observation, *, dispatch=None):
                 "observed_at": observation.get("observed_at"),
             }
         )
+        if (
+            kind == "settled" and dispatch_event and completion and dispatch["baseline"] is not None
+            and 1 <= position["state_change_seq"] - dispatch["baseline"]["state_change_seq"] <= 2
+        ):
+            events[-1]["operation_id"] = operation_id
+            events[-1]["native_completion"] = position
         if kind == "needs_input" and observation.get("question") is not None:
             events[-1]["question"] = copy.deepcopy(observation["question"])
         result["reported"] = kind

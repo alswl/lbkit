@@ -3,6 +3,8 @@
 import json
 import os
 import subprocess
+import sys
+import time
 from pathlib import Path, PurePosixPath
 
 from logbook_cli import configuration, records
@@ -201,7 +203,62 @@ def worktree_selector(executable, binding):
     raise LbError("Orca worktree has no verified exact CLI selector", EXIT_REFUSED)
 
 
-def notification_command(executable, address, notice, output, sender, *, resume=False):
+def notification_selector(executable, binding):
+    original = worktree_selector(executable, binding)
+    runtime, result = request(executable, "worktree", "show", "--worktree", original)
+    row = result.get("worktree", {})
+    identity_key = (row.get("identity") or {}).get("key")
+    if runtime != binding["runtime_locator"]["runtime_id"] or not isinstance(identity_key, str) or not identity_key:
+        raise LbError("Orca worktree has no official identity selector", EXIT_REFUSED)
+    selector = "identity:" + identity_key
+    verify_selector(executable, binding, selector)
+    return selector
+
+
+def verify_selector(executable, binding, selector):
+    runtime, result = request(executable, "worktree", "show", "--worktree", selector)
+    row = result.get("worktree", {})
+    locator = binding["runtime_locator"]
+    if (
+        runtime != locator["runtime_id"]
+        or row.get("id") != locator["worktree_id"]
+        or row.get("instanceId") != locator["worktree_instance_id"]
+        or row.get("path") != binding["work_context"]["working_directory"]
+    ):
+        raise LbError("Orca notification workspace instance changed", EXIT_REFUSED)
+
+
+def sender_preflight(executable, binding, selector, origin_path):
+    """Verify from the actual sender shell, immediately before inert mail."""
+    from logbook_cli.services.captain_handoff import trusted_file
+
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            origin = json.loads(trusted_file(Path(origin_path)))
+            break
+        except FileNotFoundError:
+            if time.monotonic() >= deadline:
+                raise LbError("Orca sender creation was not recorded", EXIT_REFUSED)
+            time.sleep(0.05)
+    handle = os.environ.get("ORCA_TERMINAL_HANDLE")
+    expected_runtime = binding["runtime_locator"]["runtime_id"]
+    if not handle or handle != origin.get("sender_handle") or origin.get("runtime_id") != expected_runtime:
+        raise LbError("Orca sender is outside its original launch", EXIT_REFUSED)
+    runtime, result = request(executable, "terminal", "show", "--terminal", handle)
+    terminal = result.get("terminal", {})
+    actual = terminal_identity(terminal, binding)
+    if (
+        runtime != expected_runtime or terminal.get("handle") != handle
+        or actual is None or terminal.get("connected") is not True
+        or (origin.get("terminal_identity") is not None and origin["terminal_identity"] != actual)
+    ):
+        raise LbError("Orca sender terminal placement changed", EXIT_REFUSED)
+    verify_selector(executable, binding, selector)
+    inspect(binding, executable)
+
+
+def notification_command(executable, address, notice, output, sender, *, resume=False, guard=None):
     """Construct shell startup code with no work content or caller override."""
     import shlex
 
@@ -229,10 +286,23 @@ def notification_command(executable, address, notice, output, sender, *, resume=
         "--body", body, "--json", "--full",
     ]
     pending = shlex.quote(str(output) + ".pending")
+    checked = ""
+    if guard is not None:
+        binding, selector, origin = guard
+        source = Path(__file__).resolve().parents[2]
+        entry = (
+            "import json,sys; sys.path.insert(0,sys.argv[1]); "
+            "from logbook_cli.adapters.orca import sender_preflight; "
+            "sender_preflight(sys.argv[2],json.loads(sys.argv[3]),sys.argv[4],sys.argv[5])"
+        )
+        checked = shlex.join([
+            sys.executable, "-I", "-B", "-c", entry, str(source), executable,
+            json.dumps(binding, separators=(",", ":")), selector, str(origin),
+        ]) + " || exit 1; "
     shell = (
         'test -n "$ORCA_TERMINAL_HANDLE" || exit 1; '
         f'printf "%s" "$ORCA_TERMINAL_HANDLE" > {shlex.quote(str(sender))} || exit 1; '
-        f'{shlex.join(argv)} > {pending}; status=$?; '
+        f'{checked}{shlex.join(argv)} > {pending}; status=$?; '
         f'/bin/mv -f {pending} {shlex.quote(str(output))} || exit 1; '
         'exit "$status"'
     )
@@ -241,13 +311,17 @@ def notification_command(executable, address, notice, output, sender, *, resume=
 
 def notification(executable, binding, notice, directory, record_sender, *, resume=False):
     """Use a dedicated Orca shell and retain its original send receipt."""
-    selector = worktree_selector(executable, binding)
+    selector = notification_selector(executable, binding)
     output, sender = directory / "receipt", directory / "sender"
+    target = {
+        key: binding[key] for key in ("adapter", "machine", "session_id", "runtime_locator")
+    }
+    target["work_context"] = {"working_directory": binding["work_context"]["working_directory"]}
     runtime, result = request(
         executable, "terminal", "create", "--worktree", selector, "--command",
         notification_command(
             executable, binding["runtime_locator"]["recipient"]["address"],
-            notice, output, sender, resume=resume,
+            notice, output, sender, resume=resume, guard=(target, selector, directory / "origin"),
         ),
     )
     terminal = result.get("terminal")

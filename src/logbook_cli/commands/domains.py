@@ -569,6 +569,15 @@ def herdr_bridge_serve(root, log, task_id, input_file, execution_token, binding_
     herdr_bridge.serve(bridge, lifetime, lambda value: click.echo(json.dumps(value)))
 
 
+@herdr_agent.command("bridge-receipt")
+@options(click.option("--grant-id", required=True), JSON)
+def herdr_bridge_receipt(grant_id, json):
+    """Read the original continuation receipt without sending again."""
+    from logbook_cli.services import herdr_bridge
+
+    finish(Result(herdr_bridge.resume_status(grant_id)), json)
+
+
 @orca_agent.command("herdr-bridge")
 @options(
     click.argument("endpoint"),
@@ -612,6 +621,10 @@ def register_orca_lifecycle():
     route(
         orca_agent, "claim", orca_claim.receive, LOG, *notice_options(),
         EXECUTION_TOKEN, click.option("--challenge", required=True), result_file=None,
+    )
+    route(
+        orca_agent, "claim-recover", orca_claim.recover, LOG, *notice_options(),
+        EXECUTION_TOKEN, click.option("--challenge", required=True),
     )
     route(
         orca_agent, "result-prepare", orca_claim.prepare, LOG, *notice_options(),

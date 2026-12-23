@@ -2070,7 +2070,15 @@ starting a short-lived Orca terminal on the exact worktree. Its shell invokes
 official `orchestration send --type dispatch` using its own ambient sender
 identity. The notification contains a random correlation value and a fixed
 subject. The task file contents remain local and the Run stores their digest.
-The correlation value grants no access to that file.
+The correlation value grants no access to that file. The dedicated sender
+uses the official worktree identity selector. From inside its own shell,
+it rechecks the launch receipt, runtime, workspace instance, and the
+recipient's live native identity and unique placement before invoking send.
+These readbacks and native mail are separate calls. A runtime change between
+the last check and enqueue can still deliver the inert notice to a reused
+address. The native CLI provides no conditional enqueue on a session
+incarnation. Body access and pickup are protected by the separate Run
+transaction and its fresh native session verification.
 
 The operation wait uses the current execution token in this mode. It reads
 the private receipt captured by the original sender shell and can recover a
@@ -2136,8 +2144,20 @@ Only a successful claim returns the instruction and records `started`.
 Preparation stores a private challenge digest and transcript prefix, with
 no change to the Run's claim state. The claim checks the immutable
 notice, original message, binding, assignment, owner, process anchor and
-original instruction bytes under the Run writer. A repeated claim cannot
-return the instruction again.
+original instruction bytes under the Run writer. A repeated claim cannot start the operation again. If pickup committed and
+its response was lost, fetch a fresh token and explicitly recover the
+same response from the original process context:
+
+```sh
+lb agent orca claim-recover LOG --notice NOTICE --message-id MESSAGE_ID \
+  --challenge CHALLENGE --expect-execution-version CURRENT_TOKEN --json
+```
+
+Recovery reports `recovered: true`, writes no new fact and leaves the
+operation ID intact. Resume that operation where it stopped. Do not repeat
+work that already ran. Recovery refuses a changed binding, challenge,
+instruction, peer or completed operation. Assign, unassign, rebind and
+release all refuse while that Task's operation is unsettled.
 
 After following that instruction, save the result as a file in the
 authorized repository. Prepare and record it using the same notice and
@@ -2160,7 +2180,9 @@ Wake notices contain no instruction, result, challenge, or Logbook path.
 The notification and both wake shells replace their startup shell, atomically
 save the transport response and exit. Receipts report `sender_cleanup` from
 Orca readback. Business wait exposes the per-phase `resume_cleanup` that has
-been recorded. `absent` means the sender handle no longer appears in a
+been recorded. `resume_receipts` shows `unknown` or the original submitted
+receipt recovered read-only, even if the post-send summary was interrupted.
+`absent` means the sender handle no longer appears in a
 complete inventory of the matching runtime. `retained`, `identity_changed`
 and `unverified` require inspection. lb issues no force-close against these
 handles.
@@ -2304,8 +2326,14 @@ lb agent herdr bridge-serve LOG TASK_ID --binding-id BINDING_ID \
   --input-file GRANT_FILE --expect-execution-version TOKEN --lifetime 300
 ```
 
-The foreground command prints a JSON object containing the socket path.
-The expiry limits new request admission. The operator can stop it with
+The foreground command prints a JSON object containing the socket path
+and `grant_id`. The original Herdr opener can read back the continuation
+after a lost response using
+`lb agent herdr bridge-receipt --grant-id GRANT_ID --json`. The receipt
+files live in the operator's private authority and survive listener exit.
+A missing receipt after the intent returns `unknown` and does not resend.
+The expiry limits new request admission. A request admitted before the
+deadline can finish its existing operation. The operator can stop it with
 interrupt. Keep the coordinator and authorized Orca processes alive.
 Configure the absolute local Orca executable for the Herdr-side command with
 `settings.runtime.orca.cli_command` or `ORCA_CLI_COMMAND`.
@@ -2355,8 +2383,12 @@ attributed to the binding after an observed start. `resume_state` reports
 
 In the managed Herdr coordinator, verify the exact live binding with
 `lb task agent inspect LOG TASK_ID --binding-id BINDING_ID --json`.
-Use the existing configured Herdr monitoring and attributable recipient
-evidence to verify that the original operation actually began. A transport
+Configure the exact binding as a [managed monitoring target](#agent-wait-and-event-handling)
+before sending. Use the token from `lb agent monitoring context LOG --json`
+with `lb agent monitoring configure` and refresh it before running
+`lb agent wait --log LOG --timeout SECONDS --expect-version MONITOR_TOKEN --json`.
+Use attributable recipient evidence to verify that the original operation
+actually began. A transport
 receipt or an idle transition alone does not establish pickup. After
 verification, record the fact using the current token from
 `lb log execution context LOG --json`:
@@ -2376,14 +2408,20 @@ lb task result-source LOG TASK_ID --input-file RESULT_JSON \
 
 Use the original operation ID and an actual evidence reference in START_JSON.
 Register an artifact only after verifying its contents and provenance.
-RESULT_JSON contains the recorded artifact reference, the verified binding
-and the observation time:
+RESULT_JSON contains the recorded artifact reference, current assignment
+revision, original operation ID, and the saved managed Event ID. Select the
+`settled` Event whose observation includes the exact operation and a native
+completion position contiguous with its send baseline. Events with gaps,
+another operation's event, and ordinary idle states cannot establish result
+provenance.
 
 ```json
-{"ref":"RESULT_REF","source":{"binding_id":"BINDING_ID"},"observed_at":"2000-01-01T00:00:00Z"}
+{"ref":"RESULT_REF","source":{"binding_id":"BINDING_ID","operation_id":"reverse-operation","assignment_revision":1,"event_id":"MANAGED_EVENT_ID"},"observed_at":"2000-01-01T00:00:00Z"}
 ```
 
 Use the actual observation time. Once this record is visible, the Orca
-caller's bridge wait returns the new binding-attributed result reference.
+caller's bridge wait returns only the result explicitly attributed to that
+operation and assignment. Historical binding-only provenance remains readable
+and writable through the existing format, with no bridge completion credit.
 Provisioning and physical cleanup remain managed coordinator operations
 outside the grant.

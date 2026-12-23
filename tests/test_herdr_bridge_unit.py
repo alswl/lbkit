@@ -133,3 +133,31 @@ class HerdrBridgeTest(unittest.TestCase):
             with self.assertRaisesRegex(LbError, "socket path"):
                 herdr_bridge.client("/" + "é" * 80, "status", None)
             self.assertEqual(request.call_count, 2)
+
+
+    def test_wait_ignores_late_legacy_and_other_operation_results(self):
+        bridge = self.bridge()
+        del bridge.operate
+        bridge.task_id, bridge.binding_id, bridge.operation_id = "T", "B", "O"
+        bridge.binding = {"assignment_revision": 3}
+        run = {"execution": {"facts": [
+            {"kind": "business-action", "operation_id": "O", "outcome": "started"},
+        ], "operations": {"O": {"outcome": "submitted"}}}}
+        bridge.scope.return_value = None, run
+        old = {"ref": "old", "provenance": {"source": {"binding_id": "B"}}}
+        wrong = {"ref": "earlier", "provenance": {"source": {
+            "binding_id": "B", "operation_id": "previous", "assignment_revision": 3, "event_id": "event",
+        }}}
+        current = {"ref": "current", "provenance": {"source": {
+            "binding_id": "B", "operation_id": "O", "assignment_revision": 3, "event_id": "event",
+        }}}
+        with patch.object(herdr_bridge.task_coordination, "show_snapshot", return_value={
+            "results": [old, wrong, current],
+        }):
+            self.assertEqual(bridge.operate("wait")["results_for_binding"], [current])
+
+    def test_expiry_refuses_new_admission_at_deadline(self):
+        with patch.object(herdr_bridge.time, "monotonic", side_effect=[5, 6]):
+            herdr_bridge.require_unexpired(6)
+            with self.assertRaisesRegex(LbError, "expired"):
+                herdr_bridge.require_unexpired(6)

@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import time
+import uuid
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
@@ -15,10 +16,11 @@ from threading import Event, Lock, Thread
 from logbook_cli import unified
 from logbook_cli.adapters import orca
 from logbook_cli.document import EXIT_REFUSED, LbError, safe_path
-from logbook_cli.repository import require_synced
+from logbook_cli.repository import read_document, require_synced
 from logbook_cli.services import (
     captain_handoff,
     orca_claim,
+    orca_delivery,
     orca_ownership,
     orca_peer,
     orca_resume,
@@ -61,10 +63,6 @@ class Bridge:
         self.operation_id = payload["operation_id"]
         if self.operation_id in run["execution"]["operations"]:
             refuse("Bridge requires an unused operation ID")
-        self.previous_results = {
-            unified.digest(result)
-            for result in task_coordination.show_snapshot(self.doc, run, self.task_id).get("results", [])
-        }
         self.previous_operations = {
             key for key, op in run["execution"]["operations"].items()
             if op["request"].get("binding_id") == self.binding_id
@@ -94,7 +92,7 @@ class Bridge:
 
     def target(self, run):
         binding = orca_ownership.active_binding(run["execution"], self.task_id)
-        if not binding or binding["id"] != self.binding_id or binding["adapter"] != "herdr":
+        if not binding or binding["id"] != self.binding_id or binding.get("adapter", "herdr") != "herdr":
             refuse("Bridge requires the exact current Herdr binding")
         return binding
 
@@ -200,11 +198,17 @@ class Bridge:
         started = any(
             fact["kind"] == "business-action" and fact["outcome"] == "started" for fact in facts
         )
-        results = [
-            result for result in recorded
-            if ((result.get("provenance") or {}).get("source") or {}).get("binding_id")
-            == self.binding_id and unified.digest(result) not in self.previous_results
-        ] if started else []
+        results = []
+        if started:
+            for result in recorded:
+                source = (result.get("provenance") or {}).get("source") or {}
+                if (
+                    source.get("binding_id") == self.binding_id
+                    and source.get("operation_id") == self.operation_id
+                    and source.get("assignment_revision") == self.binding["assignment_revision"]
+                    and source.get("event_id")
+                ):
+                    results.append(result)
         return {
             "operation": ex["operations"].get(self.operation_id),
             "facts": facts, "results_for_binding": results, "resume_state": self.resume_state,
@@ -244,12 +248,12 @@ def resume_once(bridge, directory, stop, deadline):
                 bridge.resume_state = "unknown"
             captain_handoff.sync_registry(directory)
             orca.notification(
-                bridge.executable, binding, digest, delivery,
+                bridge.executable, binding, "bridge-resume", delivery,
                 lambda origin: captain_handoff.save(delivery, origin, "origin"),
                 resume="bridge",
             )
             origin = json.loads(captain_handoff.trusted_file(delivery / "origin"))
-            receipt = orca.notification_receipt(digest, delivery, origin)
+            receipt = orca.notification_receipt("bridge-resume", delivery, origin)
             captain_handoff.save(delivery, receipt, "submitted")
             bridge.resume_state = "submitted"
             return True
@@ -264,6 +268,11 @@ def watch(bridge, directory, stop, deadline):
         if resume_once(bridge, directory, stop, deadline):
             return
         stop.wait(0.5)
+
+
+def require_unexpired(deadline):
+    if time.monotonic() >= deadline:
+        refuse("Bridge grant expired")
 
 
 def serve(bridge, lifetime, ready):
@@ -284,10 +293,17 @@ def serve(bridge, lifetime, ready):
         os.chmod(endpoint, 0o600)
         listener.listen()
         listener.settimeout(0.5)
-        ready({"socket": endpoint, "lifetime": lifetime})
+        grant = str(uuid.uuid4())
+        receipts = base / ("herdr-bridge-" + grant)
+        receipts.mkdir(mode=0o700)
+        captain_handoff.save(receipts, {
+            "native": bridge.native, "root": str(bridge.doc.root), "log": str(bridge.doc.path),
+            "identity": bridge.identity, "coordinator": bridge.coordinator,
+        }, "scope")
+        ready({"socket": endpoint, "lifetime": lifetime, "grant_id": grant})
         deadline = time.monotonic() + lifetime
         stop = Event()
-        worker = Thread(target=watch, args=(bridge, Path(directory), stop, deadline))
+        worker = Thread(target=watch, args=(bridge, receipts, stop, deadline))
         worker.start()
         try:
             while not bridge.stopped and time.monotonic() < deadline:
@@ -305,8 +321,7 @@ def serve(bridge, lifetime, ready):
                             raw = stream.readline(8193)
                         if len(raw) > 8192 or not raw.endswith(b"\n"):
                             refuse("Invalid or oversized bridge request")
-                        if time.monotonic() >= deadline:
-                            refuse("Bridge grant expired")
+                        require_unexpired(deadline)
                         value = bridge.request(pid, json.loads(raw))
                         reply = {"ok": True, "value": value}
                     except LbError as exc:
@@ -353,3 +368,27 @@ def client(endpoint, action, challenge):
         if value["results_for_binding"] or time.monotonic() >= deadline:
             return value
         time.sleep(0.25)
+
+
+def resume_status(grant):
+    try:
+        if str(uuid.UUID(grant)) != grant:
+            raise ValueError
+        directory = captain_handoff.authority() / ("herdr-bridge-" + grant)
+        scope = json.loads(captain_handoff.trusted_file(directory / "scope"))
+    except (OSError, ValueError) as exc:
+        raise LbError("Herdr bridge receipt scope unavailable", EXIT_REFUSED) from exc
+    if run_ownership.caller() != scope["native"]:
+        refuse("Herdr bridge receipt requires its original managed opener")
+    doc = read_document(scope["root"], scope["log"], load_dependencies=False)
+    _, run = unified.locate(doc.root, doc.path, required=True)
+    run_ownership.require_coordinator(run)
+    if (
+        run["identity"] != scope["identity"]
+        or run_ownership.view(run["execution"])["current"] != scope["coordinator"]
+    ):
+        refuse("Herdr bridge receipt Run or coordinator changed")
+    delivery = directory / "resume"
+    if not delivery.is_dir():
+        return {"state": "pending"}
+    return orca_delivery.read_resume_receipt(delivery, "bridge-resume")

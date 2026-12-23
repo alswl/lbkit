@@ -458,3 +458,47 @@ def receive(root, log, notice, message_id, execution_token, challenge, result_fi
         verify_peer=lambda binding: orca_peer.require_anchor(peer, binding),
         result=result, challenge=challenge, owner_check=owner_check, prepared=prepared,
     )
+
+
+def recover(root, log, notice, message_id, execution_token, challenge):
+    """Recover a committed response without replaying its start transaction."""
+    from logbook_cli import execution as policy
+    from logbook_cli.adapters import orca
+    from logbook_cli.document import require_preflight_clear
+    from logbook_cli.lifecycle import get
+    from logbook_cli.repository import read_document, require_synced
+    from logbook_cli.services import orca_ownership, orca_peer
+
+    doc = read_document(root, log, load_dependencies=False)
+    _, run = unified.locate(doc.root, doc.path, required=True)
+    operation = notice_operation(run, notice, message_id)
+    claim = operation["claim"]
+    if status(operation) != "started" or not claim.get("peer"):
+        raise LbError("Orca response recovery requires a started operation without a result", EXIT_REFUSED)
+    marker(operation, challenge, "started")
+    session = operation["request"]["session_id"]
+    binding = current_binding(run, operation, session)
+    orca_peer.require_anchor(claim["peer"], binding)
+    orca.inspect(binding, orca.configured_executable(doc.root))
+    with unified.retry_writer(doc.root, doc.path):
+        _, run = unified.locate(doc.root, doc.path, required=True)
+        if unified.section_token(run, "execution") != execution_token:
+            raise LbError("execution version conflict; reread Run", EXIT_REFUSED)
+        current = notice_operation(run, notice, message_id)
+        if current != operation or current_binding(run, current, session) != binding:
+            raise LbError("Orca recovery operation or binding changed", EXIT_REFUSED)
+        task_id = operation["request"]["task_id"]
+        fresh, task = require_synced(root, log, task_id)
+        require_preflight_clear(fresh)
+        if task.human or task.effective_state not in {"pending", "active"} or get(fresh)["value"] != "active":
+            raise LbError("Orca recovery Task is no longer actionable", EXIT_REFUSED)
+        policy.require_delegation(fresh, owner=binding["subject"]["subject_id"], task_id=task_id)
+        with orca_ownership.reserve(
+            fresh, run, task_id, binding, dry_run=False, require_existing=True,
+        ):
+            orca_peer.require_anchor(claim["peer"], binding)
+            instruction = read_instruction(doc.root, claim["source"], operation["request"]["message_digest"])
+    return {
+        "operation_id": operation["id"], "instruction": instruction,
+        "business_status": "started", "recovered": True, "version_token": execution_token,
+    }

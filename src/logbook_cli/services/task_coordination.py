@@ -113,7 +113,7 @@ def require_unique_orca_session(tasks, task_id, binding):
         current = other.get("execution_bindings", {}).get(other.get("current_binding_id"))
         if (
             current
-            and current["adapter"] == "orca"
+            and current.get("adapter", "herdr") == "orca"
             and current["session_id"] == binding["session_id"]
             and current["runtime_locator"]["environment"]
             == binding["runtime_locator"]["environment"]
@@ -283,7 +283,7 @@ def result_value(runtime, refs, payload):
     source = payload["source"]
     if not isinstance(source, dict):
         raise LbError("invalid source", EXIT_REFUSED)
-    if set(source) == {"binding_id"}:
+    if set(source) in ({"binding_id"}, {"binding_id", "operation_id", "assignment_revision", "event_id"}):
         if source["binding_id"] not in runtime.get("execution_bindings", {}):
             raise LbError("source binding must belong to this Task", EXIT_REFUSED)
     else:
@@ -310,6 +310,47 @@ def result_value(runtime, refs, payload):
         )
     if prior is None:
         sources[ref] = copy.deepcopy(value)
+
+
+def validate_operation_result(execution, runtime, task_id, source, events):
+    from logbook_cli.wait_state import native_position
+
+    operation_id = source["operation_id"]
+    binding_id = source["binding_id"]
+    records.single_line(operation_id, "operation_id")
+    records.single_line(binding_id, "binding_id")
+    records.single_line(source["event_id"], "event_id")
+    operation = execution["operations"].get(operation_id, {})
+    request = operation.get("request", {})
+    binding = runtime["execution_bindings"].get(binding_id)
+    if (
+        not binding or binding.get("adapter", "herdr") != "herdr"
+        or runtime["current_binding_id"] != binding_id
+        or type(source["assignment_revision"]) is not int
+        or runtime["assignment_revision"] != source["assignment_revision"]
+        or binding["assignment_revision"] != source["assignment_revision"]
+        or operation.get("outcome") != "submitted" or request.get("task_id") != task_id
+        or request.get("binding_id") != binding_id
+        or request.get("binding_digest") != unified.digest(binding)
+        or not any(
+            fact["kind"] == "business-action" and fact.get("operation_id") == operation_id
+            and fact["outcome"] == "started" for fact in execution["facts"]
+        )
+    ):
+        raise LbError("result requires the submitted operation and current started assignment", EXIT_REFUSED)
+    matches = [event["observation"] for event in events if event["id"] == source["event_id"]]
+    native = native_binding(binding)
+    if len(matches) != 1:
+        raise LbError("result requires a unique managed Herdr completion event", EXIT_REFUSED)
+    observed = matches[0]
+    completion = observed.get("native_completion")
+    observed_binding = observed.get("binding", {})
+    if (
+        observed.get("kind") != "settled" or observed.get("operation_id") != operation_id
+        or not isinstance(completion, dict) or native_position(completion) != completion
+        or any(observed_binding.get(key) != value for key, value in native.items())
+    ):
+        raise LbError("result completion event does not match the authorized native turn", EXIT_REFUSED)
 
 
 def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
@@ -364,6 +405,17 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
                 )
         elif action == "result-source":
             result_value(runtime, artifact_refs(task), payload)
+            source = payload["source"]
+            if "operation_id" in source:
+                from logbook_cli import observation
+                from logbook_cli.services.run_ownership import require_coordinator
+
+                require_coordinator(value)
+                monitoring, _ = observation.read(doc)
+                validate_operation_result(
+                    value["execution"], runtime, task_id, source,
+                    (monitoring or {}).get("events", []),
+                )
         prior = value["execution"]["tasks"].get(task_id)
         if (
             action in {"assign", "unassign", "bind"}
@@ -373,13 +425,9 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
                 or prior.get("current_binding_id") != runtime.get("current_binding_id")
             )
         ):
-            from logbook_cli.services.readiness import unresolved_operation
+            from logbook_cli.services.readiness import require_binding_settled
 
-            if unresolved_operation(value["execution"], task_id):
-                raise LbError(
-                    "Reconcile the Task operation before changing execution binding",
-                    EXIT_REFUSED,
-                )
+            require_binding_settled(value["execution"], task_id)
         changed = prior != runtime
         value["execution"]["tasks"][task_id] = runtime
         with reservation:
@@ -441,7 +489,7 @@ def inspect(root, log, task_id, binding_id):
     binding = view["runtime"]["execution_bindings"].get(binding_id)
     if binding is None:
         raise LbError("binding not found", EXIT_REFUSED)
-    if binding["adapter"] == "orca":
+    if binding.get("adapter", "herdr") == "orca":
         from logbook_cli.adapters import orca
 
         observation = orca.inspect(binding, orca.configured_executable(root))

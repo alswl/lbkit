@@ -21,6 +21,17 @@ from logbook_cli.services.route_evidence import (
 from logbook_cli.services.route_scope import route_scope
 
 
+def unsettled_orca_operation(execution, task_id, binding_id=None):
+    from logbook_cli.services.orca_claim import status
+
+    return any(
+        "notification" in operation and operation["request"].get("task_id") == task_id
+        and (binding_id is None or operation["request"].get("binding_id") == binding_id)
+        and status(operation) not in {"not_submitted", "result"}
+        for operation in execution["operations"].values()
+    )
+
+
 def unresolved_operation(execution, task_id, *, across_tasks=False):
     observed = {
         fact["operation_id"]: fact["outcome"]
@@ -45,6 +56,11 @@ def unresolved_operation(execution, task_id, *, across_tasks=False):
         for operation_id, op in execution["operations"].items()
     )
 
+
+
+def require_binding_settled(execution, task_id):
+    if unresolved_operation(execution, task_id) or unsettled_orca_operation(execution, task_id):
+        raise LbError("Reconcile the Task operation before changing execution binding", EXIT_REFUSED)
 
 def takeover_gap(execution, task_id, actor):
     projected = execution_facts.project(

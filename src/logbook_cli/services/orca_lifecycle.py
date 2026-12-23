@@ -11,7 +11,7 @@ from logbook_cli.adapters import orca
 from logbook_cli.document import EXIT_REFUSED, LbError, require_preflight_clear
 from logbook_cli.lifecycle import get
 from logbook_cli.repository import read_document, require_synced
-from logbook_cli.services import orca_claim, orca_ownership, run_ownership
+from logbook_cli.services import orca_ownership, readiness, run_ownership
 from logbook_cli.services.common import Result
 
 
@@ -182,13 +182,7 @@ def release(root, log, task_id, binding_id, execution_token, dry_run):
         binding = orca_ownership.active_binding(execution, task_id)
         if not binding or binding["id"] != binding_id or binding["adapter"] != "orca":
             raise LbError("Orca release requires the current Task binding", EXIT_REFUSED)
-        if any(
-            operation["request"].get("task_id") == task_id
-            and operation["request"].get("binding_id") == binding_id
-            and orca_claim.status(operation) not in {"not_submitted", "result"}
-            for operation in execution["operations"].values()
-        ):
-            raise LbError("Orca release requires settled business operations", EXIT_REFUSED)
+        readiness.require_binding_settled(execution, task_id)
         with orca_ownership.reserve(doc, run, task_id, binding, dry_run=dry_run, require_existing=True):
             if not dry_run:
                 execution["tasks"][task_id]["current_binding_id"] = None
