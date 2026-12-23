@@ -133,7 +133,6 @@ class OrcaClaimTest(unittest.TestCase):
                 "services.orca_ownership.reserve": nullcontext(),
                 "adapters.orca.inspect": {},
                 "adapters.orca.transcript": self.reply,
-                "services.orca_delivery.claim_challenge": self.challenge,
             }
             for name, value in overrides.items():
                 stack.enter_context(patch(f"logbook_cli.{name}", return_value=value))
@@ -141,13 +140,13 @@ class OrcaClaimTest(unittest.TestCase):
             token = unified.section_token(self.run, "execution")
             with self.assertRaisesRegex(LbError, "peer changed"):
                 orca_claim.transition(
-                    self.root, str(doc.path), "O", token,
+                    self.root, str(doc.path), "O", token, challenge=self.challenge,
                     verify_peer=Mock(side_effect=[self.session, "replacement"]),
                 )
             publish.assert_not_called()
             self.assertIs(self.run["execution"]["operations"]["O"], operation)
             returned = orca_claim.transition(
-                self.root, str(doc.path), "O", token,
+                self.root, str(doc.path), "O", token, challenge=self.challenge,
                 verify_peer=Mock(return_value=self.session),
             )
             publish.assert_called_once()
@@ -155,7 +154,26 @@ class OrcaClaimTest(unittest.TestCase):
             self.assertEqual(self.run["execution"]["facts"][0]["outcome"], "started")
             with self.assertRaisesRegex(LbError, "version conflict"):
                 orca_claim.transition(
-                    self.root, str(doc.path), "O", token,
+                    self.root, str(doc.path), "O", token, challenge=self.challenge,
                     verify_peer=Mock(return_value=self.session),
                 )
             publish.assert_called_once()
+
+
+    def test_original_message_id_and_notice_must_both_match(self):
+        operation = self.operation | {"notification": {"notice": "notice"}}
+        self.run["execution"]["operations"] = {"O": operation}
+        self.assertIs(orca_claim.notice_operation(self.run, "notice", "M"), operation)
+        with self.assertRaisesRegex(LbError, "No unique"):
+            orca_claim.notice_operation(self.run, "notice", "forwarded-message")
+        with self.assertRaisesRegex(LbError, "No unique"):
+            orca_claim.notice_operation(self.run, "copied-notice", "M")
+
+    def test_tool_entry_cannot_supply_challenge_and_new_turn_can_use_prior_reply(self):
+        tool = self.started_entry | {"kind": "tool", "role": "assistant"}
+        with self.assertRaisesRegex(LbError, "not an assistant"):
+            self.accept(reply=self.snapshot(self.old, tool))
+        following_user = {"kind": "message", "role": "user", "text": "Continue"}
+        snapshot = self.snapshot(self.old, self.started_entry, following_user) | {"state": "working"}
+        started, _ = self.accept(reply=snapshot)
+        self.assertEqual(orca_claim.status(started), "started")

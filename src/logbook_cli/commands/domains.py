@@ -527,7 +527,7 @@ EXECUTION_TOKEN = click.option(
 
 
 def register_orca_lifecycle():
-    from logbook_cli.services import orca_lifecycle
+    from logbook_cli.services import orca_claim, orca_lifecycle
 
     route(
         orca_agent, "launch", orca_lifecycle.launch, LOG,
@@ -540,6 +540,32 @@ def register_orca_lifecycle():
     route(
         orca_agent, "launch-status", orca_lifecycle.launch_status, LOG,
         click.option("--operation-id", required=True),
+    )
+    def notice_options():
+        return (
+            click.option("--notice", required=True),
+            click.option("--message-id", required=True),
+        )
+
+    route(orca_agent, "claim-context", orca_claim.context, LOG, *notice_options())
+    route(
+        orca_agent, "claim-prepare", orca_claim.prepare, LOG, *notice_options(),
+        EXECUTION_TOKEN, click.option("--anchor-pid", required=True, type=int),
+        result_file=None,
+    )
+    route(
+        orca_agent, "claim", orca_claim.receive, LOG, *notice_options(),
+        EXECUTION_TOKEN, click.option("--challenge", required=True), result_file=None,
+    )
+    route(
+        orca_agent, "result-prepare", orca_claim.prepare, LOG, *notice_options(),
+        EXECUTION_TOKEN, click.option("--anchor-pid", required=True, type=int),
+        click.option("--result-file", required=True),
+    )
+    route(
+        orca_agent, "result", orca_claim.receive, LOG, *notice_options(),
+        EXECUTION_TOKEN, click.option("--challenge", required=True),
+        click.option("--result-file", required=True),
     )
     route(
         orca_agent, "release", orca_lifecycle.release, LOG,

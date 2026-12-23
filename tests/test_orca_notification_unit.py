@@ -21,7 +21,7 @@ class OrcaNotificationTest(unittest.TestCase):
         self.assertEqual(send_tokens[:3], ["/Example Application/bin/orca", "orchestration", "send"])
         self.assertNotIn("--from", send_tokens)
         i = send_tokens.index("--body")
-        self.assertEqual(send_tokens[i + 1], "notice")
+        self.assertTrue(send_tokens[i + 1].startswith("lb-orca-notice notice\n"))
 
     def test_receipt_requires_original_sender_and_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

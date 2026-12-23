@@ -208,7 +208,11 @@ def notification_command(executable, address, notice, output, sender):
     argv = [
         executable, "orchestration", "send", "--environment", "local", "--type",
         "dispatch", "--to", address, "--subject", "lb task available",
-        "--body", notice, "--json", "--full",
+        "--body", (
+            f"lb-orca-notice {notice}\n"
+            "In the assigned Logbook, run lb agent orca claim-context with this notice "
+            "and the Orca message ID. Use only the Logbook already assigned to your seat."
+        ), "--json", "--full",
     ]
     shell = (
         'test -n "$ORCA_TERMINAL_HANDLE" || exit 1; '

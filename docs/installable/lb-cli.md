@@ -2089,25 +2089,77 @@ lb follows the original immutable request and checks that its binding still
 grants access. Expiry returns the last observed state without promoting a
 transport receipt to pickup or completion.
 
-The protected host service has a claim and result transaction boundary.
-An authenticated broker must bind its peer to the native session and retrieve
-role-marked assistant evidence in the original transcript. The one-time
-challenge is separate from the public notice and tied to the original
-message receipt. The claim transaction rechecks the Run and current
-assignment, verifies the original message file digest, and saves pickup
-before returning the instruction to the broker. The result transaction
-requires later assistant evidence correlated to the same operation.
-Orca's complete transcript snapshot must strictly extend the earlier prefix.
-lb saves a prefix length and digest and accepts only one new exact assistant
-response in a completed snapshot. Limited, rewritten or repeated transcript
-evidence is refused. The calculated position is an index in the verified
-snapshot and carries no native turn-ID semantics.
-The sender retains the original message file until the claim is committed.
+### Receive an Orca Task in its assigned session
 
-This candidate reads evidence through the official Orca transcript API.
-The protected host service still lacks an authenticated Orca peer provider. Accordingly, business wait can report a pending
-claim or a revoked binding, but a real receiver cannot invoke the internal
-claim or result transaction yet.
+The dispatch notice contains `lb-orca-notice NOTICE` and startup guidance.
+Use the Logbook and coordinator scope already assigned to this seat.
+Read the notification in the receiving agent's own Orca context and use its
+original Orca message ID. A forwarded notice has a different message ID.
+Never consume another session's inbox.
+
+Run these commands from the bound worktree directory, with the same
+`ORCA_CLI_COMMAND` and control root as the sender. In each preparation pass,
+`ANCHOR_PID` is an existing persistent ancestor of the invoking lb process
+in its own Darwin process session. Choose the long-lived agent or seat
+process, not a short-lived command shell. Keep that process alive across
+the assistant reply and the subsequent command. For a terminal seat the
+invocations must also have the bound Orca terminal handle and a controlling
+terminal. The kernel verifies ancestry and process birth time.
+
+```sh
+lb agent orca claim-context LOG --notice NOTICE --message-id MESSAGE_ID --json
+lb agent orca claim-prepare LOG --notice NOTICE --message-id MESSAGE_ID \
+  --anchor-pid ANCHOR_PID --expect-execution-version TOKEN --json
+```
+
+Emit the returned `assistant_reply` exactly as visible assistant text in
+the original Orca conversation and end that turn. Do not put it only in a
+tool output or ask a different session to echo it. Resume in the same
+execution context. Use the current token from `claim-context` if necessary.
+
+```sh
+lb agent orca claim LOG --notice NOTICE --message-id MESSAGE_ID \
+  --challenge CHALLENGE --expect-execution-version TOKEN --json
+```
+
+Only a successful claim returns the instruction and records `started`.
+Preparation stores a private challenge digest and transcript prefix, with
+no change to the Run's claim state. The claim checks the immutable
+notice, original message, binding, assignment, owner, process anchor and
+original instruction bytes under the Run writer. A repeated claim cannot
+return the instruction again.
+
+After following that instruction, save the result as a file in the
+authorized repository. Prepare and record it using the same notice and
+persistent ancestor:
+
+```sh
+lb agent orca result-prepare LOG --notice NOTICE --message-id MESSAGE_ID \
+  --anchor-pid ANCHOR_PID --result-file RESULT_FILE \
+  --expect-execution-version TOKEN --json
+# Emit assistant_reply exactly in the original conversation, then end that turn.
+lb agent orca result LOG --notice NOTICE --message-id MESSAGE_ID \
+  --challenge RESULT_CHALLENGE --result-file RESULT_FILE \
+  --expect-execution-version TOKEN --json
+```
+
+The result uses a new challenge and binds the exact result bytes by digest.
+The official transcript must be complete and strictly extend its verified
+prefix. lb recognizes one exact new assistant message and rejects tool
+entries, user input, duplicates and rewritten or limited snapshots. When a
+new turn is already working, a later user entry must show that the
+assistant reply belongs to earlier history. The index is a position in a
+verified snapshot and carries no native turn-ID semantics.
+
+This protocol trusts the local operator, the official Orca service and the
+integrity of local Run, transcript and challenge state. It distinguishes
+unrelated processes using kernel ancestry, even if they know the notice or
+copy environment values. A process with arbitrary write access as the
+operator can modify local authority state or impersonate that operator.
+That adversary requires OS-level separation and a broker outside its write
+authority. Keep local state and seat processes within the existing host
+protection boundary. Receipt and business wait do not inspect recipient
+inboxes.
 
 ### Configured local Orca launch and control release
 

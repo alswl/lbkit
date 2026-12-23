@@ -7,7 +7,6 @@ import shutil
 import stat
 import time
 import uuid
-from secrets import token_urlsafe
 
 from logbook_cli import execution, unified
 from logbook_cli.adapters import orca
@@ -68,20 +67,14 @@ def send_notification(
                     return Result({"dry_run": True, "record_saved": False})
                 operations = run["execution"]["operations"]
                 notice = str(uuid.uuid4())
-                challenge = token_urlsafe(32)
-                try:
-                    baseline = orca.transcript(binding, executable)
-                except LbError:
-                    baseline = None
                 directory = receipt_dir(notice, create=True)
-                captain_handoff.save(directory, {"challenge": challenge}, "claim-challenge")
                 intent = {
                     "id": operation_id, "request": request, "outcome": "unknown",
                     "receipt": None, "provenance": "adapter",
                     "dispatch_sequence": execution.next_dispatch_sequence(operations.values()),
                     "binding_evidence": transport.verified_binding_evidence(binding),
                     "notification": {"notice": notice},
-                    "claim": orca_claim.initial(source, challenge, baseline),
+                    "claim": orca_claim.initial(source),
                 }
                 operations[operation_id] = intent
                 unified.publish_run(doc.root, path, run)
@@ -119,18 +112,6 @@ def receipt_dir(notice, *, create=False):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise LbError("unsafe Orca notice receipt directory", EXIT_REFUSED)
     return directory
-
-
-def claim_challenge(notice):
-    try:
-        directory = receipt_dir(notice)
-        record = json.loads(captain_handoff.trusted_file(directory / "claim-challenge"))
-        challenge = record["challenge"]
-        if not isinstance(challenge, str) or not challenge:
-            raise ValueError
-        return challenge
-    except (KeyError, OSError, TypeError, ValueError) as exc:
-        raise LbError("Orca claim challenge unavailable", EXIT_REFUSED) from exc
 
 
 def persisted_receipt(notice):
