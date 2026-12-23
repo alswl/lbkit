@@ -135,18 +135,34 @@ READ_ONLY = frozenset(
         "log execution context",
         "log list",
         "log report",
+        "log capabilities",
+        "log briefing",
+        "log overview",
+        "log preflight-diff",
         "log route",
         "log state",
         "task list",
         "task show",
+        "task result-status",
+        "task ownership",
+        "task dispatch-check",
+        "task executor",
+        "task execution-check",
+        "task authority-challenge",
         "task agent inspect",
+        "agent orca claim-context",
         "task next",
         "skill list",
         "skill show",
         "skill history",
         "skill usage",
+        "skill verify-execution",
     }
 )
+HOST_MEDIATED = frozenset({
+    "host launch", "host request",
+    "agent herdr bridge-serve", "agent orca herdr-bridge",
+})
 
 
 def protect(callback, *, track_delivery=False):
@@ -167,7 +183,11 @@ def register_admission(group, prefix=""):
             continue
         if isinstance(command, click.Group):
             register_admission(command, path)
-        elif command.callback is not None and path not in READ_ONLY:
+        elif (
+            command.callback is not None
+            and path not in READ_ONLY
+            and path not in HOST_MEDIATED
+        ):
             command.callback = protect(
                 command.callback,
                 track_delivery=path in {"agent send", "task agent send"},

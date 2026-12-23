@@ -107,6 +107,9 @@ def guard(doc, target, token, advancing, dispatch_id=None, owner=None):
     require_token(target, token)
     require_preflight_clear(doc)
     if advancing:
+        from logbook_cli.services.run_ownership import require_document_coordinator
+
+        require_document_coordinator(doc)
         execution.require_delegation(doc, dispatch_id, owner)
     if advancing and get(doc)["value"] != "active":
         raise LbError("dispatch advancement requires an active logbook", EXIT_REFUSED)

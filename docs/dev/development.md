@@ -349,12 +349,25 @@ for the evidence needed by both first-send paths.
 
 ### Guidance handoff adoption
 
-Use the guidance handoff with aligned write-capable launchers under one
-local operator profile, including across independent Git repositories. The operator enrolls an exclusive signing key for
-the Admiral return as described by the [CLI contract](../installable/lb-cli.md#captain-guidance-handoff).
-Older launchers and separate operator profiles do not share the gate. Keep the new skill disabled where those callers can advance the same
-Captain or actual Herdr selection cannot be verified.
+The current guidance skill opens a local conversation and has no signer or
+registry setup requirement. Keep aligned write-capable launchers under one
+local operator profile while servicing
+[legacy signed handoff records](../installable/lb-cli.md#legacy-signed-guidance-records).
+Older launchers and separate operator profiles may not share those holds.
 
+Use aligned guidance-seat launchers under the same OS account and machine
+against the same consumer Git common directory. Before switching from a
+receipt-local or pre-release SQLite launcher, stop all older launchers and
+finish or reconcile their existing targets using the original receipts,
+sidecars and pane readbacks. Start fresh targets with the new launcher.
+The new launcher leaves the old database untouched. A separate Git clone
+has its own claim namespace. Keep each active target on one consumer
+repository throughout the handoff.
+
+Unit tests inject a fixture machine identity and mock native transport.
+The storage unit exercises real competing processes with a temporary Git
+repository and linked worktree. Run live receipt-copy continuation and
+terminal retirement in the external verification repository.
 
 Use the operating system account's canonical home for the shared guidance
 registry. Before upgrading an active profile from a candidate that used
@@ -363,3 +376,100 @@ reconcile outstanding sends. Do the same for unknown outcomes created before
 the cross-run index existed. The index tracks new supported Task and Dispatch
 CLI sends. Native tools called directly outside these routes do not publish
 an lbkit delivery record.
+
+### Task execution authority compatibility
+
+Hosts using signed Task authority events must allow the `lbkit-task-authority`
+namespace in the operator's Admiral signer enrollment. Existing Tasks and Runs
+without an authority journal remain compatible. A Run with authority events
+requires a reader that supports the journal. Preserve the journal when
+evaluating rollback. Signed scopes and grants depend on the Task criteria and
+current native identity, so a session replacement requires fresh proof while
+the responsibility and default role remain available.
+
+### Run coordinator ownership adoption
+
+Hosts opting in to Run coordinator ownership must enroll an Admiral signer
+authorized for the `lbkit-run-ownership` namespace and use aligned write-capable
+launchers against the same authoritative Run storage. Signer enrollment remains
+operator-controlled. Cloned hosts must have distinct OS machine identifiers
+before participating. The ownership journal coordinates cooperating CLI writes
+without changing OS permissions.
+
+### Protected macOS launch verification
+
+Use an isolated local Herdr pane and separate fictional control and business
+worktrees for independent acceptance. Exercise `lb host launch` with the
+actual registered wrapper and keep its final argv, policy preflight result,
+native binding, and file digests in the external verification record. Check
+direct editor or patch writes and descendant shell writes to business files,
+Git metadata and authority files. Check writable scratch separately. A
+synthetic process exercising Seatbelt and the socket verifies mechanism
+behavior. Model startup, native dispatch and authorization lifecycle still
+need their own acceptance evidence.
+
+The following unit fixtures require no model account, native pane or operator
+signer. They inject the dependencies in the test process only.
+
+```sh
+python -B -m unittest discover tests -p 'test_managed_host.py'
+python -B -m unittest discover tests -p 'test_native_codex.py'
+python -B -m unittest discover tests -p 'test_run_ownership.py'
+```
+
+For a live macOS policy probe without an account, use a disposable local
+Herdr pane, omit the Codex and write-lane options, and pass `/bin/sh` to
+`lb host launch` with disposable control, business and output directories.
+In the child, try a direct and descendant shell write against a business
+sentinel and a write to `$TMPDIR`. Compare sentinel bytes outside the child.
+Check the native identity request separately when a real Agent is available.
+The shell-only probe carries no native Agent identity and must refuse that
+request. Keep the fixture and its evidence outside the checkout.
+
+For native Codex acceptance, start a named Herdr server with a disposable
+configuration and state directory. Create an empty pane and initialize a
+fictional Run. Launch with `--codex-native-client` and the locally approved
+registered wrapper. Use a neutral turn to run a fixture script that calls
+`lb host request` for identity and a claim preview, attempts writes to a
+disposable sentinel, writes a marker under the scratch directory, and
+attempts to open the server's raw control socket. Compare the broker identity
+and the preview's recipient with the Herdr native session. Check the
+sentinel and scratch marker from the host. Close the frontend and check that
+its identity is gone. Keep account and signer credentials out of evidence.
+
+To exercise signed state changes independently, create a separate fixture
+Run, temporary SSH key and allowed-signers file in a private scratch
+directory. In the test process, inject the disposable signer registry and
+synthetic native callers while retaining the normal Run writer, verification
+and version checks. Sign the exact preview payload for each eligible native
+recipient with the `lbkit-run-ownership` namespace. Confirm that the first
+claim succeeds, its signature is rejected for the next transfer, and a
+signature covering that transfer increments the term. Do not touch the
+operator signer registry or add a runtime admission override.
+
+### Recovery and scheduling adoption
+
+Install the CLI and lb-push together. Retain existing Run and observation
+history. The two queries are read-only. The host controls runtime retrieval,
+live inspection and the scope of the temporary resource declaration. The
+scheduler recognizes explicit parallel and gate bypass decisions in existing
+Thinking grant records as described in [the CLI contract](../installable/lb-cli.md#scheduling-a-batch).
+Record verified decisions through normal readiness updates. Older histories
+without these decisions support proposals only for parallel work. No new
+persistent state, configuration version or authority is created by a preview.
+
+### Coordination compatibility checks
+
+Keep the [command index](../installable/lb-cli.md#coordination-command-index),
+Click help and [version sources](../installable/domain-commands.md#coordination-and-write-versions)
+aligned. Verify installed relative links through the installer manifest and
+exercise both layouts with synthetic inputs outside the unit suite. Preserve
+the default Task list and grouped execution views. Keep external acceptance
+receipts outside the package.
+
+Install the updated Skills with their matching CLI. The optional overview
+renderer uses an operator-approved local runtime selected by
+`LB_OVERVIEW_RUNTIME`. The CLI performs no package installation. Check the
+original presenter entry point and per-Stage fallback when changing shared
+presentation code. Verify the Stacks writer and catalog builder against the
+same lock and recheck workflow provenance before any continuation.

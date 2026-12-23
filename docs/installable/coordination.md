@@ -106,15 +106,12 @@ Admiral instruction activates [lb-takeover](../../skills/lb-takeover/SKILL.md).
 Apply an instruction already given without asking again. Takeover remains subject
 to actual execution, repository, model/provider, Git and publication permissions.
 
-Captain may directly make a specified change when Admiral explicitly requests
-or permits Captain to change that repository, task or scope. Captain may also
-correct a small error in the current task when the target is clear, the impact
-is local and the result can be verified immediately. Apply stricter repository
-rules, preserve the current candidate and keep a single writer in both cases.
-The permission covers the change and its verification. The work package stays
-with Sailor. If investigation, broader changes or possible concurrent writes
-emerge, return to coordination and obtain new explicit authority if Captain
-needs to proceed.
+Captain checks the particular Task and operation before acting. Single-repository
+work stays with its Sailor unless a Task-specific Admiral grant applies.
+An authorized indivisible joint operation may be routed to Captain, including a
+joint read whose assertion requires a shared observation. Keep repository access,
+the actual operation's permission and the single-writer boundary in force.
+See [Task execution authority](domain-commands.md#task-execution-authority).
 
 Explicit Admiral takeover/handoff instructions also select the
 mode. The switch itself needs no repeated approval and grants no additional
@@ -130,7 +127,7 @@ or repository changes and interruption recovery do not release it.
 Until Admiral permits dispatch again or a previously authorized handback condition
 is met, do not create, resume or prompt any other executor for this advancement:
 Herdr tabs/panes, existing sessions, sub-agents, model-backed helpers, testers and
-reviewers alike. Continue ordinary next tasks personally. Leave a required
+reviewers alike. Continue only the Tasks and operations for which Captain has authority. Leave a required
 independent review pending and report the conflict; Captain self-tests do not
 satisfy it. Work outside this advancement need not stop; reconcile conflicting
 ownership without killing operations or discarding changes. A release covers only
@@ -347,10 +344,45 @@ The [operations contract](lifecycle-operations.md) defines the compact CLI-gener
 
 ### Captain guidance handoff
 
-An explicit [guidance handoff](../../skills/lb-guidance-handoff/SKILL.md) gives
-Admiral the designated Sailor's verified Herdr focus. It pauses advancement
-by the original Captain across the local operator profile's runs and repositories, including unrelated
-authorized tasks. A signed return for the active handoff opens recovery.
-Captain actively reconciles guidance, actions, decisions and outstanding work
-and verifies the synchronized Task report before continuing. Existing
-execution handback retains its distinct release and delegation contract.
+An explicit [guidance handoff](../../skills/lb-guidance-handoff/SKILL.md)
+opens a local Herdr tab and initializes a Sailor for direct operator guidance.
+The invocation ends when the operator can start the conversation.
+
+Legacy signed handoff records retain their Captain advancement hold and
+[return and recovery procedure](lb-cli.md#legacy-signed-guidance-records).
+Existing execution handback retains its distinct release and delegation contract.
+
+## Coordinating one Run
+
+Captain uses the [coordination commands](lb-cli.md#coordination-command-index)
+to inspect one Logbook. Runtime messages stay in the original session. Send
+Sailor a self-contained package and receive results or blockers through the
+runtime. Captain verifies the original binding, scope, evidence and current
+acceptance criteria before recording a return. A handoff or return alone
+cannot complete a Task.
+
+1. Read `log recovery` before resuming. Reuse a matching listener. Reconcile
+   unknown sends and answers against their original IDs. Never change an ID
+   to bypass an uncertain effect.
+2. Use `log preflight-diff` for the selected actor and action. Recheck changed
+   inputs and retain the source of reusable evidence. An offline pass cannot
+   establish live identity.
+3. Supply a current, sourced inventory for candidates and in-flight work to
+   `log schedule`. A prerequisite needs acceptance. Human gates require a
+   recorded decision. Verify parallel authorization separately. Check shared
+   paths, exclusive services and seats across the proposed batch.
+4. Use `task dispatch-check` to resume preparation. Guidance permits identity
+   review only. Check protected launch, wrapper, Seatbelt, neutral Codex turn
+   and host identity on the trusted path when applicable. Before every new
+   send refresh authority, resources and capacity, rerun scheduling with
+   authorized live checks and require the Task in `selected`. A preview
+   reserves nothing. Allocation and transport keep their own locked checks.
+5. Read `task result-status` after a return. Register the verified origin once
+   and adjudicate completion separately. Inspect `task ownership` for handback.
+   Receipt, execution readiness, monitoring readiness and recipient ownership
+   must cover the same transfer. Keep Captain coordination and other scopes
+   intact. Only the authoritative record and operation guards admit execution.
+
+A coordinator change invalidates prior preparation. Reread the current term,
+binding and relevant version before proceeding. Keep the transport fence
+through receipt. No query expands the allowed host request actions.

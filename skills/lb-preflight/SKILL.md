@@ -20,6 +20,16 @@ from the real skill path. Read [document adapters](../lb-update/references/docum
 and [state recovery](../../docs/installable/document-state.md) before writes.
 A failed read is a specific gap; a guessed path is not evidence of absence.
 
+## Execution authority and seats
+
+Use `lb task executor LOG TASK --json` for the Task scope, role and basis.
+Validate the current assignee and native binding separately. Compare each ready
+Task with authorized idle or recoverable Sailors and actual parallel constraints,
+including ownership, capacity, dependency, takeover and hold. Return per-Task
+evidence for unavailable matches, failed recovery, and the observation that
+would unblock dispatch. For Captain work, run `task execution-check` with the
+specific operation and confirm separate repository and operation permissions.
+
 ## Scope and feasibility
 
 Read the current Logbook, `log context LOG --no-link-content --json`,
@@ -79,6 +89,15 @@ or a relevant capability change, validate the affected path using the
 Full host acceptance is not a prerequisite for work using an already verified path.
 Provided setup records are controlled observations, not live environment checks.
 
+Run `lb log preflight-diff LOG --task-id TASK --actor ACTOR --action dispatch --json`
+for the actual executor. Use `takeover` separately for authorized Captain work.
+Reuse valid evidence. Limit local review to the affected inputs and follow
+`recheck` for authorized preparation. A missing or denied check does not
+grant permission. Inspect any original pending reply before another send.
+Keep external design reports attributed. After recording, explicitly synchronize
+Thinking and repeat the comparison. Refresh live identity and coordinator
+authority at the guarded operation.
+
 For a managed Task, derive the complete self-check list from the confirmed route
 and approved work package. Preserve each Sailor's Task, role, and check. Record
 only the exact authorized list with `lb log preflight-plan`. Use an empty list
@@ -102,6 +121,15 @@ result. Reconcile unknown delivery before sending again. Keep valid results in
 the temporary cache and repeat only affected checks after a session or scope
 change. Report unsupported reply channels as unverified. Business dispatch and
 Task ownership changes follow their normal authorized workflow.
+For an enrolled Run, check the current coordinator term before a dispatch or
+binding change. For protected macOS work, verify the exact approved launcher
+and the successful outer policy preflight in the local pane. Treat an ordinary
+Herdr launch as unmanaged. Reuse current Run and Task authorization for normal
+Sailor startup, and keep explicit takeover and Run transfer authorization
+separate from routine readiness checks.
+For the protected Codex native entry point, complete the neutral startup turn
+and compare the host's identity readback with Herdr before binding the seat.
+Refuse business dispatch when the session is absent or mismatched.
 
 
 For coordinated waiting, verify managed Observation setup and stable document/native
@@ -185,6 +213,11 @@ Omit `action` for shared evidence. Record the checked versions or version gap,
 the test rerun command and any actual first action as distinct evidence. If
 delegation is blocked and Captain execution is authorized, check takeover
 readiness with the actual Captain identity and its own execution conditions.
+
+For `build_mismatch` or `build_unknown` in `diagnostics.refusal`, compare
+the sender and recipient version and implementation with each actual
+launcher. Report a dispatch gap and verify the builds before retrying.
+Do not request broader authority to resolve a build difference.
 
 Record task readiness in the bound Thinking document with
 `lb log record-readiness LOG --thinking PATH --input-file FILE --dry-run --json`.

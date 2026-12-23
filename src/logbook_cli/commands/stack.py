@@ -108,7 +108,7 @@ def run(command: str, as_json: bool, **options: Any) -> None:
         except stacks.StackError as exc:
             result.status = exc.status
             result.results = []
-            result.diagnostics = [exc.diagnostic]
+            result.diagnostics = list(exc.diagnostics)
         except OSError as exc:
             result.status = "io_error"
             result.results = []
@@ -165,3 +165,21 @@ def check(json: bool) -> None:
 def build(json: bool) -> None:
     """Refresh the generated index and README region."""
     run("build", json)
+
+
+@stack.command()
+@click.argument("card", callback=slug_option)
+@click.option("--log-id", required=True, callback=slug_option)
+@click.option("--status", type=click.Choice(["trial", "verified"]), required=True)
+@click.option("--evidence", required=True)
+@click.option("--dry-run", is_flag=True)
+@click.option("--expect-preview")
+@JSON
+def use(card, log_id, status, evidence, dry_run, expect_preview, json):
+    """Preview or confirm one registered card use."""
+    from logbook_cli.commands.common import finish
+    from logbook_cli.services import stack_use
+
+    if dry_run == bool(expect_preview):
+        raise click.UsageError("Choose --dry-run or --expect-preview TOKEN.")
+    finish(stack_use.use(resolve_root(None), card, log_id, status, evidence, dry_run, expect_preview), json)

@@ -16,6 +16,7 @@ from logbook_cli.commands.common import (
     finish,
     options,
     resolve_root,
+    run_query,
 )
 from logbook_cli.commands.common import (
     DOCUMENT_TOKEN as TOKEN,
@@ -40,6 +41,8 @@ def task(root: str | None) -> None:
         "--status", type=click.Choice(["todo", "in-progress", "done", "skipped"])
     ),
     click.option("--human", is_flag=True),
+    click.option("--with-execution", is_flag=True, help="Include recorded execution in JSON."),
+    click.option("--group-execution", is_flag=True, help="Group execution rows for Overview."),
     JSON,
 )
 def list_tasks(
@@ -50,9 +53,18 @@ def list_tasks(
     status: str | None,
     human: bool,
     json: bool,
+    with_execution: bool,
+    group_execution: bool,
 ) -> None:
+    if with_execution and not json:
+        raise click.UsageError("--with-execution requires --json")
+    if group_execution and not with_execution:
+        raise click.UsageError("--group-execution requires --with-execution --json")
     finish(
-        tasks.list_tasks(resolve_root(root), log, projects_dir, stage, status, human),
+        tasks.list_tasks(
+            resolve_root(root), log, projects_dir, stage, status, human,
+            with_execution, group_execution,
+        ),
         json,
         "tasks",
     )
@@ -356,3 +368,43 @@ def resolve(
         ),
         json,
     )
+
+
+def selected_id(params):
+    """Capture the stable identity before a rewrite changes the task text."""
+    from logbook_cli.document import LbError, find_task
+    from logbook_cli.services.common import load
+    from logbook_cli.task_identity import bindings
+
+    try:
+        doc = load(resolve_root(params.get("root")), params["log"], load_dependencies=False)
+        item = find_task(doc, params["stage"], params["task"])
+        return next((k for k,(t,_,_) in bindings(doc).items() if t.line==item.line),None)
+    except (LbError,OSError,ValueError):
+        return None
+
+
+@task.command("result-status", help="Inspect remaining result registration steps.")
+@options(ROOT, LOG, click.argument("task_id"), click.option("--ref", required=True),
+         click.option("--receipt-file", metavar="FILE"), JSON)
+def result_status(root, log, task_id, ref, receipt_file, json):
+    from logbook_cli.services.result_status import result_status as inspect_result
+
+    run_query(inspect_result, root, log, json, task_id=task_id, ref=ref, receipt_file=receipt_file)
+
+
+@task.command("ownership", help="Explain execution responsibility and handoff evidence.")
+@options(ROOT, LOG, click.argument("task_id"), JSON)
+def ownership(root, log, task_id, json):
+    from logbook_cli.services.ownership import ownership as inspect_ownership
+
+    run_query(inspect_ownership, root, log, json, task_id=task_id)
+
+
+@task.command("dispatch-check")
+@options(ROOT, LOG, click.argument("task_id"), click.option("--live", is_flag=True), JSON)
+def dispatch_check(root, log, task_id, live, json):
+    """Explain the next preparation step without allocating or sending."""
+    from logbook_cli.services.dispatch_check import dispatch_check as service
+
+    run_query(service, root, log, json, task_id=task_id, live=live)

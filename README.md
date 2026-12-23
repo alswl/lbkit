@@ -1,6 +1,8 @@
 # lbkit
 
-Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for human–agent collaborative delivery. See [VERSION](VERSION) for the source version and [CHANGELOG.md](CHANGELOG.md) for release history.
+English | [简体中文](README.zh-CN.md)
+
+Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for human–agent collaborative delivery. Current version: see [VERSION](VERSION) (`bin/lb --version`). See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Overview
 
@@ -10,21 +12,29 @@ Reusable Logbook coordination skills, Markdown contracts, and the `lb` CLI for h
 - **Captain (coordination agent)** — maintains goals/routes, dependencies, dispatch and progress; personally executes scoped difficult work through takeover
 - **Sailors (execution agents)** — accept self-contained instructions, perform implementation, investigation, testing or review, and return observations without Logbook access
 
+![A release workflow creates a project logbook. The Captain coordinates API, web and QA work across repositories. Agents can roll out within their authorization. The Admiral intervenes only when needed.](docs/guide/assets/overview.svg)
+
 Captain checks completion against the agreed result and applicable executor evidence. Authorization boundaries and human checkpoints remain explicit: plans do not authorize execution, and agents cannot complete human-owned items. They can record when human review starts.
 
 Tasks support direct completion, visible pause/resume and blockers without a compulsory Run or result form. Replacing a Task archives its history and updates explicitly mapped dependencies atomically. Herdr provides verified session open/close and bounded multi-target waiting; runtime idle, exit or message delivery never completes a Task.
 
-The current `0.6.1-dev` source includes Admiral guidance handoff (#44) and
-optional Stacks metadata (#43). The `v0.4.0` release and the earlier
-`v0.6.1-dev` tag predate both merges. Consumers who need these features should
-pin a revision containing both merges and follow the upgrade steps below.
-Use `bin/lb --build-identity` to compare launchers that report the same version.
+**Example — releasing a service and its client.** With testing and rollout already authorized, the Captain coordinates the release across repositories. Sailors test the old client against the new service, fix any incompatibilities and rerun the checks. Once the Captain verifies the results, a Sailor deploys and reports service health. The Admiral steps in only when needed, for example if a fix would break compatibility beyond the agreed scope.
 
 ## Install
 
-Follow the [installation and upgrade guide](docs/guide/install.md). mind-forge is required.
+Follow the [installation and upgrade guide](docs/guide/install.md). You need Git, Python 3.11+, uv and [mind-forge](https://github.com/alswl/mind-forge) (`mf`).
+
+From the root of the Git repository that will hold your logbooks, run
+
+```sh
+git submodule add https://github.com/alswl/lbkit.git .lbkit
+./.lbkit/bin/lbkit install
+./bin/lb --version
+```
 
 ## Skills
+
+![Create a logbook from a workflow, prepare, execute and verify. Rework failed checks or proceed to authorized rollout and verify service health. Approved lessons can improve future templates without changing existing projects.](docs/guide/assets/delivery.svg)
 
 | Skill | Role |
 |---|---|
@@ -35,24 +45,24 @@ Follow the [installation and upgrade guide](docs/guide/install.md). mind-forge i
 | [lb-plan](skills/lb-plan/SKILL.md) | Create or change the route: goals, Tasks, order, dependencies, planned responsibility, skills and acceptance criteria |
 | [lb-preflight](skills/lb-preflight/SKILL.md) | Preview the concrete next step and record actual preparation, risks and gaps |
 | [lb-push](skills/lb-push/SKILL.md) | Execute, delegate, wait, check results and continue within granted authorization |
-| [lb-guidance-handoff](skills/lb-guidance-handoff/SKILL.md) | Give Admiral verified Herdr focus on the designated Sailor and recover guidance after a signed return |
 | [lb-takeover](skills/lb-takeover/SKILL.md) | Captain personally resolves a scoped difficult problem |
 | [lb-handback](skills/lb-handback/SKILL.md) | Return execution to Sailor with verified receipt |
+| [lb-guidance-handoff](skills/lb-guidance-handoff/SKILL.md) | Open a Herdr tab with the current Task context for direct human guidance |
 | [lb-update](skills/lb-update/SKILL.md) | Record current facts, results and Task state while preserving the route; reread human edits without writing by default |
 | [lb-status](skills/lb-status/SKILL.md) | Report current status without writes or cleanup |
 | [lb-overview](skills/lb-overview/SKILL.md) | Map the full delivery route, cross-repository handoffs and human decisions |
 | [lb-retro](skills/lb-retro/SKILL.md) | Consolidate cross-logbook lessons, feedback and skill adoption |
-| [lb-stack](skills/lb-stack/SKILL.md) | Find catalog cards and resources, or record an authorized trial or verification |
+| [lb-stack](skills/lb-stack/SKILL.md) | Find reusable resources and record trials or verification on Stacks cards |
 
 Only `lb-plan` changes the route. Pause/resume and actual blockers are state updates handled by `lb-update`; they do not authorize bypassing dependencies or reassigning work. A mixed request applies its authorized planning changes first, reads back the saved route, then updates progress against the current conditions. Existing explicit decisions need no repeated confirmation.
 
 ```mermaid
 flowchart LR
     Route["Route + progress request"] --> Plan["lb-plan"]
-    Plan --> Read["Read saved route<br/>and current token"]
+    Plan --> Read["Read saved route"]
     Read --> Update["lb-update"]
     Facts["Current facts or Task state"] --> Update
-    Update --> Log["Logbook + document state"]
+    Update --> Log["Save Markdown, then sync state"]
 ```
 
 The planning branch applies when a request changes the route and updates progress together. A request only to reread human edits defaults to read-only alignment.
@@ -75,7 +85,8 @@ Run the CLI from the consuming repository root with `bin/lb`; it treats the curr
 
 ```sh
 bin/lb log list                           # locate project logbooks
-bin/lb log context LOG --json             # current document state and write token
+bin/lb log context LOG --json             # current document and sync state
+bin/lb log briefing LOG                   # review progress and blockers
 bin/lb log check LOG                      # validate one logbook
 bin/lb task list LOG                      # inspect Tasks, including paused work
 bin/lb task next LOG                      # show the next scheduling candidate
@@ -87,16 +98,40 @@ bin/lb skill extract                      # planned Task skill annotations
 bin/lb skill history                      # authorized session skill observations
 ```
 
-Register Task identities before using semantic lifecycle actions. For a completion already supported by the agreed criteria and evidence, preview the write with the current context token:
+Register Task identities before using semantic lifecycle actions. For a completion already supported by the agreed criteria and evidence, preview the change first. Replace `LOG` with the logbook path, `TASK_ID` with the Task ID and the example basis with your evidence.
 
 ```sh
 bin/lb task complete LOG TASK_ID --basis 'Applicable executor result checked' \
-  --expect-version TOKEN --dry-run --json
+  --dry-run --json
 ```
 
-Inspect the preview, then repeat without `--dry-run` and with the same token. Use the returned token for the next operation's own preview. `task pause/resume/block/unblock/cancel/reopen` update existing Task state; pausing a Task does not stop its executor. `task migrate` previews explicit legacy mappings, and `task split` requires reference mappings for identified replacements. See the [domain commands](docs/installable/domain-commands.md) and [CLI reference](docs/installable/lb-cli.md) for arguments and protections.
+Inspect the preview, then repeat without `--dry-run` to apply the authorized change. When an edit returns `sync_required`, refresh the structured view after the edit batch.
 
-Document writes carry the SHA-256 `version_token` returned by `log context --json`; registry and execution records have their own tokens. CAS rejects concurrent changes. Runtime operations also verify their target identities and report partial outcomes; external effects are not a file transaction.
+```sh
+bin/lb log sync-state LOG --json
+bin/lb log context LOG --json
+```
+
+`task pause/resume/block/unblock/cancel/reopen` update existing Task state; pausing a Task does not stop its executor. `task migrate` previews explicit legacy mappings, and `task split` requires reference mappings for identified replacements. See the [domain commands](docs/installable/domain-commands.md) and [CLI reference](docs/installable/lb-cli.md) for arguments and protections.
+
+[Markdown is authoritative](docs/installable/document-state.md#read-and-edit) for Task content and state. Document edits and `log sync-state` require no caller version token. Registry, execution and monitoring writes still need current tokens from their respective contexts. Runtime operations also verify their target identities and report partial outcomes; external effects are not a file transaction.
+
+### Choose a runtime
+
+Herdr is the default. To opt in to Orca, set `settings.runtime.adapter: orca` in `lbkit.yaml`. lb uses the official local Orca CLI. Set `settings.runtime.orca.cli_command` to its absolute path, use the per-process `ORCA_CLI_COMMAND` override, or put `orca` on PATH. Configured launch also requires an explicit Orca mapping on the agent entry. See the [configuration contract](docs/installable/configuration.md).
+
+From the consuming repository root, these commands inspect the build, resolve configuration and show command help without starting either runtime or changing project state.
+
+```sh
+bin/lb --build-identity
+bin/lb config resolve --runtime orca --json
+bin/lb agent herdr --help
+bin/lb agent orca --help
+```
+
+A Captain can dispatch tasks in the same Logbook to different Sailors in Herdr and Orca. Task send follows each verified target binding. An authorized Herdr Captain can dispatch to a local Orca Sailor through the [Orca notification protocol](docs/installable/lb-cli.md#orca-notification-transport). An authorized Orca caller can dispatch to a Herdr Sailor through the [one-operation bridge](docs/installable/lb-cli.md#authorize-one-orca-to-herdr-operation) with a live managed Herdr coordinator. Both paths require verified native identities and local runtime access. Existing Run authority still applies.
+
+For discovery or delivery failures, check the resolved configuration and build identity, then verify the native session and Task binding. Reconcile an unknown send using its original operation before retrying. See [Orca binding and inspection](docs/installable/lb-cli.md#local-orca-task-binding-and-inspection) and the [Herdr workflow](skills/lb-push/references/herdr.md).
 
 ### Herdr waiting
 
@@ -193,7 +228,7 @@ git -C .lbkit switch --detach TARGET_REV
 
 Resolve any local changes before switching; replace `TARGET_REV` with the chosen fetched commit or tag. Review and commit the `.lbkit` pointer change in the consuming repository to pin the upgrade. The [installer](bin/lbkit) refreshes locked dependencies, shared links and missing templates. It merges AGENTS template updates with a verified baseline and applies a checked diff while preserving local additions. Dry-run previews the patch; conflicting edits refuse, and a missing baseline is reported for manual reconciliation. It does not fetch newer code or overwrite existing host configuration.
 
-Review the [Task migration contract](docs/installable/document-state.md#canonical-task-migration) before converting legacy records: current Task state comes from Markdown, and split originals move to a historical sidecar archive. Migration is explicit and CAS-protected; ambiguous legacy facts are refused. Keep consumer documents and their state files together when reviewing or rolling back a migration.
+Review the [legacy run migration guide](docs/installable/lb-cli.md#legacy-run-migration) before converting legacy records. Keep consumer documents and their state files together when reviewing or rolling back a migration.
 
 ## Shared contracts (installed into consuming repositories)
 
@@ -203,7 +238,6 @@ Start at the [documentation index](docs/README.md) for user guides, contributor 
 - [Coordination contracts](docs/installable/coordination.md)
 - [Logbook format](docs/installable/logbook-format.md)
 - [Configuration & runtime adapters](docs/installable/configuration.md)
-- [Stacks metadata contract](docs/installable/stacks.md)
 - [`lb` CLI reference](docs/installable/lb-cli.md)
 
 ## lbkit development

@@ -346,7 +346,7 @@ def server_identity(server):
     if (
         value.get("running") is not True
         or value.get("compatible") is not True
-        or value.get("session") != server
+        or (value.get("session") or "default") != server
         or not isinstance(socket, str)
         or not socket
     ):
@@ -417,9 +417,9 @@ def require_caller_process(server, pane_id):
 
 def caller():
     pane_id = os.environ.get("HERDR_PANE_ID")
-    server = os.environ.get("HERDR_SESSION")
-    if os.environ.get("HERDR_ENV") != "1" or not pane_id or not server:
-        refuse("a managed local Herdr caller with explicit server and pane is required")
+    server = os.environ.get("HERDR_SESSION") or "default"
+    if os.environ.get("HERDR_ENV") != "1" or not pane_id:
+        refuse("a managed local Herdr caller with an explicit pane is required")
     scope = server_identity(server)
     require_caller_process(server, pane_id)
     pane, identity = live_agent(server, pane_id)

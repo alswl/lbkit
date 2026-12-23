@@ -1,7 +1,7 @@
 ---
 name: lb-overview
 version: 0.6.1-dev
-description: "Turn an existing Logbook into an end-to-end delivery overview with Mermaid diagrams for handoff, release or acceptance review. Use for Stage and Task maps, cross-repository sequences, delivery handoffs and human decisions. Use lb-status for current progress and lb-plan for route changes."
+description: "Map a Logbook into one diagram per Stage for handoff, release or acceptance review. Deliver each requested target as native Mermaid, controlled HTML, terminal diagram rendering or terminal activity lookup. Report the actual renderer and runtime outcome, or explain why an activity-only lookup did not invoke a renderer. Use lb-status for progress and lb-plan for route changes."
 ---
 
 # Map the delivery route
@@ -12,13 +12,49 @@ Follow the consuming repository's root `AGENTS.md` and the [document read workfl
 
 Read relevant authorized Thinking and result records for candidates, entry points, gates and handoff evidence. Use evidence only for the action, candidate and environment it covers. Label historical evidence and proposals where they affect a handoff. For conflicting or missing sources, state what could not be reconciled or checked and keep the affected fact unverified. Resolve dependency direction against the direct prerequisites before drawing.
 
+Use `bin/lb task list --with-execution --group-execution --json` for an
+execution overview across projects. Pass `"$LOG_MARKDOWN_PATH"` for one
+Logbook. Use the returned `tasks`, `groups` and `attention` together, with group
+and attention indexes referring to the same deduplicated task list. Show the
+executor alongside the machine evidence, bound directory and verification
+time. A relative `local` or saved profile label does not identify a physical
+host. Highlight active Tasks without a recorded start, unreadable rows and
+unknown machines. Preserve repository and assignee when the executor is
+unknown. An empty shell or submitted message supplies no start evidence.
+If the option is unavailable, mark execution attribution as unverified.
+
 Before drawing, make a reviewable mapping with one row and a unique, stable key per Activity. Record its Stage, initiator, recipient, action or deliverable, status, source locator and known Skill, CLI or platform entry point. Separate PR events, automated checks and human acceptance even when a single Task records them. Assess outcome and actor evidence independently for each row. Mark an Activity completed only with applicable evidence. Mark a known future action as planned and an asserted outcome without settled evidence as unverified. Attach planned tools to the planned actions they support and cite execution evidence for any claimed use.
 
 ## Choose the requested output
 
-- **Full overview.** Include a summary of the delivery goal, current breakpoint or recorded outcome, and next handoff condition. Include a Stage table in route order with the responsible repository or role, deliverable and exit condition. Under each Stage, include the Activity mappings in the table using the same keys as the diagram. At human gates include the review input, applicable candidate or environment, and clearance condition. When Task detail is requested, include Task IDs, recorded owners, direct prerequisites and current states under their Stages. Keep unresolved facts visible.
+- **Full overview.** Include a summary of the delivery goal, current breakpoint or recorded outcome, and next handoff condition. Include a Stage table in route order with the responsible repository or role, deliverable and exit condition. Under each Stage, include the Activity mappings using the same keys as the diagram. Omit a duplicate Activity table when the diagram provides the complete mapping and evidence. At human gates include the review input, applicable candidate or environment, and clearance condition. When Task detail is requested, include Task IDs, recorded owners, direct prerequisites and current states under their Stages. Keep unresolved facts visible.
 - **Diagrams only.** Use one page H1 and one H2 with its corresponding diagram for every route Stage, in route order. Use only the Stage headings at H2. Put the Activity key on every Activity arrow and resolve it within the same diagram in an adjacent note or a keyed legend. Give each key an approved source locator and the known Skill, CLI or platform entry point. Mark missing source or tool details as unverified. Put shared explanations and Stage-specific dependencies, conditions, evidence gaps and render limitations in the corresponding diagram notes or legend. This mapping must be visible within the diagram without a separate table, heading or paragraph.
-- **Mermaid in either mode.** Use a `flowchart` for a simple route and a `sequenceDiagram` for each Stage with cross-repository handoffs. In diagrams-only mode a simple Stage still gets its own diagram. Draw direct dependency arrows from prerequisite to dependent where both endpoints appear. Name an out-of-diagram prerequisite in the dependent Stage's diagram.
+- **Mermaid in either mode.** In both full and diagrams-only output, create exactly one diagram per Stage in route order. Use a `flowchart` for a simple Stage and a `sequenceDiagram` for a Stage with cross-repository handoffs. Keep long handoffs in their own Stage diagram. Draw direct dependency arrows from prerequisite to dependent where both endpoints appear. Name an out-of-diagram prerequisite in the dependent Stage's diagram.
+
+## Present the reviewed diagrams
+
+Review the [mapping](references/stage-presentation.md) against task IDs,
+Stage order, actions, status and evidence. Supply `from` and `to` only for known
+endpoints. Explain unresolved relations and preserve numbered notes. Omit
+`mermaid` for generated source or keep an approved diagram with visible
+`ID ·` labels. Never guess a participant.
+
+Run `lb log overview LOG --input-file FILE --format json` and check the
+reported gaps. Reuse that exact input for each requested `--format mermaid`,
+`html` or `text`. For HTML and terminal diagrams set `LB_OVERVIEW_RUNTIME`
+to the approved absolute runtime directory described in the
+[HTML](references/stage-presentation.md) and [terminal](references/text-output.md)
+guides. Check browser results per Stage. Preserve successful diagrams and
+report each fallback independently. Use `--width N` for terminal columns.
+For a single lookup add `--activity ID` to text or JSON. Report the locator
+and that rendering was skipped. Run the diagram path separately if requested.
+The original presenter remains available for reviewed mappings.
+
+Report each requested target's actual tool outcome in the final response.
+For rendered text, report Skill discovery, runtime reuse or installation, and
+each Stage's result or fallback. For terminal lookup, report the locator,
+selected ID and width. Describe an unrun step as unrun. Report installations
+only when they occurred.
 
 ## Draw Stage sequences
 
@@ -117,26 +153,15 @@ function colorActivities(svg, activities) {
 
 For example, the row for opening the PR is `{ from: "L", to: "P", label: "F01 Done · Open PR", status: "completed" }`. Use one row per message, with `planned` and `unverified` for the gray cases. Each message gets its own copy of the arrowhead. On a light background, use a white text halo where lifelines cross labels. For the pinned preview, scope `paint-order: stroke fill; stroke: white; stroke-width: 4px; stroke-linejoin: round` to `.messageText`, `.loopText` and `.loopText > tspan` on white. The label fill still matches its message and tip.
 
-In the controlled HTML preview, place the diagram in a named, focusable scroll region, for example a `div` with `data-diagram-scroll`, `role="region"`, `aria-label` set to the Stage name, and `tabindex="0"`. Use `overflow-x: auto; max-width: 100%` on the region and keep the SVG at a readable width, using its viewBox width if needed. Add a visible focus outline and a scroll instruction within the figure. For reliable keyboard scrolling, handle unmodified horizontal arrow keys on the focused region:
-
-```javascript
-for (const region of document.querySelectorAll("[data-diagram-scroll]")) {
-  region.addEventListener("keydown", event => {
-    if (event.target !== region || event.altKey || event.ctrlKey || event.metaKey ||
-        event.shiftKey || region.scrollWidth <= region.clientWidth) return;
-    const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-    if (!direction) return;
-    event.preventDefault();
-    region.scrollLeft += direction * Math.max(1, Math.floor(region.clientWidth / 2));
-  });
-}
-```
+The controlled preview supplies a focusable scroll container for each diagram.
+Check fit and actual size independently for each Stage and use the Activity
+locator to verify the visible ID and intended lane or evidence note.
 
 ## Share and verify
 
-Default to compact Markdown with fenced Mermaid blocks. For a destination without Mermaid rendering, deliver the Mermaid source with a rendered diagram or readable text sequence. For requested HTML, include the diagrams and a readable text fallback. In diagrams-only mode, attach any text fallback to its corresponding diagram.
+Default to compact Markdown with fenced Mermaid blocks. For requested HTML, include the diagrams and readable text fallback. For terminal diagram requests, deliver each verified text render or its readable Stage fallback. For terminal activity lookup, deliver the requested record from the same mapping. In diagrams-only mode, attach each fallback to its corresponding Stage.
 
-Before delivery, compare the diagrams with the Activity mapping and sources. Check dependency direction, actual owners, lane order and groups, statuses, branch conditions, and fragment boundaries. Check each lane against its recorded type and label, including that each repository-assigned Agent label is exactly its repository name after removing the icon. Trace every Activity arrow by key to its source and tool in the diagram or full overview table. Render the actual output at desktop and narrow viewport widths. Inspect participant icons, box and loop extents, clipping, unintended line and label overlaps, contrast, and legibility. At narrow widths, tab to the scroll region, confirm visible focus, and use real ArrowRight and ArrowLeft key presses to measure changes in its scroll offset and reach the last lane. Setting the offset directly verifies geometry only. Report untested keyboard behavior as unverified. In a colored render, check the line, label and arrowhead for completed, planned and unverified messages, including differently colored messages that originally shared a marker.
+Before delivery, compare the diagrams with the Activity mapping and sources. Check dependency direction, actual owners, lane order and groups, statuses, branch conditions, and fragment boundaries. Check each lane against its recorded type and label, including that each repository-assigned Agent label is exactly its repository name after removing the icon. Trace every Activity arrow by key to its source and tool in the diagram or full overview table. For browser-rendered output, render the actual output at desktop and narrow viewport widths. Inspect participant icons, box and loop extents, clipping, unintended line and label overlaps, contrast, and legibility. At narrow widths, tab to the scroll region, confirm visible focus, and use real ArrowRight and ArrowLeft key presses to measure changes in its scroll offset and reach the last lane. Setting the offset directly verifies geometry only. Report untested keyboard behavior as unverified. In a colored render, check the line, label and arrowhead for completed, planned and unverified messages, including differently colored messages that originally shared a marker.
 
 Record the renderer and browser versions, environment, viewport dimensions, limitations and a rerunnable command or preview entry point. Use temporary private material for verification evidence within the authorized scope. Report unavailable checks and unresolved facts as unverified. In diagrams-only output, place any visible limitations in the applicable diagram or its legend or note.
 

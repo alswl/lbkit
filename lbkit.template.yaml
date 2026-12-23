@@ -9,8 +9,10 @@ settings:
     project_root: projects
     mind_forge_guide: null
   runtime:
-    adapter: null
+    adapter: null # null selects Herdr; explicit runtime commands can select Orca.
     quota: {}
+    # orca:
+    #   cli_command: /absolute/path/to/orca
     herdr:
       workspace_id_env: HERDR_WORKSPACE_ID
       label_prefix: ^
@@ -31,4 +33,6 @@ settings:
     # execution_seats:
     #   default: 3
     #   machines: {local: 2}
+# Add an optional native launch mapping to an approved agents entry:
+#   orca: {agent_id: codex, model: example-model, effort: low, surface: terminal}
 agents: {}

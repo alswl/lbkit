@@ -14,7 +14,12 @@ A changed ref has unknown provenance until explicitly registered; keep original
 source history. Completion is separate: task complete with evidence/--confirmed
 when required, then sync-state. These document writes do not carry document CAS.
 
-On sync refusal, first reread current Markdown and the public diagnostics/help.
+On interruption run `lb task result-status LOG TASK --ref REF --json`.
+Supply `--receipt-file FILE` only for a retained, redacted failure matching this
+result. Without it report prior failure as unknown. Follow the first unfinished
+step after checking the current criteria, original binding and version. Use a
+distinct versioned reference for conflicting provenance. Never infer completion
+from registration. On sync refusal reread current Markdown and public diagnostics.
 Preserve the saved artifact; after the document is valid, retry sync and remaining
 source registration. Respect host restrictions on toolkit source access: ordinary
 progress maintenance does not authorize reading or editing lbkit implementation

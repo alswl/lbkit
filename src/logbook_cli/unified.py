@@ -8,7 +8,7 @@ import os
 import re
 import stat
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from logbook_cli import state
@@ -80,6 +80,10 @@ def read(path, root=None):
             or not isinstance(ex.get("facts"), list)
         ):
             raise ValueError("invalid execution")
+        if "coordinator_history" in ex:
+            from logbook_cli.services.run_ownership import validate_history
+
+            validate_history(ex["coordinator_history"])
         if not re.fullmatch(r"[0-9a-f]{32}", identity["run_id"]):
             raise ValueError("invalid run ID")
         if "preflight" in value:
@@ -105,7 +109,7 @@ def read(path, root=None):
             "result_sources",
         }
         for key, runtime in ex["tasks"].items():
-            if not isinstance(runtime, dict) or set(runtime) != required_runtime:
+            if not isinstance(runtime, dict) or set(runtime) - {"authority"} != required_runtime:
                 raise ValueError("invalid Task runtime shape: " + key)
             if (
                 not isinstance(runtime["assignment_revision"], int)
@@ -115,6 +119,10 @@ def read(path, root=None):
                 or not isinstance(runtime["result_sources"], dict)
             ):
                 raise ValueError("invalid Task runtime collections")
+            if "authority" in runtime:
+                from logbook_cli.task_authority import validate_journal
+
+                validate_journal(runtime["authority"])
             if (
                 runtime["current_binding_id"] is not None
                 and runtime["current_binding_id"] not in runtime["execution_bindings"]
@@ -129,6 +137,7 @@ def read(path, root=None):
                 or not owner["subject_id"].strip()
             ):
                 raise ValueError("invalid Task assignee")
+        sequences = set()
         for key, operation in ex["operations"].items():
             if (
                 not isinstance(operation, dict)
@@ -150,6 +159,11 @@ def read(path, root=None):
                 )
             ):
                 raise ValueError("invalid send operation")
+            if "dispatch_sequence" in operation:
+                sequence = operation["dispatch_sequence"]
+                if type(sequence) is not int or sequence < 1 or sequence in sequences:
+                    raise ValueError("invalid dispatch sequence")
+                sequences.add(sequence)
         dispatches = ex.get("monitoring_dispatches", {})
         if not isinstance(dispatches, dict):
             raise ValueError("invalid monitoring dispatches")
@@ -394,6 +408,27 @@ def writer(root, log, dry_run=False):
             yield
         finally:
             os.close(fd)
+
+
+@contextmanager
+def retry_writer(root, log, dry_run=False, *, timeout=2.0):
+    """Retry only failed admission. Never rerun a body that could have written."""
+    import time
+
+    from logbook_cli.storage import WriterBusy
+
+    deadline = time.monotonic() + timeout
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(writer(root, log, dry_run))
+                break
+            except WriterBusy:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(0.05, remaining))
+        yield
 
 
 def publish(path, value):

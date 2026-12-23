@@ -51,6 +51,8 @@ def inspect(
         else context(doc, no_link_content=no_link_content)
     )
     result["execution"] = execution_view(doc)
+    if view == "context":
+        result["run_coordinator"] = result["execution"]["run_coordinator"]
     if doc.markdown_authority:
         result["sync_status"] = doc.sync_status
     if view == "context" and (diagnostics := run_diagnostics(doc)):

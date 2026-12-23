@@ -76,8 +76,8 @@ class SeatInventoryTests(unittest.TestCase):
                     "agent_status": "done",
                     "terminal_id": "t1",
                 },
-                "w1:p2": {"terminal_id": "t2"},
-                "w1:p3": {"terminal_id": "t3"},
+                "w1:p2": {"terminal_id": "t2", "agent_status": "unknown"},
+                "w1:p3": {"terminal_id": "t3", "agent": "unknown", "agent_status": "unknown"},
                 "w1:p4": {"terminal_id": "replacement"},
             },
             "review": {"w1:p1": {"agent": "codex", "agent_status": "working"}},
@@ -240,3 +240,59 @@ class SeatAdmissionTests(unittest.TestCase):
             code, message = second_result.result(timeout=10)
         self.assertEqual(code, EXIT_REFUSED)
         self.assertIn("active=1 limit=1 remaining=0", message)
+
+
+class ScheduleInventoryTests(unittest.TestCase):
+    def test_aliases_share_inventory_and_reservations_only_within_a_scan(self):
+        from contextlib import nullcontext
+
+        targets = {("remote", "default"), ("r1", "default")}
+        entries = {"reservation": {"server": "default", "pane": "w1:p1"}}
+        panes = {
+            "default": {
+                "w1:p1": {"agent": "codex"},
+                "w1:p2": {"agent_status": "working"},
+                "w1:p3": {},
+            }
+        }
+        with (
+            patch.object(capacity, "policy", return_value={"default": 4}),
+            patch.object(
+                capacity,
+                "machine_profiles",
+                return_value=[
+                    profile("r1", "remote", "one"),
+                    profile("r2", "other", "two"),
+                ],
+            ) as profiles,
+            patch.object(
+                capacity, "journal", return_value=nullcontext((entries, None))
+            ),
+            patch.object(capacity, "inventory", return_value=panes) as inventory,
+        ):
+            self.assertEqual(
+                capacity.schedule_capacity(Path(), targets, [], live=False), {}
+            )
+            profiles.assert_not_called()
+            inventory.assert_not_called()
+            for attempt in (1, 2):
+                result = capacity.schedule_capacity(
+                    Path(),
+                    targets,
+                    [("r1", "default", "w1:p1"), ("remote", "default", "w1:p4")],
+                    live=True,
+                )
+                self.assertEqual(inventory.call_count, attempt)
+                self.assertEqual(inventory.call_args.args, ("r1", "default"))
+                self.assertEqual(result["remote", "default"]["active"], 3)
+                self.assertEqual(result["r1", "default"]["remaining"], 1)
+            entries["lost"] = {"server": "default", "pane": None}
+            result = capacity.schedule_capacity(Path(), targets, [], live=True)
+            self.assertIsNone(result["r1", "default"]["remaining"])
+            self.assertEqual(result["r1", "default"]["unresolved"], ["lost"])
+            inventory.reset_mock()
+            inventory.side_effect = LbError("unavailable")
+            self.assertEqual(
+                capacity.schedule_capacity(Path(), targets, [], live=True), {}
+            )
+            inventory.assert_called_once_with("r1", "default")

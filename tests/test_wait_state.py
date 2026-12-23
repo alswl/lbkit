@@ -175,6 +175,10 @@ class WaitStateTest(unittest.TestCase):
         second = {**first, "state_change_seq": 12, "completion_seq": 12}
         context, events = self.reducer.observe(context, second, dispatch=dispatch)
         self.assertEqual([event["kind"] for event in events], ["settled"])
+        self.assertEqual(events[0]["operation_id"], "next")
+        self.assertEqual(events[0]["native_completion"], {
+            "terminal_id": terminal, "state_change_seq": 12,
+        })
         context = json.loads(json.dumps(context))
         _, events = self.reducer.observe(context, second, dispatch=dispatch)
         self.assertEqual(events, [])
@@ -232,6 +236,10 @@ class WaitStateTest(unittest.TestCase):
         }
         context, events = self.reducer.observe(self.reducer.initial(self.target), first)
         self.assertEqual([event["kind"] for event in events], ["settled"])
+        self.assertEqual(events[0]["native_completion"], {
+            "terminal_id": "example-terminal", "state_change_seq": 12,
+        })
+        self.assertNotIn("operation_id", events[0])
         dispatch = {
             "operation_id": "in-flight",
             "baseline": {

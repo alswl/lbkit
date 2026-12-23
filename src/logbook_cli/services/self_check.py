@@ -142,6 +142,8 @@ def _require_no_pending_reply(operations, request, cwd, now):
 
 
 def send(root, log, input_file, execution_token, dry_run=False):
+    from logbook_cli.services.run_ownership import require_coordinator, transport_fence
+
     data = _input(load(root, log), input_file)
     if not isinstance(data, dict) or set(data) != {
         "task_id",
@@ -165,6 +167,7 @@ def send(root, log, input_file, execution_token, dry_run=False):
     _, run = unified.locate(doc.root, doc.path, required=True)
     if unified.section_token(run, "execution") != execution_token:
         raise LbError("execution version conflict", EXIT_REFUSED)
+    require_coordinator(run)
     plan, check, recipient = _planned(doc, run, task_id, check_id)
     operations = run["execution"]["operations"]
     request = {
@@ -193,7 +196,10 @@ def send(root, log, input_file, execution_token, dry_run=False):
 
     from logbook_cli.services import herdr_capacity
 
-    with nullcontext() if dry_run else observation.action_lock(doc, recipient.native):
+    with (
+        transport_fence(doc, dry_run=dry_run),
+        nullcontext() if dry_run else observation.action_lock(doc, recipient.native),
+    ):
         pinned, current = _live(recipient)
         if dry_run:
             herdr_capacity.check_reuse(doc.root, pinned)
@@ -240,6 +246,7 @@ def send(root, log, input_file, execution_token, dry_run=False):
                         "Task or execution changed before preparation send",
                         EXIT_REFUSED,
                     )
+                require_coordinator(current_run)
                 actual_plan, _, actual_recipient = _planned(
                     latest, current_run, task_id, check_id
                 )

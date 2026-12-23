@@ -21,7 +21,20 @@ from logbook_cli.services.route_evidence import (
 from logbook_cli.services.route_scope import route_scope
 
 
+def unsettled_orca_operation(execution, task_id, binding_id=None):
+    from logbook_cli.services.orca_claim import status
+
+    return any(
+        "notification" in operation and operation["request"].get("task_id") == task_id
+        and (binding_id is None or operation["request"].get("binding_id") == binding_id)
+        and status(operation) not in {"not_submitted", "result"}
+        for operation in execution["operations"].values()
+    )
+
+
 def unresolved_operation(execution, task_id, *, across_tasks=False):
+    from logbook_cli.services.herdr_pickup import revoked
+
     observed = {
         fact["operation_id"]: fact["outcome"]
         for fact in execution.get("facts", ())
@@ -34,6 +47,7 @@ def unresolved_operation(execution, task_id, *, across_tasks=False):
             op["outcome"] == "submitted"
             and execution_records.operation_task(op) == task_id
             and op.get("provenance") != "takeover"
+            and not revoked(op)
             and op["request"].get("action") != "self-check"
             and (
                 op.get("legacy_attempt_ids")
@@ -45,6 +59,41 @@ def unresolved_operation(execution, task_id, *, across_tasks=False):
         for operation_id, op in execution["operations"].items()
     )
 
+
+
+def herdr_pickup_unsettled(operation_id, operation, tasks):
+    from logbook_cli.services.herdr_pickup import revoked
+
+    request = operation["request"]
+    if request.get("delivery") != "herdr_claim":
+        return False
+    if operation["outcome"] == "unknown":
+        return True
+    if operation["outcome"] == "not_submitted" or revoked(operation):
+        return False
+    sources = tasks.get(request.get("task_id"), {}).get("result_sources", {})
+    return not any(
+        item.get("native_evidence")
+        and item.get("source", {}).get("operation_id") == operation_id
+        and item["source"].get("binding_id") == request.get("binding_id")
+        for item in sources.values()
+    )
+
+
+def unsettled_herdr_pickup(execution, task_id=None):
+    return any(
+        (task_id is None or operation["request"].get("task_id") == task_id)
+        and herdr_pickup_unsettled(identifier, operation, execution.get("tasks", {}))
+        for identifier, operation in execution["operations"].items()
+    )
+
+
+def require_binding_settled(execution, task_id):
+    if (
+        unresolved_operation(execution, task_id) or unsettled_orca_operation(execution, task_id)
+        or unsettled_herdr_pickup(execution, task_id)
+    ):
+        raise LbError("Reconcile the Task operation before changing execution binding", EXIT_REFUSED)
 
 def takeover_gap(execution, task_id, actor):
     projected = execution_facts.project(
@@ -65,7 +114,7 @@ def takeover_gap(execution, task_id, actor):
     return None
 
 
-def evaluate(doc, run, task_id, actor=None, action="dispatch"):
+def evaluate(doc, run, task_id, actor=None, action="dispatch", *, live_checks=True):
     identity = run["identity"]
     gaps = []
     checks = {}
@@ -142,7 +191,9 @@ def evaluate(doc, run, task_id, actor=None, action="dispatch"):
                 except LbError as exc:
                     gap("self_check", str(exc))
                 else:
-                    if plan is not None and plan["checks"]:
+                    if plan and plan["checks"] and not live_checks:
+                        gap("self_check", "Verify the authorized self-check recipient live.")
+                    elif plan is not None and plan["checks"]:
                         from logbook_cli.services.self_check import verify
 
                         verify(doc, run, task_id, plan, gap)
@@ -294,8 +345,9 @@ def require_ready(doc, run, task_id, actor):
 
 
 def takeover_transition(
-    operations, operation_id, request, transition, evidence=None, nonstarts=()
+    operations, operation_id, request, transition, evidence=None, nonstarts=(), *, tasks=None,
 ):
+
     existing = operations.get(operation_id)
     if existing and existing["request"] != request:
         raise LbError("operation ID belongs to another request", EXIT_REFUSED)
@@ -306,8 +358,11 @@ def takeover_transition(
             if operation["outcome"] == "unknown" or (
                 operation["request"].get("task_id") == request["task_id"]
                 and operation["outcome"] == "submitted"
-                and operation["request"].get("action") != "self-check"
-                and prior_id not in nonstarts
+                and (
+                    herdr_pickup_unsettled(prior_id, operation, tasks or {})
+                    if operation["request"].get("delivery") == "herdr_claim"
+                    else operation["request"].get("action") != "self-check" and prior_id not in nonstarts
+                )
             ):
                 raise LbError(
                     "reconcile the existing operation before takeover", EXIT_REFUSED
@@ -353,6 +408,10 @@ def record_takeover(
         if token != unified.section_token(run, "execution"):
             raise LbError("execution version conflict", EXIT_REFUSED)
         ex = run["execution"]
+        if transition == "reserve":
+            from logbook_cli.services.run_ownership import require_coordinator
+
+            require_coordinator(run)
         request = {
             "run_id": run["identity"]["run_id"],
             "task_id": task_id,
@@ -371,6 +430,7 @@ def record_takeover(
                 if fact["kind"] == "business-action"
                 and fact["outcome"] == "not_started"
             },
+            tasks=ex["tasks"],
         )
         if may_start:
             if get(doc)["value"] != "active":
@@ -380,6 +440,17 @@ def record_takeover(
                 raise LbError(
                     "first start: " + " ".join(result["recovery"]), EXIT_REFUSED
                 )
+            op["dispatch_sequence"] = execution_records.next_dispatch_sequence(
+                ex["operations"].values()
+            )
+            history = ex.get("coordinator_history", [])
+            if history:
+                current_coordinator = history[-1]
+                op["coordinator_evidence"] = {
+                    "kind": "host_fingerprint",
+                    "machine_id": current_coordinator["coordinator"]["machine_id"],
+                    "verified_at": datetime.now(timezone.utc).isoformat(),
+                }
         if ex["operations"].get(operation_id) != op:
             ex["operations"][operation_id] = op
             unified.publish_run(doc.root, target, run)
@@ -390,3 +461,33 @@ def record_takeover(
                 "execution_version_token": unified.section_token(run, "execution"),
             }
         )
+
+
+def evidence_status(doc, task, observation, machine):
+    """Explain the existing readiness predicates without changing admission."""
+    if observation.get("status") == "not_applicable" and not summarize([observation]):
+        return "reusable", "not_applicable"
+    if observation.get("status") != "ready":
+        return "unverified", "reported_gap"
+    if not observation_current(observation, machine):
+        return "stale", "machine_changed" if observation.get(
+            "machine", machine
+        ) != machine else "expiry"
+    if observation.get("task_id"):
+        if observation.get("criteria_digest") != task_identity.criteria(task):
+            return "stale", "criteria_changed"
+        skills = observation.get("skills")
+        if not isinstance(skills, list) or not all(
+            isinstance(s, str) and s.strip() for s in skills
+        ):
+            return "unverified", "skills_unknown"
+        if missing_skills(task, skills):
+            return "stale", "skills_changed"
+    try:
+        if not inputs_current(doc, observation.get("inputs", {})):
+            return "unverified", "inputs_unverified"
+    except LbError as exc:
+        if "digest does not match" in exc.message:
+            return "stale", "input_changed"
+        return "unverified", "input_unavailable"
+    return "reusable", "current"

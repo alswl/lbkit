@@ -96,7 +96,7 @@ def publish(snapshot: Snapshot, directory_fd: int, outputs: dict[str, bytes],
 
         for path, stage in staged.items():
             snapshot.recheck()
-            verify_stage(directory_fd, stage, path)
+            verify_stage(directory_fd, stage, path, outputs[path])
             target = path.rsplit("/", 1)[-1]
             os.replace(stage.name, target, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
             updated.append(path)
@@ -117,10 +117,17 @@ def publish(snapshot: Snapshot, directory_fd: int, outputs: dict[str, bytes],
                 os.unlink(stage.name, dir_fd=directory_fd)
 
 
-def verify_stage(directory_fd: int, stage: Staged, path: str) -> None:
+def verify_stage(directory_fd: int, stage: Staged, path: str, expected: bytes) -> None:
     try:
         info = os.stat(stage.name, dir_fd=directory_fd, follow_symlinks=False)
     except FileNotFoundError:
         raise conflict(path, "Staged output disappeared.") from None
     if (info.st_dev, info.st_ino) != (stage.device, stage.inode):
         raise conflict(path, "Staged output changed identity.")
+
+    if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+        raise conflict(path)
+    fd = os.open(stage.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    with os.fdopen(fd, "rb") as stream:
+        if signature(os.fstat(fd)) != signature(info) or stream.read() != expected:
+            raise conflict(path, "Staged content changed.")

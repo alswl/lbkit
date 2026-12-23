@@ -8,6 +8,7 @@ from unittest.mock import patch
 from logbook_cli.document import EXIT_REFUSED, LbError, parse_text
 from logbook_cli.services import workflows
 from logbook_cli.services.common import Result
+from logbook_cli.services.instance_status import binding_status, next_steps
 
 
 class InstancePublicationTests(unittest.TestCase):
@@ -161,3 +162,32 @@ class WorkflowDiffTests(unittest.TestCase):
                 with self.assertRaisesRegex(LbError, "one pinned workflow record") as error:
                     workflows.read_creation_provenance(doc)
                 self.assertEqual(error.exception.code, EXIT_REFUSED)
+
+
+class InstanceTests(unittest.TestCase):
+    def test_missing_receipt(self):
+        self.assertEqual(
+            next_steps(True, "missing", "pending", "missing", "missing", [], False),
+            ["verify_original_receipt"],
+        )
+
+    def test_conflicting_paths(self):
+        run = {"identity": {"log_path": "main", "document_paths": ["main", "other"]}}
+        self.assertEqual(
+            binding_status(run, "main", ["main", "prompt", "thinking"]), "conflict"
+        )
+
+    def test_preserve_prompt(self):
+        self.assertEqual(
+            next_steps(True, "verified", "pending", "edited", "missing", [], False),
+            ["review_prompt", "prepare_thinking"],
+        )
+
+    def test_only_missing(self):
+        self.assertEqual(
+            next_steps(True, "verified", "complete", "matched", "verified", [], False),
+            ["sync_state"],
+        )
+        self.assertFalse(
+            next_steps(True, "verified", "complete", "matched", "verified", [], True)
+        )

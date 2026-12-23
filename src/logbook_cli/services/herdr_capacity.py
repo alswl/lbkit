@@ -132,7 +132,8 @@ def snapshot(live, reservations):
         (server, pane_id)
         for server, panes in live.items()
         for pane_id, pane in panes.items()
-        if pane.get("agent") or pane.get("agent_status")
+        if pane.get("agent") not in (None, "", "unknown")
+        or pane.get("agent_status") not in (None, "", "unknown")
     }
     retained = {}
     unresolved = []
@@ -156,7 +157,7 @@ def state_directory():
 
 
 @contextmanager
-def journal(machine, *, write=False):
+def journal(machine, *, write=False, nonblocking=False):
     directory = state_directory()
     identity = hashlib.sha256(machine.encode()).hexdigest()
     path = directory / f"{identity}.json"
@@ -168,7 +169,8 @@ def journal(machine, *, write=False):
         if write or lock.exists():
             flags = os.O_RDWR | os.O_CREAT if write else os.O_RDONLY
             fd = os.open(lock, flags | os.O_NOFOLLOW, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+            mode = fcntl.LOCK_EX if write else fcntl.LOCK_SH
+            fcntl.flock(fd, mode | fcntl.LOCK_NB if nonblocking else mode)
         raw = path.read_bytes() if path.exists() else None
         entries = json.loads(raw) if raw is not None else {}
         if not isinstance(entries, dict) or any(
@@ -371,3 +373,70 @@ def reconcile(root, machine, operation, pane, not_created, released, decision):
         "pane": pane,
         "decision": decision,
     }
+
+
+def schedule_capacity(root, targets, in_flight, *, live):
+    """One read per resolved machine, including negative results. Never allocate."""
+    if not live or not targets:
+        return {}
+    config = policy(root)
+    profiles = []
+    limits = {}
+    try:
+        if any(machine != "local" for machine, _ in targets) or any(
+            name != "local" for name in (config or {}).get("machines", {})
+        ):
+            profiles = machine_profiles()
+        limits = overrides(config, profiles)
+    except LbError:
+        return {}
+    resolved = {}
+    results = {}
+    for selector, server in sorted(targets):
+        try:
+            identity, actual = resolve(selector, profiles, server or None)
+            resolved[selector, server] = identity, actual
+        except (LbError, OSError, ValueError, AttributeError):
+            continue
+    # Resolve occupied aliases from the same profile snapshot without probing
+    # a machine merely because it holds an in-flight Task.
+    holders = dict(resolved)
+    for selector, server, _ in in_flight:
+        if selector == "local":
+            holders[selector, server] = ("local", server)
+        elif profiles and (selector, server) not in holders:
+            try:
+                holders[selector, server] = resolve(selector, profiles, server)
+            except LbError:
+                return {}
+    machines = {}
+    for identity, server in resolved.values():
+        if identity not in machines:
+            machines[identity] = None
+            try:
+                live_panes = inventory(identity, server)
+                with journal(identity, nonblocking=True) as (entries, _):
+                    occupied, _, unresolved = snapshot(live_panes, entries)
+                for selector, name, pane in in_flight:
+                    mapped = holders.get((selector, name))
+                    if mapped and mapped[0] == identity:
+                        occupied.add((name, pane))
+                limit = limits.get(identity, (config or {}).get("default"))
+                machines[identity] = {
+                    "machine": identity,
+                    "servers": sorted(live_panes),
+                    "limit": limit,
+                    "active": len(occupied),
+                    "unresolved": unresolved,
+                    "remaining": None
+                    if unresolved or limit is None
+                    else max(0, limit - len(occupied)),
+                    "occupied": occupied,
+                }
+            except (LbError, OSError, ValueError, AttributeError):
+                pass
+    for target, (identity, server) in holders.items():
+        record = machines.get(identity)
+        if record and server in record["servers"]:
+            results[target] = record
+    return results

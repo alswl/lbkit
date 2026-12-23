@@ -6,6 +6,14 @@ description: "Return execution to Sailor when the human permits delegation or a 
 
 ## Read handback state safely
 
+Use `lb task ownership LOG TASK --json` before resuming. Match the effective
+release, operation and current recipient binding. Reuse matching runtime
+evidence in any arrival order. For record_consolidated_handoff, verify and
+record the four existing observations together through the normal guarded
+execution writer. Do not repeat the send. Keep Captain responsible until
+the record confirms transfer. Check each operation with `task execution-check`.
+A Task handback cannot change the Run coordinator or other Tasks.
+
 For local status and Logbook or Thinking structure, use
 `lb log context DOC --no-link-content --json` and
 `lb log check DOC --no-link-content --json` as applicable. Keep the option on
@@ -36,6 +44,10 @@ report pending writes and verification gaps instead of silently stopping or bypa
 Transfer only authorized execution to Sailor. The current session remains Captain,
 retaining coordination, route decisions, monitoring, return alignment and human
 communication. Closing one task's status does not release takeover for later tasks.
+Keep the Run coordinator term across execution handback. Release ends the
+Captain managed edit lane. Verify the receiving Sailor's current native
+binding and accepted handback before attempting another edit. An expired or
+revoked grant does not establish Sailor receipt or readiness.
 
 Read the [takeover contract](../../docs/installable/coordination.md#scoped-takeover-and-execution-handoff),
 current Logbook, actual takeover checkpoint and result, and host authorization.

@@ -15,7 +15,12 @@ from logbook_cli.services import self_check
 from logbook_cli.services.readiness import unresolved_operation
 from logbook_cli.services.self_check import _live, check_recipient
 from logbook_cli.services.task_coordination import recipient_launcher_version
-from logbook_cli.services.transport import send, send_task, task_send_guard
+from logbook_cli.services.transport import (
+    BuildRefusal,
+    send,
+    send_task,
+    task_send_guard,
+)
 
 
 class TaskTransportTests(unittest.TestCase):
@@ -328,6 +333,14 @@ class TaskTransportTests(unittest.TestCase):
     def test_changed_skill_evidence_prevents_native_send_intent(self):
         self.assert_first_send_stops_before_host("", change_before_intent="skills")
 
+    def test_native_coordinator_is_rechecked_before_send_intent(self):
+        with patch(
+            "logbook_cli.services.run_ownership.require_coordinator",
+            side_effect=[None, LbError("Caller is not the current native Run coordinator")],
+        ) as guard:
+            self.assert_first_send_stops_before_host("", change_before_intent="coordinator")
+        self.assertEqual(guard.call_count, 2)
+
     def test_legacy_send_checks_versions_before_control_or_intent(self):
         root = Path("/example")
         doc = parse_text(b"# Work\n", root / "log.md", root)
@@ -468,6 +481,11 @@ class TaskTransportTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 self.assert_first_send_stops_before_host("", prior_outcome=outcome)
 
+    def test_bridge_transport_never_passes_instruction_to_native_prompt(self):
+        self.assert_first_send_stops_before_host(
+            "", replacement=True, bridge_delivery=True, versions=("1.2.3", "1.2.3"),
+        )
+
     def assert_first_send_stops_before_host(
         self,
         later_task,
@@ -482,6 +500,7 @@ class TaskTransportTests(unittest.TestCase):
         denied=False,
         released_takeover=False,
         ownership_conflict=False,
+        bridge_delivery=False,
     ):
         root = Path("/example")
         markdown = "# Work\n\n## Stage 1\n\n- [ ] Prepare fixture\n" + later_task
@@ -563,6 +582,8 @@ class TaskTransportTests(unittest.TestCase):
             }
         message_file = Mock()
         message_file.read_text.return_value = "Prepare fixture"
+        message_file.relative_to.return_value.as_posix.return_value = "message.md"
+        body_digest = hashlib.sha256(b"Prepare fixture").hexdigest()
         changed = parse_text((markdown + "\nChanged route.\n").encode(), doc.path, root)
         synced = [(doc, task), (doc, task), (changed, task)]
         tokens = ["execution-token", "occupied-token"]
@@ -578,6 +599,8 @@ class TaskTransportTests(unittest.TestCase):
                 return_value=(doc, task),
             ),
             patch("logbook_cli.document.safe_path", return_value=message_file),
+            patch("logbook_cli.services.herdr_pickup.instruction_digest", return_value=body_digest),
+            patch("logbook_cli.services.herdr_pickup.new_wake", return_value=("random-marker", "marker-digest")),
             patch("logbook_cli.unified.writer", side_effect=lambda *a: nullcontext()),
             patch("logbook_cli.unified.publish_run") as publish,
             patch(
@@ -623,6 +646,7 @@ class TaskTransportTests(unittest.TestCase):
                 ],
             ) as resolve,
             patch("logbook_cli.observation.action_lock", return_value=nullcontext()),
+            patch("logbook_cli.services.run_ownership.transport_fence", return_value=nullcontext()),
             patch(
                 "logbook_cli.services.transport.verify_execution_skills",
                 side_effect=(
@@ -651,7 +675,7 @@ class TaskTransportTests(unittest.TestCase):
 
                     def submit(*args, before_mutation):
                         before_mutation()
-                        return {"receipt": {"id": "receipt"}}
+                        return {"receipt": {"id": "receipt", "echo": "random-marker"}} if bridge_delivery else {"receipt": {"id": "receipt"}}
 
                     host.side_effect = submit
 
@@ -666,6 +690,8 @@ class TaskTransportTests(unittest.TestCase):
                         session,
                         "observation",
                         "message.md",
+                        bridge_delivery=bridge_delivery,
+                        message_sha256=body_digest if bridge_delivery else None,
                     )
 
                 if prior_outcome == "submitted":
@@ -678,6 +704,14 @@ class TaskTransportTests(unittest.TestCase):
                         send()
                 elif expect_submission:
                     self.assertEqual(send().value["operation"]["outcome"], "submitted")
+                    if bridge_delivery:
+                        self.assertEqual(host.call_args.args[4], "random-marker")
+                        message_file.read_text.assert_not_called()
+                        operation = envelope["execution"]["operations"]["operation"]
+                        self.assertEqual(operation["request"]["delivery"], "herdr_claim")
+                        self.assertEqual(operation["request"]["message_digest"], body_digest)
+                        self.assertEqual(operation["herdr_pickup"]["wake_sha256"], "marker-digest")
+                        self.assertNotIn("random-marker", json.dumps(operation))
                     pinned = host.call_args.args[0]
                     self.assertEqual(
                         envelope["execution"].get("monitoring_dispatches"),
@@ -686,7 +720,7 @@ class TaskTransportTests(unittest.TestCase):
                 elif versions:
                     sender, recipient = versions
                     with self.assertRaisesRegex(
-                        LbError,
+                        BuildRefusal,
                         f"sender CLI {sender or 'unknown'}.*recipient CLI {recipient or 'unknown'}",
                     ):
                         send()

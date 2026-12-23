@@ -1,52 +1,111 @@
 ---
 name: lb-guidance-handoff
 version: 0.6.1-dev
-description: "Give the operator's Herdr focus to a designated Sailor for Admiral guidance, pause the Captain, and recover after a signed Admiral return."
+description: "Open a local Herdr tab and initialize a Sailor for direct operator guidance on the current task."
 ---
 
-Use when Admiral explicitly requests a guidance conversation with a designated
-Sailor. This skill pauses the Captain across runs and repositories in the same local operator profile.
-For execution delegation after a takeover, use [lb-handback](../lb-handback/SKILL.md).
+Use when the operator requests a Sailor for guidance. Carry out the whole
+handoff in that invocation. For execution delegation, use
+[lb-handback](../lb-handback/SKILL.md).
 
-1. Read the [CLI contract](../../docs/installable/lb-cli.md#captain-guidance-handoff).
-   Confirm the exact Task, its current Sailor binding, the original Captain
-   session, and the enrolled Admiral signer. Verify that all advancement
-   launchers use the same candidate. Keep invasive actions and unsent operator
-   input out of the handoff.
-2. Initialize the designated Sailor using an authorized delivery channel. Give
-   it the Task, known progress, questions needing guidance, and constraints.
-   Verify the Sailor understood each category. Use a fresh 32-digit lowercase hexadecimal receipt nonce and
-   have the Sailor display the exact separate line
-   `GUIDANCE-READY <context-sha256> <nonce>`. Compute the digest from Python
-   `json.dumps(context, sort_keys=True).encode()` with the four string keys
-   `task`, `progress`, `questions` and `constraints`. The runtime checks for
-   the exact line in the bound Sailor pane. A message submission alone is
-   insufficient evidence.
-3. Save those four fields plus the nonce as `sailor_receipt` in the start input.
-   Use current execution context for `--expect-version`. Call
-   `lb agent guidance-handoff start` and inspect its result. Success means
-   selection and live identity were read back. If focus is uncertain, inspect
-   the pending handoff and preserve the lock. Do not repeat a focus effect or
-   advance any Captain task, including unrelated authorized work.
-4. Wait for Admiral to invoke the explicit signed return documented in the CLI
-   contract. A manual focus change, status, completion, error, or Sailor report
-   does not move the gate. Do not ask the Sailor to sign or perform the Admiral
-   operation. If the original terminal is gone after uncertain focus, direct
-   Admiral to the signed terminal-loss return. Keep the hold during recovery.
-   Recover what the Sailor actually received, what occurred, and the
-   supporting sources. Carry the signed loss basis into the Task record without
-   claiming that focus succeeded.
-5. In `recovering`, actively inquire into the conversation and read available,
-   attributable evidence. Clarify missing or disputed facts. Supply a recovery
-   JSON object containing `guidance`, `actions_taken`, `decisions`,
-   `remaining_work`, and `sources` as one-line strings. Distinguish an
-   explicitly confirmed absence from an unresolved item. Call
-   `finish-recovery` from the original Captain, using the signed return's
-   `--recovery-generation`. If Task authority changes, retain the hold and ask
-   Admiral for a fresh signed `--recovery-basis`. Actively check and record the
-   new scope before using that generation. Keep previous notes as historical
-   evidence. Continue only after the
-   synchronized Task report is read back and the release receipt is returned.
-6. Preserve original authorization limits when continuing. Carry reusable
-   guidance-handoff improvements into the final skill and workflow retro and
-   the blocker-resolution review.
+1. Resolve the task, progress, guidance questions and constraints. In the
+   authorized worktree, use `lb --root ROOT config resolve --json` (add
+   `--agent ID` for an explicit choice). Stop if the task, launcher or
+   native agent type is unclear.
+2. Run `lb --root ROOT agent guidance-seat selection` from the calling Herdr pane.
+   Keep the workspace and the three starting selection IDs. For a named
+   local session, pass `--session SESSION` to every native or proxied Herdr
+   operation and before each `guidance-seat` subcommand. Save the unedited
+   creation response in private scratch. For a named session, run
+   `lb --root ROOT herdr -- --session SESSION tab create --workspace WORKSPACE --cwd WORKTREE --label guidance --no-focus > RECEIPT`.
+   For the default invocation, omit the session option.
+   Run `lb --root ROOT agent guidance-seat check --receipt RECEIPT --cwd WORKTREE`.
+   Verify the returned pane has empty, usable shell input, then launch
+   there with `herdr pane run PANE COMMAND`. Preserve the configured
+   wrapper, shell and argv with appropriate shell quoting.
+3. Run the same `check` with `--agent TYPE` within a finite deadline.
+   Use the CLI's exact native evidence and inspect actual empty,
+   usable conversation input. An idle status alone is insufficient. If
+   blocked, report the existing pane, directory and observed blocker.
+   Leave directory trust to the operator.
+
+   Keep the verified native ID and input token. If both native records
+   indicate an omitted or null session reference and the CLI finds no ID,
+   one neutral turn is available for Codex created and launched in this
+   invocation, with no prior turn, observed ID or unresolved submission.
+   Use `lb --root ROOT agent guidance-seat turn --receipt RECEIPT --cwd WORKTREE --agent codex --input-token TOKEN`.
+   Require the CLI-confirmed reply, a native ID and usable input before
+   continuing. Keep the new token.
+4. Save the four fields in CONTEXT. On the same native ID with verified
+   empty input, run
+   `lb --root ROOT agent guidance-seat turn --receipt RECEIPT --cwd WORKTREE --agent TYPE --input-token TOKEN --native-id ID --context CONTEXT`.
+   The CLI verifies a fresh challenge response. Read the actual reply
+   for acknowledgment of each field and check the returned input. If a
+   field is missing, name it and require acknowledgment in the original
+   conversation before entry.
+5. With all four fields acknowledged and usable input verified, run
+   `lb --root ROOT agent guidance-seat enter --receipt RECEIPT --cwd WORKTREE --agent TYPE --native-id ID --input-token TOKEN --start WORKSPACE TAB PANE`
+   using the latest token and starting selection. Verify actual selection,
+   target and input from the returned evidence. If the operator moved
+   focus, report the verified manual entry location. If entry fails or is
+   ambiguous, stop and preserve the operator's focus. Run `selection` and
+   repeat `check` with the original receipt, agent type and `--native-id ID`
+   on the same Herdr session. Use actual readback to establish whether the
+   original target exists and still matches its verified identity. If the
+   CLI gives only a generic refusal, read the original pane through native
+   Herdr on the same session to distinguish an explicit `pane_not_found`
+   from an unknown result. Offer manual entry only after verifying the same
+   live target and usable input. Verify manual selection and input before
+   confirming recovery.
+
+   If the target is gone or its identity or presence is unverified, report
+   entry as unverified and label the last verified location as historical.
+   Do not direct the operator there for manual entry. For a missing target,
+   ask the operator to confirm its absence, then obtain explicit
+   authorization for a fresh handoff. If readback is inconclusive or the
+   identity changed, resolve the original target's status before proposing
+   a fresh handoff. Do not change focus, create a replacement or resend
+   initialization on your own.
+
+End with **Session readiness** (worktree, native ID, pane, terminal and actual
+input, plus any neutral startup evidence), **Context handoff** (the same
+Sailor's fresh reply, all four fields and usable input), and **Operator
+entry** (the actual selection and verified entry location). For each failed
+or unverified result, including an unreached step, give the stop point, known
+target details and a safe next step tied to the observed blocker. Invite
+guidance only after all three checks.
+
+If the pre-launch shell viewport is blank, report that launch stopped before
+usable shell input was verified, even if `check` succeeded. Tell the operator to
+wait for the original pane to become usable, then recheck the same target and
+confirm empty, usable shell input before continuing. Do not resume or replace
+the pane on your own.
+
+After a failed or ambiguous effect, stop and inspect the original target.
+The CLI records each turn before submission and blocks replay across receipt
+copies and input changes within the same consumer Git repository. Use the
+same consumer root for every step. Keep the original receipt and any older
+attempt record for recovery. Read back the original reply and input before deciding
+how to continue. Preserve unrelated tabs, drafts, trust and settings. If the
+target disappears during an earlier step, use the missing-target recovery
+in step 5.
+
+Keep the claim while the original terminal is live, including after entry.
+If you know when it closes, run retirement then from another pane on the
+same server and workspace.
+`lb --root ROOT agent guidance-seat [--session SESSION] retire --receipt RECEIPT`.
+The CLI verifies terminal absence and cleans this target's claim and any
+resulting empty state directory. For an interrupted submission, reconcile the
+original readback with the operator first, then use `--reconciled` when
+retiring the closed terminal. If the operator closes a terminal afterward,
+a later successful turn in the same consumer repository, server and workspace
+can automatically retire its confirmed record after verifying terminal
+absence. Run explicit retirement when you observe closure.
+
+This entry provides a conversation surface. The signed CLI lifecycle applies
+to [legacy guidance records](../../docs/installable/lb-cli.md#captain-guidance-handoff).
+
+For an existing task use `lb task dispatch-check LOG TASK --json` for identity
+evidence only. Check the observed native session, working directory and launcher.
+Guidance alone authorizes no business assignment, binding, work package or send.
+Preserve the hold and reconcile any unknown operation under its original ID.

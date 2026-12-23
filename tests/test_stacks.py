@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from logbook_cli.services import stacks
 
@@ -102,6 +103,88 @@ class SourceTests(unittest.TestCase):
             stacks.link_target(snapshot, "link/../pine.md", "stacks/cards/pine.md", 1)
         self.assertEqual(raised.exception.diagnostic.code, "PATH_UNSAFE")
 
+    def test_body_resources_coalesce_and_preserve_original_projection(self):
+        self.write("stacks/cards/pine.md", CARD + """
+<!-- lb-stack:resources -->
+
+- docs: [Handbook][handbook]
+- docs: [Runbook](http://docs.example.org/runbook)
+- docs: [Runbook](http://docs.example.org/runbook)
+- skill: Review — `example/review`
+- cli: Import — `cedar ingest`
+
+[handbook]: https://DOCS.example.org/relay
+
+[Ordinary link](https://docs.example.org/other)
+""")
+        resources = self.load().cards[0]["resources"]
+        self.assertEqual([row["target"] for row in resources], [
+            "https://docs.example.org/relay", "http://docs.example.org/runbook",
+            "example/review", "cedar ingest",
+        ])
+
+    def test_body_resource_conflict_reports_both_declaration_lines(self):
+        body = CARD + "\n<!-- lb-stack:resources -->\n\n- repo: [Source](https://docs.example.org/relay)\n"
+        self.write("stacks/cards/pine.md", body)
+        with self.assertRaises(stacks.StackError) as raised:
+            self.load()
+        diagnostics = raised.exception.diagnostics
+        self.assertEqual([item.code for item in diagnostics], ["IDENTITY_DUPLICATE"] * 2)
+        self.assertEqual([item.line for item in diagnostics], [
+            len(body.splitlines()), CARD.splitlines().index("resources:") + 2,
+        ])
+
+    def test_file_uri_never_probes_target_and_is_omitted(self):
+        snapshot = Mock(spec=stacks.Snapshot)
+        card = CARD.replace(
+            'resources:\n  - {kind: docs, label: Handbook, target: "https://docs.example.org/relay"}\n',
+            "",
+        ) + """
+<!-- lb-stack:resources -->
+
+- docs: [Local](file://localhost/example/synthetic.pdf)
+- docs: [Local](file:///example/synthetic.pdf)
+"""
+        result = stacks.project_card(snapshot, {"meadow"}, "stacks/cards/pine.md", card.encode())
+        self.assertEqual(result["resources"], [])
+        self.assertEqual(snapshot.mock_calls, [])
+        with self.assertRaises(stacks.StackError) as raised:
+            stacks.project_card(snapshot, {"meadow"}, "stacks/cards/pine.md",
+                                card.replace("localhost", "host.example.org").encode())
+        self.assertNotIn("/example/synthetic.pdf", str(raised.exception))
+        self.assertEqual(snapshot.mock_calls, [])
+
+    def test_relative_body_resource_checks_each_component_and_projects_from_root(self):
+        self.write("stacks/cards/pine.md", CARD + """
+<!-- lb-stack:resources -->
+
+- docs: [Log](../../projects/meadow.md)
+- repo: [Project](../../projects)
+""")
+        self.assertEqual([r["target"] for r in self.load().cards[0]["resources"]],
+                         ["https://docs.example.org/relay", "projects/meadow.md", "projects"])
+        (self.root / "stacks/cards/shortcut").symlink_to(self.root / "projects")
+        self.write("stacks/cards/pine.md", CARD + """
+<!-- lb-stack:resources -->
+
+- docs: [Log](shortcut/../pine.md)
+""")
+        self.assert_invalid("PATH_UNSAFE")
+
+    def test_explicit_marker_in_code_and_blockquotes_is_inert(self):
+        self.write("stacks/cards/pine.md", CARD + """
+```md
+<!-- lb-stack:resources -->
+
+- invalid: [Example](file:///example/missing)
+```
+
+> <!-- lb-stack:resources -->
+>
+> - docs: [Ordinary](https://docs.example.org/quoted)
+""")
+        self.assertEqual(len(self.load().cards[0]["resources"]), 1)
+
     def test_recheck_reports_changed_source_bytes(self):
         snapshot = stacks.Snapshot(self.fd)
         stacks.load(snapshot)
@@ -131,3 +214,34 @@ class SourceTests(unittest.TestCase):
             card = self.load().cards[0]
             self.assertEqual(card["score"], 3)
             self.assertFalse(card["ready"])
+
+
+class UseTests(unittest.TestCase):
+    def edit(self, data):
+        return stacks.edit_use(data, 'pine.md', 'meadow', 'trial', 'a: #b')
+
+    def test_preserves_bytes(self):
+        data = CARD.replace('\n', '\r\n').encode()
+        self.assertEqual(self.edit(data),data.replace(b'verified',b'trial').replace(b'Receipt accepted.',b'"a: #b"'))
+        self.assertEqual(self.edit(self.edit(data)),self.edit(data))
+
+    def test_append(self):
+        data = CARD.replace('meadow','other').encode()
+        self.assertIn(b'log_id: other', self.edit(data))
+        self.assertEqual(self.edit(data).count(b'meadow'),1)
+
+    def test_reject_duplicates(self):
+        with self.assertRaises(stacks.StackError):
+            self.edit(CARD.replace('uses:', 'uses: []\nuses:').encode())
+
+    def test_reject_stale(self):
+        from logbook_cli.services.stack_use import confirm
+        with self.assertRaises(stacks.StackError):
+            confirm("old","new")
+
+    def test_refresh(self):
+        from logbook_cli.services.stack_build import stale_outputs
+        snapshot = Mock()
+        snapshot.read.return_value = b"old"
+        self.assertEqual(stale_outputs(snapshot, {"index": b"new"}), ["index"])
+        self.assertFalse(stale_outputs(snapshot, {"index": b"old"}))

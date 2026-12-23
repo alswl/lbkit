@@ -14,6 +14,7 @@ from logbook_cli.commands.common import (
     finish,
     options,
     resolve_root,
+    run_query,
 )
 from logbook_cli.services import logbook
 
@@ -125,11 +126,17 @@ def register(app: click.Group) -> None:
         sync,
         state_set,
         recover,
+        recovery,
+        schedule,
+        capabilities,
+        briefing,
+        overview,
         init_state,
         migrate_state,
         sync_state,
         route,
         record_readiness,
+        preflight_diff,
         preflight_plan,
         preflight_observe,
         takeover_start,
@@ -326,3 +333,55 @@ def takeover_start(
         ),
         json,
     )
+
+
+@click.command("recovery", help="Review interrupted work without consuming messages.")
+@options(ROOT, LOG, JSON, click.option("--live", is_flag=True, help="Check configured current sessions and the listener lock."))
+def recovery(root, log, json, live):
+    from logbook_cli.services.recovery import recover_view
+
+    run_query(recover_view, root, log, json, live=live)
+
+
+@click.command("schedule", help="Preview a route-ordered batch without reserving seats.")
+@options(ROOT, LOG, JSON, click.option("--resources", metavar="FILE"),
+         click.option("--live", is_flag=True, help="Check authorized targets and capacity."))
+def schedule(root, log, json, resources, live):
+    from logbook_cli.services.schedule import schedule_view
+
+    run_query(schedule_view, root, log, json, resources=resources, live=live)
+
+
+@click.command("capabilities", help="Describe layout support and version requirements.")
+@options(ROOT, LOG, JSON, click.option("--task-id"))
+def capabilities(root, log, json, task_id):
+    from logbook_cli.services.capabilities import capabilities as inspect_layout
+
+    run_query(inspect_layout, root, log, json, task_id=task_id)
+
+
+@click.command("briefing", help="Summarize current delivery and recorded blockers offline.")
+@options(ROOT, LOG, JSON)
+def briefing(root, log, json):
+    from logbook_cli.services.briefing import briefing as summarize
+
+    run_query(summarize, root, log, json)
+
+
+@click.command("preflight-diff", help="Compare scoped preparation evidence offline.")
+@options(ROOT, LOG, click.option("--task-id", required=True), click.option("--actor",required=True),
+         click.option("--action",type=click.Choice(["dispatch","takeover"]),required=True),JSON)
+def preflight_diff(root,log,task_id,actor,action,json):
+    from logbook_cli.services.preflight_diff import preflight_diff as compare
+
+    run_query(compare,root,log,json,task_id=task_id,actor=actor,action=action)
+
+
+@click.command("overview", help="Present a reviewed Activity mapping by Stage.")
+@options(ROOT, LOG, click.option("--input-file", required=True),
+         click.option("--format", "fmt", type=click.Choice(["json","mermaid","html","text"]), default="text"),
+         click.option("--activity"), click.option("--width", type=click.IntRange(min=24), default=100))
+def overview(root, log, input_file, fmt, activity, width):
+    from logbook_cli.services.overview import overview as present
+
+    run_query(present, root, log, fmt=="json", input_file=input_file, fmt=fmt, activity=activity, width=width)

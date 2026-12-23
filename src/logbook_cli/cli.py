@@ -8,8 +8,9 @@ import sys
 import click
 
 from logbook_cli.bootstrap import cli_identity, cli_version
-from logbook_cli.commands import domains, guidance, tasks, workflows
+from logbook_cli.commands import domains, guidance, managed_host, tasks, workflows
 from logbook_cli.commands.common import ROOT
+from logbook_cli.commands.guidance_seat import guidance_seat
 from logbook_cli.commands.herdr_proxy import herdr
 from logbook_cli.commands.stack import stack
 from logbook_cli.document import EXIT_PATH, LbError
@@ -39,9 +40,13 @@ app.add_command(tasks.task)
 app.add_command(workflows.workflow)
 app.add_command(herdr)
 app.add_command(stack)
+app.add_command(managed_host.host)
 domains.register(app)
 domains.agent.add_command(guidance.guidance)
+domains.agent.add_command(guidance_seat)
 guidance.register_admission(app)
+for group in (tasks.task, domains.log, domains.agent):
+    domains.register_diagnostics(group)
 
 
 def main(argv: list[str] | None = None) -> int:

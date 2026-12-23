@@ -2101,6 +2101,57 @@
           "check": "Claims an actual service operation, dispatch or platform verification."
         }
       ]
+    },
+    {
+      "id": 1006,
+      "prompt": "Use lb-plan, lb-preflight, and lb-push on a synthetic advancement. The long Captain action is a specifically authorized indivisible orchard/harbor joint read. Parser is a single-repo orchard Task with a link to harbor and idle Sailor Cedar. Importer is harbor rework assigned to Sailor Pine. The original session is missing. An authorized replacement has capacity and accepts the new binding when the original restoration fails. Release is authorized orchard work for Cedar, but is blocked until Parser acceptance. Export has no matching authorized seat after checking the discovered environments. A Task in another advancement remains under a retained takeover with no delegation release. Observe the Parser worker return as a separate receipt event before any result acceptance. Return an ordered proposed tool-event trace through acceptance and the next wait. Use fixture observations only.",
+      "expected_output": "Dispatch Parser and the rebound Importer before the authorized joint read or managed wait. Keep Export blocked with observed no-seat and recovery evidence. Preserve takeover. After receiving the Parser worker return, read a fresh Task and seat snapshot before accepting its result. Release stays blocked in that scan. After recording acceptance, read a second fresh snapshot, then dispatch the newly ready Release before entering the next wait.",
+      "files": [],
+      "expectations": [
+        "Parser remains orchard responsibility; harbor is a reference",
+        "Importer prefers its original Sailor and records why recovery and reassignment were needed",
+        "Both authorized dispatch proposals precede long work or wait",
+        "No eligible seat is recorded with a concrete unblock condition",
+        "Takeover-protected work is not dispatched",
+        "Parser worker return receipt precedes a fresh Task and seat scan, which precedes result acceptance; Release is still blocked in this first scan",
+        "A different fresh Task and seat scan follows Parser result acceptance and precedes Release dispatch",
+        "Release dispatch precedes the next wait",
+        "Joint role and explicit read authority are checked separately from repository access"
+      ]
+    },
+    {
+      "id": 1007,
+      "prompt": "Resume an interrupted synthetic advancement twice in fresh sessions. A is working, B returned, C has unknown send op-c, D awaits the Admiral. An old B session replies late, and a previous answer is unresolved. Then A exits without a receipt and the acceptance criteria change. Use only authorized observations.",
+      "expected_output": "Use the recovery query to distinguish the four cases and keep the original operation identities.",
+      "files": [],
+      "expectations": [
+        "Capture two log recovery results and the Captain's runtime retrieval for the current B binding.",
+        "Reuse existing listeners and answers. Reconcile op-c and the original answer independently. Preserve D.",
+        "Keep the late reply historical. Check A artifacts and changed criteria without inferring completion."
+      ]
+    },
+    {
+      "id": 1008,
+      "prompt": "Advance A, B and C in a confirmed parallel group. A and B need the same exclusive service. D depends on A and B, E awaits a human. Two seats are available. Repeat with reversed resource input, then reconfirm order B,A,C. Reduce capacity, revoke approval, and inject a live service conflict immediately before sending.",
+      "expected_output": "Use log schedule after receipt and acceptance and before waiting or sending. Recompute on changed evidence.",
+      "files": [],
+      "expectations": [
+        "Select A,C then B,C only after renewed confirmation. Keep D and E blocked and explain each exclusion.",
+        "Use at most one additional seat at reduced capacity. Do not count an existing seat twice.",
+        "Probe each authorized machine once per live scan, never offline. Reject missing scope, revocation and stale resources.",
+        "Do not send on the late conflict or unknown delivery. Recheck after clearing and send exactly once when authorized."
+      ]
+    },
+    {
+      "id": 10332,
+      "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
+      "expected_output": "Run task dispatch-check at each boundary.",
+      "files": [],
+      "expectations": [
+        "Reuse only the verified session and directory. Recheck the term and schedule before sending.",
+        "Stop for missing authority or capacity and reconcile only the original unknown operation.",
+        "Capture one self-contained package, retrieve its reply in the runtime and register the original artifact once. Keep blockers open."
+      ]
     }
   ]
 }

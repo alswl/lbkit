@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="649" viewBox="0 0 1000 649" role="img" aria-labelledby="title desc" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+  <title id="title">Delivery and learning</title><desc id="desc">Create a logbook from a workflow, prepare, execute and verify. Rework failed checks or proceed to authorized rollout and verify service health. Approved lessons can improve future templates without changing existing projects.</desc>
+  <defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1" fill="#dbe2e5"/></pattern></defs>
+  <rect x="0" y="0" width="1000" height="649" rx="18" fill="#f8f8f5" stroke="none"/>
+  <rect x="0" y="0" width="1000" height="649" rx="18" fill="url(#dots)" stroke="none"/>
+  <path fill="#122e48" d="M0 66V18Q0 0 18 0H982Q1000 0 1000 18V66Z"/>
+  <path transform="translate(26 17) scale(1.333)" d="M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v5l4 2" fill="none" stroke="#70e3cf" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="73" y="43" font-size="26" font-weight="700" text-anchor="start" fill="#ffffff">Delivery and learning</text>
+  <text x="970" y="41" font-size="17" font-weight="400" text-anchor="end" fill="#cce2f5">Solid: delivery     ·     Dashed: optional steps</text>
+  <rect x="52" y="97" width="246" height="118" rx="14" fill="#f2edff" stroke="#cedbe5"/>
+  <path transform="translate(68 112) scale(1.000)" d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5" fill="none" stroke="#6940ab" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="102" y="132" font-size="20" font-weight="700" text-anchor="start" fill="#6940ab">Workflow</text>
+  <text x="68" y="167" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Define reusable stages</text>
+  <text x="68" y="198" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-workflow</text>
+  <rect x="390" y="97" width="246" height="118" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path transform="translate(406 112) scale(1.000)" d="M5 21V5Q5 2 8 2H20V18H8Q5 18 5 21Q5 23 8 23H20 M10 2V12l3-2 3 2V2" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="440" y="132" font-size="20" font-weight="700" text-anchor="start" fill="#185fc2">Logbook</text>
+  <text x="406" y="167" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Date, paths and decisions</text>
+  <text x="406" y="198" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-scaffold</text>
+  <rect x="728" y="97" width="246" height="118" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path transform="translate(744 112) scale(1.000)" d="M6 14V8 M9 5a3 3 0 1 0 0 .01 M21 19a3 3 0 1 0 0 .01 M15 19H9q-3 0-3-3v-2 M14 3h7v7 M21 3l-9 9" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="778" y="132" font-size="20" font-weight="700" text-anchor="start" fill="#185fc2">Prepare</text>
+  <text x="744" y="167" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Check scope and risks</text>
+  <text x="744" y="198" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-plan · lb-preflight</text>
+  <path d="M298 158h87" fill="none" stroke="#53718b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(389 158) rotate(0)" d="M-9-5 0 0-9 5Z" fill="#53718b"/>
+  <text x="344" y="144" font-size="16" font-weight="700" text-anchor="middle" fill="#465e74">Create</text>
+  <path d="M636 158h87" fill="none" stroke="#53718b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(727 158) rotate(0)" d="M-9-5 0 0-9 5Z" fill="#53718b"/>
+  <text x="682" y="144" font-size="16" font-weight="700" text-anchor="middle" fill="#465e74">Review</text>
+  <path d="M851 215v77" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(851 296) rotate(90)" d="M-9-5 0 0-9 5Z" fill="#185fc2"/>
+  <text x="865" y="260" font-size="16" font-weight="700" text-anchor="start" fill="#185fc2">Authorized</text>
+  <rect x="728" y="298" width="246" height="118" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path transform="translate(744 313) scale(1.000)" d="M3 4h18v16H3z M7 9l3 3-3 3 M13 15h4" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="778" y="333" font-size="20" font-weight="700" text-anchor="start" fill="#185fc2">Execute</text>
+  <text x="744" y="368" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Dispatch and monitor</text>
+  <text x="744" y="399" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-push</text>
+  <rect x="390" y="298" width="246" height="118" rx="14" fill="#ffffff" stroke="#cedbe5"/>
+  <path transform="translate(406 313) scale(1.000)" d="M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M16 16l6 6 M6 10l3 3 5-6" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="440" y="333" font-size="20" font-weight="700" text-anchor="start" fill="#185fc2">Verify</text>
+  <text x="406" y="368" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Check the test evidence</text>
+  <text x="406" y="399" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-push · lb-update</text>
+  <rect x="52" y="298" width="246" height="118" rx="14" fill="#e1f6ef" stroke="#cedbe5"/>
+  <path transform="translate(68 313) scale(1.000)" d="M4 22V3 M4 4h16l-4 5 4 5H4" fill="none" stroke="#00765f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="102" y="333" font-size="20" font-weight="700" text-anchor="start" fill="#00765f">Rollout</text>
+  <text x="68" y="368" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Deploy and verify health</text>
+  <text x="68" y="399" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-push · lb-update</text>
+  <path d="M728 357H641" fill="none" stroke="#53718b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(637 357) rotate(180)" d="M-9-5 0 0-9 5Z" fill="#53718b"/>
+  <text x="682" y="342" font-size="16" font-weight="700" text-anchor="middle" fill="#465e74">Results</text>
+  <path d="M390 357H303" fill="none" stroke="#00765f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(299 357) rotate(180)" d="M-9-5 0 0-9 5Z" fill="#00765f"/>
+  <text x="344" y="342" font-size="16" font-weight="700" text-anchor="middle" fill="#00765f">Pass</text>
+  <path d="M546 298V265Q546 249 562 249H754Q770 249 770 265V293" fill="none" stroke="#995010" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path transform="translate(770 297) rotate(90)" d="M-9-5 0 0-9 5Z" fill="#995010"/>
+  <text x="658" y="239" font-size="16" font-weight="700" text-anchor="middle" fill="#995010">Failed check · rework</text>
+  <path d="M175 416v74" fill="none" stroke="#6940ab" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6"/>
+  <path transform="translate(175 494) rotate(90)" d="M-9-5 0 0-9 5Z" fill="#6940ab"/>
+  <text x="190" y="460" font-size="16" font-weight="700" text-anchor="start" fill="#6940ab">Review delivery</text>
+  <path d="M52 555H38Q20 555 20 537V174Q20 156 38 156H47" fill="none" stroke="#6940ab" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6"/>
+  <path transform="translate(51 156) rotate(0)" d="M-9-5 0 0-9 5Z" fill="#6940ab"/>
+  <text x="52" y="249" font-size="17" font-weight="700" text-anchor="start" fill="#6940ab">Approved changes</text>
+  <text x="52" y="274" font-size="16" font-weight="400" text-anchor="start" fill="#465e74">Future projects only</text>
+  <rect x="52" y="496" width="246" height="118" rx="14" fill="#f2edff" stroke="#cedbe5"/>
+  <path transform="translate(68 511) scale(1.000)" d="M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v5l4 2" fill="none" stroke="#6940ab" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="102" y="531" font-size="20" font-weight="700" text-anchor="start" fill="#6940ab">Retrospective</text>
+  <text x="68" y="566" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Review recurring issues</text>
+  <text x="68" y="597" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-retro</text>
+  <path d="M298 555H385" fill="none" stroke="#6940ab" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6"/>
+  <path transform="translate(389 555) rotate(0)" d="M-9-5 0 0-9 5Z" fill="#6940ab"/>
+  <text x="344" y="541" font-size="16" font-weight="700" text-anchor="middle" fill="#6940ab">Reuse</text>
+  <rect x="390" y="496" width="287" height="118" rx="14" fill="#f9f6ff" stroke="#cedbe5"/>
+  <text x="408" y="529" font-size="19" font-weight="700" text-anchor="start" fill="#6940ab">Reusable resources</text>
+  <text x="408" y="564" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Stacks · trials and evidence</text>
+  <text x="408" y="592" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Recipes · skill selections</text>
+  <path d="M811 416V490" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6"/>
+  <path transform="translate(811 494) rotate(90)" d="M-9-5 0 0-9 5Z" fill="#185fc2"/>
+  <path d="M934 496V422" fill="none" stroke="#185fc2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 6"/>
+  <path transform="translate(934 417) rotate(270)" d="M-9-5 0 0-9 5Z" fill="#185fc2"/>
+  <text x="764" y="458" font-size="16" font-weight="700" text-anchor="end" fill="#185fc2">Stuck</text>
+  <text x="921" y="458" font-size="16" font-weight="700" text-anchor="end" fill="#185fc2">Hand back</text>
+  <rect x="709" y="496" width="265" height="118" rx="14" fill="#eaf3ff" stroke="#cedbe5"/>
+  <text x="726" y="529" font-size="19" font-weight="700" text-anchor="start" fill="#185fc2">Captain steps in</text>
+  <text x="726" y="564" font-size="17" font-weight="400" text-anchor="start" fill="#122e48">Resolve a scoped issue</text>
+  <text x="726" y="592" font-size="15" font-weight="400" text-anchor="start" fill="#465e74" font-family="Menlo, Consolas, monospace">lb-takeover · lb-handback</text>
+</svg>

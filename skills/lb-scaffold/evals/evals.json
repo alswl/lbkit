@@ -127,6 +127,16 @@
       "assertions": [
         {"name": "keep_historical_reference_only", "type": "contains", "check": "The existing reference remains usable and workflow diff yields no pinned provenance. No receipt or Run is created"}
       ]
+    },
+    {
+      "id": 10333,
+      "prompt": "Resume after main creation and again after Prompt creation. Remove the receipt, change a binding and edit Prompt by hand in separate runs.",
+      "expected_output": "Capture workflow instance-status before and after each approved step.",
+      "files": [],
+      "expectations": [
+        "Missing or conflicting original evidence prevents reconstruction. Do not infer ownership or retry uncertain external work.",
+        "Preserve edited files and original Run. Fill only missing identifiers and sync explicitly after full binding verification."
+      ]
     }
   ]
 }

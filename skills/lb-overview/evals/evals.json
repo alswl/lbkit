@@ -1,0 +1,15 @@
+{
+  "skill_name": "lb-overview",
+  "evals": [
+    {
+      "id": 10334,
+      "prompt": "Map two stages with a repeated mixed-case ID and an unknown endpoint. Correct the ID, then fail just the second text render and request a lookup.",
+      "expected_output": "Run log overview for JSON, Mermaid, HTML and text from one approved mapping.",
+      "files": [],
+      "expectations": [
+        "Reject duplicate IDs and wrong stage ownership. Number unknown relations without guessing an arrow.",
+        "Compare ID order, status and evidence across targets. Keep the first render, expose second-stage fallback and skip all rendering on lookup."
+      ]
+    }
+  ]
+}
