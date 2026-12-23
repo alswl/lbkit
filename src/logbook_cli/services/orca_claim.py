@@ -10,9 +10,22 @@ from logbook_cli.document import EXIT_REFUSED, LbError, safe_path
 MAX_INSTRUCTION_BYTES = 1024 * 1024
 
 
-def prefix(snapshot):
-    entries = snapshot["entries"]
+def prefix(snapshot, count=None):
+    entries = snapshot["entries"][:count]
     return {"count": len(entries), "sha256": unified.digest(entries)}
+
+
+def preparation_prefix(snapshot):
+    if snapshot["state"] != "working":
+        return prefix(snapshot)
+    # The current tool turn can append to its own rows after this command returns.
+    # Keep the last published user boundary, not the in-flight assistant tail.
+    boundaries = [
+        i + 1 for i, entry in enumerate(snapshot["entries"]) if entry["role"] == "user"
+    ]
+    if not boundaries:
+        raise LbError("Orca working transcript has no stable user boundary", EXIT_REFUSED)
+    return prefix(snapshot, boundaries[-1])
 
 
 def initial(source, challenge=None, baseline=None):
@@ -97,7 +110,7 @@ def require_reply(snapshot, baseline, session_id, expected):
     return {
         "position": matches[0],
         "entry_sha256": unified.digest(match),
-        "prefix": prefix(snapshot),
+        "prefix": prefix(snapshot, None if snapshot["state"] == "done" else position + 1),
     }
 
 
@@ -166,53 +179,67 @@ def transition(
     from logbook_cli.task_identity import lookup, task_dependencies
 
     doc = read_document(root, log)
-    with unified.writer(doc.root, doc.path):
+    path, run = unified.locate(doc.root, doc.path, required=True)
+    if unified.section_token(run, "execution") != execution_token:
+        raise LbError("execution version conflict; reread Run", EXIT_REFUSED)
+    execution = run["execution"]
+    operation = execution["operations"].get(operation_id)
+    if not operation or "claim" not in operation:
+        raise LbError("Orca claim operation not found", EXIT_REFUSED)
+    if owner_check is not None:
+        owner_check(operation)
+    if prepared is not None:
+        operation = operation | {"claim": operation["claim"] | prepared}
+    required_status = "awaiting_claim" if result is None else "started"
+    if status(operation) != required_status:
+        raise LbError("Orca operation has no eligible business transition", EXIT_REFUSED)
+    task_id = operation["request"]["task_id"]
+    current, task = require_synced(root, log, task_id)
+    if task.human or task.effective_state not in {"pending", "active"}:
+        raise LbError("Orca claim Task is no longer actionable", EXIT_REFUSED)
+    session_id = operation["request"]["session_id"]
+    binding = current_binding(run, operation, session_id)
+    require_preflight_clear(current)
+    if get(current)["value"] != "active" or any(
+        lookup(current, dep)[0].effective_state != "done"
+        for dep in task_dependencies(current, task, {"id": task_id})
+    ):
+        raise LbError("Orca claim Task has blocked dependencies or Run state", EXIT_REFUSED)
+    policy.require_delegation(current, owner=binding["subject"]["subject_id"], task_id=task_id)
+    executable = orca.configured_executable(root)
+    orca.inspect(binding, executable)
+    if verify_peer(binding) != session_id:
+        raise LbError("Orca claim peer is outside the original session", EXIT_REFUSED)
+    reply = orca.transcript(binding, executable)
+    if result is None:
+        updated, instruction = accept(
+            doc.root, run, operation, session_id, challenge, reply
+        )
+        outcome = {"instruction": instruction, "business_status": "started"}
+    else:
+        updated = complete(run, operation, session_id, challenge, reply, result)
+        outcome = {"result": updated["claim"]["result"], "business_status": "result"}
+    orca.inspect(binding, executable)
+    if verify_peer(binding) != session_id:
+        raise LbError("Orca claim peer changed before commit", EXIT_REFUSED)
+    with unified.retry_writer(doc.root, doc.path):
         path, run = unified.locate(doc.root, doc.path, required=True)
-        if unified.section_token(run, "execution") != execution_token:
-            raise LbError("execution version conflict; reread Run", EXIT_REFUSED)
+        fresh, fresh_task = require_synced(root, log, task_id)
+        if (
+            unified.section_token(run, "execution") != execution_token
+            or fresh.data != current.data
+            or any(
+                lookup(fresh, dep)[0].effective_state != "done"
+                for dep in task_dependencies(fresh, fresh_task, {"id": task_id})
+            )
+        ):
+            raise LbError("Run changed after Orca claim evidence checks", EXIT_REFUSED)
+        if verify_peer(binding) != session_id:
+            raise LbError("Orca claim peer changed before commit", EXIT_REFUSED)
         execution = run["execution"]
-        operation = execution["operations"].get(operation_id)
-        if not operation or "claim" not in operation:
-            raise LbError("Orca claim operation not found", EXIT_REFUSED)
-        if owner_check is not None:
-            owner_check(operation)
-        if prepared is not None:
-            operation = operation | {"claim": operation["claim"] | prepared}
-        required_status = "awaiting_claim" if result is None else "started"
-        if status(operation) != required_status:
-            raise LbError("Orca operation has no eligible business transition", EXIT_REFUSED)
-        task_id = operation["request"]["task_id"]
-        current, task = require_synced(root, log, task_id)
-        if task.human or task.effective_state not in {"pending", "active"}:
-            raise LbError("Orca claim Task is no longer actionable", EXIT_REFUSED)
-        session_id = operation["request"]["session_id"]
-        binding = current_binding(run, operation, session_id)
-        require_preflight_clear(current)
-        if get(current)["value"] != "active" or any(
-            lookup(current, dep)[0].effective_state != "done"
-            for dep in task_dependencies(current, task, {"id": task_id})
-        ):
-            raise LbError("Orca claim Task has blocked dependencies or Run state", EXIT_REFUSED)
-        policy.require_delegation(current, owner=binding["subject"]["subject_id"], task_id=task_id)
         with orca_ownership.reserve(
-            current, run, task_id, binding, dry_run=False, require_existing=True
+            fresh, run, task_id, binding, dry_run=False, require_existing=True
         ):
-            executable = orca.configured_executable(root)
-            orca.inspect(binding, executable)
-            if verify_peer(binding) != session_id:
-                raise LbError("Orca claim peer is outside the original session", EXIT_REFUSED)
-            reply = orca.transcript(binding, executable)
-            if result is None:
-                updated, instruction = accept(
-                    doc.root, run, operation, session_id, challenge, reply
-                )
-                outcome = {"instruction": instruction, "business_status": "started"}
-            else:
-                updated = complete(run, operation, session_id, challenge, reply, result)
-                outcome = {"result": updated["claim"]["result"], "business_status": "result"}
-            orca.inspect(binding, executable)
-            if verify_peer(binding) != session_id:
-                raise LbError("Orca claim peer changed before commit", EXIT_REFUSED)
             execution["operations"][operation_id] = updated
             if result is None:
                 execution.setdefault("facts", []).append({
@@ -277,62 +304,70 @@ def prepare(root, log, notice, message_id, execution_token, anchor_pid, result_f
     )
 
     doc = read_document(root, log)
-    with unified.writer(doc.root, doc.path):
+    _, run = unified.locate(doc.root, doc.path, required=True)
+    if unified.section_token(run, "execution") != execution_token:
+        raise LbError("execution version conflict; reread Run", EXIT_REFUSED)
+    operation = notice_operation(run, notice, message_id)
+    request = operation["request"]
+    binding = current_binding(run, operation, request["session_id"])
+    claim = operation["claim"]
+    kind = "started" if result_file is None else "result"
+    result_digest = None
+    if result_file is None:
+        if status(operation) != "awaiting_claim":
+            raise LbError("Orca notice already has a claim outcome", EXIT_REFUSED)
+    else:
+        if status(operation) != "started" or "result_preparation" in claim or "peer" not in claim:
+            raise LbError("Orca operation cannot prepare another result", EXIT_REFUSED)
+        if anchor_pid is None:
+            anchor_pid = claim["peer"]["pid"]
+        if anchor_pid != claim["peer"]["pid"]:
+            raise LbError("Orca result requires the original process anchor", EXIT_REFUSED)
+        result_digest = sha256(result_content(doc.root, result_file).encode()).hexdigest()
+    executable = orca.configured_executable(doc.root)
+    orca.inspect(binding, executable)
+    if anchor_pid is None:
+        anchor_pid = orca_peer.auto_anchor(orca.native_agent(binding, executable))
+    peer = orca_peer.anchor(anchor_pid, binding)
+    if result_file is not None and peer != claim["peer"]:
+        raise LbError("Orca result process anchor changed", EXIT_REFUSED)
+    snapshot = orca.transcript(binding, executable)
+    baseline = preparation_prefix(snapshot)
+    if result_file is not None:
+        claimed = claim["started"]["prefix"]
+        if (
+            baseline["count"] < claimed["count"]
+            or unified.digest(snapshot["entries"][:claimed["count"]]) != claimed["sha256"]
+        ):
+            raise LbError("Orca result transcript changed since pickup", EXIT_REFUSED)
+    challenge = token_urlsafe(32)
+    if result_file is None:
+        updated_claim = claim | {
+            "peer": peer, "baseline": baseline,
+            "challenge_sha256": sha256(challenge.encode()).hexdigest(),
+        }
+    else:
+        updated_claim = claim | {
+            "result_preparation": {
+                "baseline": baseline, "sha256": result_digest,
+                "challenge_sha256": sha256(challenge.encode()).hexdigest(),
+            },
+        }
+    orca.inspect(binding, executable)
+    if orca_peer.anchor(anchor_pid, binding) != peer:
+        raise LbError("Orca process anchor changed before challenge commit", EXIT_REFUSED)
+    updated = operation | {"claim": updated_claim}
+    digest = sha256(challenge.encode()).hexdigest()
+    assistant_reply = marker(updated, challenge, kind, result_digest)
+    with unified.retry_writer(doc.root, doc.path):
         _, run = unified.locate(doc.root, doc.path, required=True)
         if unified.section_token(run, "execution") != execution_token:
-            raise LbError("execution version conflict; reread Run", EXIT_REFUSED)
-        operation = notice_operation(run, notice, message_id)
-        request = operation["request"]
-        binding = current_binding(run, operation, request["session_id"])
-        claim = operation["claim"]
-        kind = "started" if result_file is None else "result"
-        result_digest = None
-        if result_file is None:
-            if status(operation) != "awaiting_claim":
-                raise LbError("Orca notice already has a claim outcome", EXIT_REFUSED)
-        else:
-            if status(operation) != "started" or "result_preparation" in claim or "peer" not in claim:
-                raise LbError("Orca operation cannot prepare another result", EXIT_REFUSED)
-            if anchor_pid is None:
-                anchor_pid = claim["peer"]["pid"]
-            if anchor_pid != claim["peer"]["pid"]:
-                raise LbError("Orca result requires the original process anchor", EXIT_REFUSED)
-            result_digest = sha256(result_content(doc.root, result_file).encode()).hexdigest()
+            raise LbError("Run changed after Orca preparation checks", EXIT_REFUSED)
+        if orca_peer.anchor(anchor_pid, binding) != peer:
+            raise LbError("Orca process anchor changed before challenge commit", EXIT_REFUSED)
         with orca_ownership.reserve(
             doc, run, request["task_id"], binding, dry_run=False, require_existing=True,
         ):
-            executable = orca.configured_executable(doc.root)
-            orca.inspect(binding, executable)
-            if anchor_pid is None:
-                anchor_pid = orca_peer.auto_anchor(orca.native_agent(binding, executable))
-            peer = orca_peer.anchor(anchor_pid, binding)
-            if result_file is not None and peer != claim["peer"]:
-                raise LbError("Orca result process anchor changed", EXIT_REFUSED)
-            snapshot = orca.transcript(binding, executable)
-            baseline = prefix(snapshot)
-            if result_file is not None:
-                claimed = claim["started"]["prefix"]
-                if unified.digest(snapshot["entries"][:claimed["count"]]) != claimed["sha256"]:
-                    raise LbError("Orca result transcript changed since pickup", EXIT_REFUSED)
-            challenge = token_urlsafe(32)
-            if result_file is None:
-                updated_claim = claim | {
-                    "peer": peer, "baseline": baseline,
-                    "challenge_sha256": sha256(challenge.encode()).hexdigest(),
-                }
-            else:
-                updated_claim = claim | {
-                    "result_preparation": {
-                        "baseline": baseline, "sha256": result_digest,
-                        "challenge_sha256": sha256(challenge.encode()).hexdigest(),
-                    },
-                }
-            orca.inspect(binding, executable)
-            if orca_peer.anchor(anchor_pid, binding) != peer:
-                raise LbError("Orca process anchor changed before challenge commit", EXIT_REFUSED)
-            updated = operation | {"claim": updated_claim}
-            digest = sha256(challenge.encode()).hexdigest()
-            assistant_reply = marker(updated, challenge, kind, result_digest)
             captain_handoff.save(
                 orca_delivery.receipt_dir(notice), {
                     "operation_sha256": unified.digest(operation),

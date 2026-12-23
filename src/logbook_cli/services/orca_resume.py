@@ -73,18 +73,18 @@ def current(run, doc, ticket, notice):
 
 def wake(doc, directory, ticket, notice, executable, binding):
     with run_ownership.transport_fence(doc):
+        orca.inspect(binding, executable)
+        if not matching_reply(orca.transcript(binding, executable), ticket, binding["session_id"]):
+            return False
         with unified.writer(doc.root, doc.path):
             _, run = unified.locate(doc.root, doc.path, required=True)
             if current(run, doc, ticket, notice) != binding:
-                return
-            orca.inspect(binding, executable)
-            if not matching_reply(orca.transcript(binding, executable), ticket, binding["session_id"]):
-                return
+                return True
             delivery = directory / ("resume-" + ticket["kind"])
             try:
                 delivery.mkdir(mode=0o700)
             except FileExistsError:
-                return
+                return True
             # The directory is an irrevocable send intent. Unknown never re-sends.
             captain_handoff.sync_registry(directory)
         orca.notification(
@@ -95,6 +95,7 @@ def wake(doc, directory, ticket, notice, executable, binding):
         origin = json.loads(captain_handoff.trusted_file(delivery / "origin"))
         receipt = orca.notification_receipt(notice, delivery, origin)
         captain_handoff.save(delivery, receipt, "submitted")
+        return True
 
 
 def watch(root, log, notice, ticket_digest):
@@ -117,11 +118,10 @@ def watch(root, log, notice, ticket_digest):
                 snapshot = None
             if snapshot is not None and matching_reply(snapshot, ticket, binding["session_id"]):
                 try:
-                    wake(doc, directory, ticket, notice, executable, binding)
+                    if wake(doc, directory, ticket, notice, executable, binding):
+                        return
                 except WriterBusy:
                     pass
-                else:
-                    return
             time.sleep(0.5)
     except (KeyError, LbError, OSError, TypeError, ValueError):
         # Missing or ambiguous evidence never causes delivery.

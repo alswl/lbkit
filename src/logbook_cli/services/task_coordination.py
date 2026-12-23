@@ -317,7 +317,20 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
     from logbook_cli.services.agent_observation import _input
 
     payload = _input(doc, input_file)
-    with unified.writer(doc.root, doc.path, dry_run):
+    orca_bind = action == "bind" and isinstance(payload, dict) and payload.get("adapter") == "orca"
+    if orca_bind:
+        from logbook_cli.adapters import orca
+        from logbook_cli.services.run_ownership import require_coordinator
+
+        _, snapshot = unified.locate(doc.root, doc.path, required=True)
+        if execution_token != unified.section_token(snapshot, "execution"):
+            raise LbError("execution version conflict; reread context", EXIT_REFUSED)
+        require_coordinator(snapshot)
+        candidate = copy.deepcopy(snapshot["execution"]["tasks"].get(task_id, initial_runtime()))
+        bind_value(candidate, payload)
+        orca.inspect(payload, orca.configured_executable(doc.root))
+    writer = unified.retry_writer if orca_bind else unified.writer
+    with writer(doc.root, doc.path, dry_run):
         doc, task = require_synced(root, log, task_id)
         path, value = unified.locate(doc.root, doc.path, required=True)
         if execution_token != unified.section_token(value, "execution"):
@@ -342,12 +355,10 @@ def mutate(root, log, task_id, input_file, execution_token, dry_run, action):
             assign_value(runtime, payload, True)
         elif action == "bind":
             bind_value(runtime, payload)
-            if payload["adapter"] == "orca":
-                from logbook_cli.adapters import orca
+            if orca_bind:
                 from logbook_cli.services import orca_ownership
 
                 require_unique_orca_session(value["execution"]["tasks"], task_id, payload)
-                orca.inspect(payload, orca.configured_executable(doc.root))
                 reservation = orca_ownership.reserve(
                     doc, value, task_id, payload, dry_run=dry_run
                 )

@@ -118,7 +118,7 @@ class OrcaClaimTest(unittest.TestCase):
     def test_transaction_does_not_publish_changed_peer_or_repeat_claim(self):
         operation = self.operation | {"notification": {"notice": "notice"}}
         self.run["execution"]["operations"] = {"O": operation}
-        doc = SimpleNamespace(root=self.root, path=self.root / "log.md")
+        doc = SimpleNamespace(root=self.root, path=self.root / "log.md", data=b"log")
         task = SimpleNamespace(human=False, effective_state="active")
         with ExitStack() as stack:
             overrides = {
@@ -177,3 +177,14 @@ class OrcaClaimTest(unittest.TestCase):
         snapshot = self.snapshot(self.old, self.started_entry, following_user) | {"state": "working"}
         started, _ = self.accept(reply=snapshot)
         self.assertEqual(orca_claim.status(started), "started")
+
+
+    def test_preparation_pins_stable_boundary_before_inflight_tool_rows(self):
+        tool = {"kind": "message", "role": "assistant", "text": "", "tools": [{"name": "lb"}]}
+        snapshot = self.snapshot(self.old, tool) | {"state": "working"}
+        self.assertEqual(orca_claim.preparation_prefix(snapshot), orca_claim.prefix(self.baseline))
+        finished = self.snapshot(self.old, tool | {"text": "tool finished"}, self.started_entry)
+        evidence = orca_claim.require_reply(
+            finished, orca_claim.preparation_prefix(snapshot), self.session, self.started_entry["text"],
+        )
+        self.assertEqual(evidence["position"], 2)

@@ -8,7 +8,7 @@ import os
 import re
 import stat
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from logbook_cli import state
@@ -408,6 +408,27 @@ def writer(root, log, dry_run=False):
             yield
         finally:
             os.close(fd)
+
+
+@contextmanager
+def retry_writer(root, log, dry_run=False, *, timeout=2.0):
+    """Retry only failed admission. Never rerun a body that could have written."""
+    import time
+
+    from logbook_cli.storage import WriterBusy
+
+    deadline = time.monotonic() + timeout
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(writer(root, log, dry_run))
+                break
+            except WriterBusy:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(0.05, remaining))
+        yield
 
 
 def publish(path, value):

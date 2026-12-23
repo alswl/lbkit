@@ -85,44 +85,44 @@ def launch(root, log, agent, worktree_id, working_directory, operation_id,
         raise LbError("official Orca executable unavailable", EXIT_REFUSED)
     doc = read_document(root, log)
     with run_ownership.transport_fence(doc, dry_run=dry_run):
-        with unified.writer(doc.root, doc.path, dry_run):
+        runtime, worktrees = orca.inventory(executable, "worktree", "worktrees")
+        worktree = orca.unique(worktrees, lambda row: row.get("id") == worktree_id, "worktree")
+        instance = worktree.get("instanceId")
+        if not instance or worktree.get("path") != working_directory:
+            raise LbError("Orca launch worktree does not match its configured location", EXIT_REFUSED)
+        selector = orca.worktree_selector(executable, {
+            "runtime_locator": {
+                "runtime_id": runtime, "worktree_id": worktree_id,
+                "worktree_instance_id": instance,
+            },
+            "work_context": {"working_directory": working_directory},
+        })
+        installed_runtime, installed = orca.request(
+            executable, "agent", "installed", "--worktree", selector,
+        )
+        if installed_runtime != runtime:
+            raise LbError("Orca runtime changed before launch", EXIT_REFUSED)
+        orca.unique(
+            orca.rows(installed, "agents"),
+            lambda item: item.get("id") == mapping["agent_id"],
+            "registered agent ID",
+        )
+        launcher = launcher_path()
+        prompt = receiver_prompt(doc, working_directory, executable, launcher)
+        request = {
+            "cli_launcher": launcher, "bootstrap_digest": unified.digest(prompt),
+            "agent": resolved["agent_id"], "mapping": mapping,
+            "config_digest": resolved["agent_digest"], "executable": executable,
+            "runtime_id": runtime, "instance_id": instance, "selector": selector,
+            "worktree_id": worktree_id, "working_directory": working_directory,
+        }
+        with unified.retry_writer(doc.root, doc.path, dry_run):
             doc = read_document(root, log)
             path, run = unified.locate(doc.root, doc.path, required=True)
             check_token(run, execution_token)
             require_preflight_clear(doc)
             if doc.sync_status != "synced" or get(doc)["value"] != "active":
                 raise LbError("Orca launch requires a synced, active Logbook", EXIT_REFUSED)
-            runtime, worktrees = orca.inventory(executable, "worktree", "worktrees")
-            worktree = orca.unique(worktrees, lambda row: row.get("id") == worktree_id, "worktree")
-            instance = worktree.get("instanceId")
-            if not instance or worktree.get("path") != working_directory:
-                raise LbError("Orca launch worktree does not match its configured location", EXIT_REFUSED)
-            selector = orca.worktree_selector(executable, {
-                "runtime_locator": {
-                    "runtime_id": runtime, "worktree_id": worktree_id,
-                    "worktree_instance_id": instance,
-                },
-                "work_context": {"working_directory": working_directory},
-            })
-            installed_runtime, installed = orca.request(
-                executable, "agent", "installed", "--worktree", selector,
-            )
-            if installed_runtime != runtime:
-                raise LbError("Orca runtime changed before launch", EXIT_REFUSED)
-            orca.unique(
-                orca.rows(installed, "agents"),
-                lambda item: item.get("id") == mapping["agent_id"],
-                "registered agent ID",
-            )
-            launcher = launcher_path()
-            prompt = receiver_prompt(doc, working_directory, executable, launcher)
-            request = {
-                "cli_launcher": launcher, "bootstrap_digest": unified.digest(prompt),
-                "agent": resolved["agent_id"], "mapping": mapping,
-                "config_digest": resolved["agent_digest"], "executable": executable,
-                "runtime_id": runtime, "instance_id": instance, "selector": selector,
-                "worktree_id": worktree_id, "working_directory": working_directory,
-            }
             launches = run["execution"].setdefault("orca_launches", {})
             previous = launches.get(operation_id)
             native_retry = None
@@ -155,7 +155,7 @@ def launch(root, log, agent, worktree_id, working_directory, operation_id,
             executable, mapping, selector, working_directory, runtime, native_retry,
             worktree_id=worktree_id, prompt=prompt,
         )
-        with unified.writer(doc.root, doc.path):
+        with unified.retry_writer(doc.root, doc.path):
             path, run = unified.locate(doc.root, doc.path, required=True)
             launches = run["execution"]["orca_launches"]
             if launches.get(operation_id) != intent:
@@ -168,7 +168,13 @@ def launch(root, log, agent, worktree_id, working_directory, operation_id,
 
 def release(root, log, task_id, binding_id, execution_token, dry_run):
     doc, _ = require_synced(root, log, task_id)
-    with unified.writer(doc.root, doc.path, dry_run):
+    _, snapshot = unified.locate(doc.root, doc.path, required=True)
+    check_token(snapshot, execution_token)
+    observed = orca_ownership.active_binding(snapshot["execution"], task_id)
+    if not observed or observed["id"] != binding_id or observed["adapter"] != "orca":
+        raise LbError("Orca release requires the current Task binding", EXIT_REFUSED)
+    orca.inspect(observed, orca.configured_executable(doc.root))
+    with unified.retry_writer(doc.root, doc.path, dry_run):
         doc, _ = require_synced(root, log, task_id)
         path, run = unified.locate(doc.root, doc.path, required=True)
         check_token(run, execution_token)
@@ -184,7 +190,6 @@ def release(root, log, task_id, binding_id, execution_token, dry_run):
         ):
             raise LbError("Orca release requires settled business operations", EXIT_REFUSED)
         with orca_ownership.reserve(doc, run, task_id, binding, dry_run=dry_run, require_existing=True):
-            orca.inspect(binding, orca.configured_executable(doc.root))
             if not dry_run:
                 execution["tasks"][task_id]["current_binding_id"] = None
                 unified.publish_run(doc.root, path, run)

@@ -2086,7 +2086,10 @@ For an Orca operation, `lb agent wait --log LOG --operation-id OPERATION_ID
 waits for a recorded business event. Use `--business result` to wait past
 pickup for a result. The execution token is checked on entry. While waiting,
 lb follows the original immutable request and checks that its binding still
-grants access. Expiry returns the last observed state without promoting a
+grants access. Ordinary polling is read-only. If a durable receipt for an
+unknown operation appears, lb briefly takes the Run writer and revalidates
+the receipt's operation and coordinator authority before saving it.
+Expiry returns the last observed state without promoting a
 transport receipt to pickup or completion.
 
 ### Receive an Orca Task in its assigned session
@@ -2164,7 +2167,8 @@ handles.
 
 The result uses a new challenge and binds the exact result bytes by digest.
 The official transcript must be complete and strictly extend its verified
-prefix. lb recognizes one exact new assistant message and rejects tool
+prefix. During preparation in a working turn, lb pins the prefix through
+its latest user entry so unfinished tool output can settle. lb recognizes one exact new assistant message and rejects tool
 entries, user input, duplicates and rewritten or limited snapshots. When a
 new turn is already working, a later user entry must show that the
 assistant reply belongs to earlier history. The index is a position in a
