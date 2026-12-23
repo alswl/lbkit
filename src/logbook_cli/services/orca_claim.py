@@ -293,6 +293,8 @@ def prepare(root, log, notice, message_id, execution_token, anchor_pid, result_f
         else:
             if status(operation) != "started" or "result_preparation" in claim or "peer" not in claim:
                 raise LbError("Orca operation cannot prepare another result", EXIT_REFUSED)
+            if anchor_pid is None:
+                anchor_pid = claim["peer"]["pid"]
             if anchor_pid != claim["peer"]["pid"]:
                 raise LbError("Orca result requires the original process anchor", EXIT_REFUSED)
             result_digest = sha256(result_content(doc.root, result_file).encode()).hexdigest()
@@ -301,6 +303,8 @@ def prepare(root, log, notice, message_id, execution_token, anchor_pid, result_f
         ):
             executable = orca.configured_executable(doc.root)
             orca.inspect(binding, executable)
+            if anchor_pid is None:
+                anchor_pid = orca_peer.auto_anchor(orca.native_agent(binding, executable))
             peer = orca_peer.anchor(anchor_pid, binding)
             if result_file is not None and peer != claim["peer"]:
                 raise LbError("Orca result process anchor changed", EXIT_REFUSED)

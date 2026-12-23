@@ -104,6 +104,7 @@ class OrcaLifecycleTest(unittest.TestCase):
                     "agent": {"status": "available", "orca": self.mapping},
                 },
                 "services.orca_lifecycle.shutil.which": "/tools/orca",
+                "services.orca_lifecycle.launcher_path": "/tools/lb",
                 "services.orca_lifecycle.read_document": doc,
                 "services.orca_lifecycle.require_preflight_clear": None,
                 "services.orca_lifecycle.get": {"value": "active"},
@@ -147,3 +148,45 @@ class OrcaLifecycleTest(unittest.TestCase):
             self.assertEqual(invoke.call_args.args[-1], "official")
             start("launch", False)
             self.assertEqual(invoke.call_count, 2)
+
+
+    def test_bootstrap_targets_assigned_log_and_drives_both_challenges(self):
+        root = Path("/example/control root")
+        prompt = orca_lifecycle.receiver_prompt(
+            SimpleNamespace(root=root, path=root / "logs" / "log.md"),
+            "/example/worktree", "/Example App/orca", "/tools/lb",
+        )
+        self.assertIn("lb-orca-ready", prompt)
+        self.assertIn("--root '/example/control root'", prompt)
+        self.assertIn("claim-context logs/log.md", prompt)
+        self.assertIn("claim-prepare logs/log.md", prompt)
+        self.assertIn("result-prepare logs/log.md", prompt)
+        self.assertIn("do not replace the original message ID", prompt)
+        self.assertIn("Do not add --wait", prompt)
+
+    def test_launch_rejects_unverified_bootstrap_without_relaunching(self):
+        envelope = {
+            "ok": True, "_meta": {"runtimeId": "host"},
+            "result": {
+                "operationId": "one", "worktreeId": "W",
+                "outcome": {"kind": "terminal", "handle": "term_one"},
+                "prompt": {"outcome": "handed-to-terminal"},
+            },
+        }
+        with patch.object(orca.subprocess, "run", return_value=Mock(
+            returncode=0, stdout=json.dumps(envelope),
+        )) as invoke:
+            result = orca.launch(
+                "/orca", self.mapping, "id:W", "/work", "host",
+                worktree_id="W", prompt="bootstrap",
+            )
+            self.assertEqual(result["status"], "launched")
+            self.assertIn("bootstrap", invoke.call_args.args[0])
+            envelope["result"]["prompt"]["outcome"] = "unknown"
+            invoke.return_value.stdout = json.dumps(envelope)
+            result = orca.launch(
+                "/orca", self.mapping, "id:W", "/work", "host",
+                worktree_id="W", prompt="bootstrap",
+            )
+        self.assertEqual(result["status"], "bootstrap_unverified")
+        self.assertEqual(result["address"], "term_one")

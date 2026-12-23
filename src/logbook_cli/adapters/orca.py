@@ -220,12 +220,15 @@ def notification_command(executable, address, notice, output, sender, *, resume=
         "lb continue prepared operation" if resume else "lb task available",
         "--body", body, "--json", "--full",
     ]
+    pending = shlex.quote(str(output) + ".pending")
     shell = (
         'test -n "$ORCA_TERMINAL_HANDLE" || exit 1; '
-        f'printf "%s" "$ORCA_TERMINAL_HANDLE" > {shlex.quote(str(sender))} && '
-        f'exec {shlex.join(argv)} > {shlex.quote(str(output))}'
+        f'printf "%s" "$ORCA_TERMINAL_HANDLE" > {shlex.quote(str(sender))} || exit 1; '
+        f'{shlex.join(argv)} > {pending}; status=$?; '
+        f'/bin/mv -f {pending} {shlex.quote(str(output))} || exit 1; '
+        'exit "$status"'
     )
-    return shlex.join(["/bin/sh", "-c", shell])
+    return "exec " + shlex.join(["/bin/sh", "-c", shell])
 
 
 def notification(executable, binding, notice, directory, record_sender, *, resume=False):
@@ -247,13 +250,47 @@ def notification(executable, binding, notice, directory, record_sender, *, resum
         or not handle.startswith("term_")
     ):
         raise LbError("Orca sender shell creation receipt could not be verified", EXIT_REFUSED)
-    record_sender({"sender_handle": handle, "runtime_id": runtime})
+    origin = {"sender_handle": handle, "runtime_id": runtime}
+    creation = terminal_identity(terminal, binding)
+    if creation is not None:
+        origin["terminal_identity"] = creation
+    record_sender(origin)
     try:
         request(executable, "terminal", "wait", "--terminal", handle,
                 "--for", "exit", "--timeout-ms", "8000")
     except LbError:
-        # The ephemeral shell may already have exited. Its receipt is still usable.
+        # The ephemeral shell may have exited before wait was registered.
         pass
+    origin["cleanup"] = sender_cleanup(executable, binding, origin)
+    record_sender(origin)
+
+
+def terminal_identity(terminal, binding):
+    keys = ("tabId", "leafId", "incarnationId", "ptyId")
+    if (
+        terminal.get("worktreeId") == binding["runtime_locator"]["worktree_id"]
+        and terminal.get("worktreePath") == binding["work_context"]["working_directory"]
+        and all(isinstance(terminal.get(key), str) and terminal[key] for key in keys)
+    ):
+        return {key: terminal[key] for key in keys}
+    return None
+
+
+def sender_cleanup(executable, binding, origin):
+    try:
+        runtime, terminals = inventory(executable, "terminal", "terminals")
+    except LbError:
+        return "unverified"
+    if runtime != origin["runtime_id"]:
+        return "unverified"
+    matches = [row for row in terminals if row.get("handle") == origin["sender_handle"]]
+    if not matches:
+        return "absent"
+    if len(matches) != 1 or not origin.get("terminal_identity"):
+        return "unverified"
+    if terminal_identity(matches[0], binding) != origin["terminal_identity"]:
+        return "identity_changed"
+    return "retained"
 
 
 def notification_receipt(notice, directory, origin):
@@ -275,25 +312,33 @@ def notification_receipt(notice, directory, origin):
             raise ValueError
     except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:
         raise LbError("Orca notification outcome unknown; do not resend", EXIT_REFUSED) from exc
-    return {"message_id": message_id, "sender_handle": handle, "notice": notice}
+    return {
+        "message_id": message_id, "sender_handle": handle, "notice": notice,
+        "sender_cleanup": origin.get("cleanup", "unverified"),
+    }
 
 
-def launch_arguments(mapping, selector, retry_launch=None):
+def launch_arguments(mapping, selector, retry_launch=None, *, prompt=None):
     args = [
         "agent", "launch", "--agent", mapping["agent_id"], "--worktree", selector,
         "--model", mapping["model"], "--effort", mapping["effort"],
         "--surface", mapping["surface"],
     ]
+    if prompt is not None:
+        args.extend(("--prompt", prompt))
     if retry_launch is not None:
         args.extend(("--retry-launch", retry_launch))
     return args
 
 
-def launch(executable, mapping, selector, directory, runtime_id, retry_launch=None, *, worktree_id=None):
+def launch(
+    executable, mapping, selector, directory, runtime_id, retry_launch=None,
+    *, worktree_id=None, prompt=None,
+):
     """Return only durable launch evidence or a runtime-supplied recovery ID."""
     try:
         process = subprocess.run(
-            [executable, *launch_arguments(mapping, selector, retry_launch),
+            [executable, *launch_arguments(mapping, selector, retry_launch, prompt=prompt),
              "--environment", "local", "--json"],
             cwd=directory, capture_output=True, text=True, timeout=30,
         )
@@ -325,6 +370,12 @@ def launch(executable, mapping, selector, directory, runtime_id, retry_launch=No
             evidence["native_operation_id"] = native_id
         if kind != mapping["surface"]:
             evidence["status"] = "surface_mismatch"
+        if prompt is not None:
+            outcome = (receipt.get("prompt") or {}).get("outcome")
+            if isinstance(outcome, str):
+                evidence["bootstrap_outcome"] = outcome
+            if outcome not in ("journaled", "handed-to-terminal") and evidence["status"] == "launched":
+                evidence["status"] = "bootstrap_unverified"
         return evidence
     except (OSError, subprocess.SubprocessError, AttributeError, KeyError, TypeError, ValueError):
         return {"status": "unknown"}
@@ -354,3 +405,22 @@ def transcript_snapshot(result, session_id):
     ):
         raise LbError("Orca transcript entries cannot be authenticated", EXIT_REFUSED)
     return {"session_id": session_id, "state": result.get("state"), "entries": entries}
+
+
+def native_agent(binding, executable):
+    session = binding["session_id"]
+    locator = binding["runtime_locator"]
+    runtime, shown = request(executable, "agent", "show", session)
+    places = rows(shown, "places")
+    if (
+        runtime != locator["runtime_id"]
+        or identity(shown.get("orcaSessionId")) != session
+        or len(places) != 1
+        or identity(places[0].get("orcaSessionId")) != session
+        or places[0].get("worktreeId") != locator["worktree_id"]
+        or places[0].get("kind") != locator["recipient"]["kind"]
+        or not isinstance(places[0].get("agent"), str)
+        or not places[0]["agent"].strip()
+    ):
+        raise LbError("Orca native agent is unavailable for process selection", EXIT_REFUSED)
+    return places[0]["agent"]

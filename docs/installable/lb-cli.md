@@ -2099,17 +2099,20 @@ Never consume another session's inbox.
 
 Run these commands from the bound worktree directory, with the same
 `ORCA_CLI_COMMAND` and control root as the sender. In each preparation pass,
-`ANCHOR_PID` is an existing persistent ancestor of the invoking lb process
-in its own Darwin process session. Choose the long-lived agent or seat
-process, not a short-lived command shell. Keep that process alive across
-the assistant reply and the subsequent command. For a terminal seat the
-invocations must also have the bound Orca terminal handle and a controlling
-terminal. The kernel verifies ancestry and process birth time.
+lb automatically picks the unique persistent native agent process in the
+calling process's Darwin ancestry. Result preparation reuses that process.
+The kernel verifies the ancestor's birth time, account, session and terminal
+identity across calls. The tool command itself can have a different process
+session or lack a controlling terminal. A supplied ambient Orca terminal
+handle must match the binding. If automatic selection is ambiguous, start
+with `ps -o pid=,ppid=,comm= -p "$$"` and follow PPIDs with
+`ps -o pid=,ppid=,comm= -p PID`. Pass `--anchor-pid PID` only for the
+persistent native agent ancestor. Keep it alive across both turns.
 
 ```sh
 lb agent orca claim-context LOG --notice NOTICE --message-id MESSAGE_ID --json
 lb agent orca claim-prepare LOG --notice NOTICE --message-id MESSAGE_ID \
-  --anchor-pid ANCHOR_PID --expect-execution-version TOKEN --json
+  --expect-execution-version TOKEN --json
 ```
 
 Emit the returned `assistant_reply` exactly as visible assistant text in
@@ -2139,7 +2142,7 @@ persistent ancestor:
 
 ```sh
 lb agent orca result-prepare LOG --notice NOTICE --message-id MESSAGE_ID \
-  --anchor-pid ANCHOR_PID --result-file RESULT_FILE \
+  --result-file RESULT_FILE \
   --expect-execution-version TOKEN --json
 # Emit assistant_reply exactly in the original conversation, then end that turn.
 lb agent orca result LOG --notice NOTICE --message-id MESSAGE_ID \
@@ -2151,6 +2154,13 @@ Result preparation schedules the same automatic continuation for the
 result phase. Each phase records its wake intent before the native send.
 An uncertain wake is retained and is never sent again automatically.
 Wake notices contain no instruction, result, challenge, or Logbook path.
+The notification and both wake shells replace their startup shell, atomically
+save the transport response and exit. Receipts report `sender_cleanup` from
+Orca readback. Business wait exposes the per-phase `resume_cleanup` that has
+been recorded. `absent` means the sender handle no longer appears in a
+complete inventory of the matching runtime. `retained`, `identity_changed`
+and `unverified` require inspection. lb issues no force-close against these
+handles.
 
 The result uses a new challenge and binds the exact result bytes by digest.
 The official transcript must be complete and strictly extend its verified
@@ -2206,8 +2216,20 @@ lb agent orca launch LOG --agent WORKER --worktree-id WORKTREE_ID \
 lb agent orca launch-status LOG --operation-id LAUNCH_ID --json
 ```
 
-Launch records intent before invoking Orca. A launch receipt records the
-returned address and surface. Use an independently observed native session
+Launch records intent before invoking Orca. The default native launch prompt
+contains the assigned Logbook, control root, working directory and the exact
+absolute lb and Orca commands. It includes no Task instructions. The receiver
+first emits exactly `lb-orca-ready` and ends the launch turn. Its bootstrap
+defines one own-inbox check on each mail wake and the full prepare, reply,
+claim and result sequence. No separate bootstrap message is needed.
+
+The launch receipt records the returned address, surface and prompt outcome.
+Wait for the exact visible assistant readiness marker before the first
+dispatch. Confirm it in the bound session using
+`orca agent read orca_session_id:SESSION --limit 100 --environment local --json`
+with the configured Orca executable. Use `launch.request.cli_launcher` as
+the local lb launcher when preparing the Task binding. A
+`bootstrap_unverified` status retains the created address for inspection. Use an independently observed native session
 ID with `lb agent orca find` before binding it. A surface fallback is reported
 as `surface_mismatch`. An unknown launch blocks fresh launches in the same
 worktree within that Run. Only if `launch-status` records an official

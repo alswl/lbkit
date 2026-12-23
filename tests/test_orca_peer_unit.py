@@ -31,3 +31,27 @@ class OrcaPeerTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(LbError, "outside caller ancestry"):
                 orca_peer.anchor(40, self.binding)
+
+
+    def test_auto_selection_requires_one_native_process_in_ancestry(self):
+        shell = SimpleNamespace(pid=12, comm=b"zsh", name=b"zsh")
+        agent = SimpleNamespace(pid=9, comm=b"codex", name=b"codex")
+        with patch.object(orca_peer, "ancestry", return_value=iter([shell, agent])):
+            self.assertEqual(orca_peer.auto_anchor("codex"), 9)
+        with patch.object(orca_peer, "ancestry", return_value=iter([agent, agent])):
+            with self.assertRaisesRegex(LbError, "ambiguous"):
+                orca_peer.auto_anchor("codex")
+
+    def test_ttyless_command_can_use_the_same_persistent_ancestor(self):
+        agent = SimpleNamespace(pid=9, uid=501, tty=7, seconds=2, microseconds=3)
+        with (
+            patch.object(orca_peer, "ancestry", return_value=iter([agent])),
+            patch.object(orca_peer, "read_process", return_value=agent),
+            patch.object(orca_peer.os, "getsid", return_value=8),
+            patch.object(orca_peer.os, "getpid", return_value=12),
+            patch.object(orca_peer.os, "getcwd", return_value="/workspace"),
+            patch.dict(orca_peer.os.environ, {}, clear=True),
+        ):
+            self.assertEqual(orca_peer.anchor(9, self.binding), {
+                "pid": 9, "session": 8, "uid": 501, "tty": 7, "birth": [2, 3],
+            })

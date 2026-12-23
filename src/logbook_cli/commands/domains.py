@@ -550,7 +550,7 @@ def register_orca_lifecycle():
     route(orca_agent, "claim-context", orca_claim.context, LOG, *notice_options())
     route(
         orca_agent, "claim-prepare", orca_claim.prepare, LOG, *notice_options(),
-        EXECUTION_TOKEN, click.option("--anchor-pid", required=True, type=int),
+        EXECUTION_TOKEN, click.option("--anchor-pid", type=int, help="Override automatic persistent ancestor selection."),
         result_file=None,
     )
     route(
@@ -559,7 +559,7 @@ def register_orca_lifecycle():
     )
     route(
         orca_agent, "result-prepare", orca_claim.prepare, LOG, *notice_options(),
-        EXECUTION_TOKEN, click.option("--anchor-pid", required=True, type=int),
+        EXECUTION_TOKEN, click.option("--anchor-pid", type=int, help="Override automatic persistent ancestor selection."),
         click.option("--result-file", required=True),
     )
     route(

@@ -1,7 +1,10 @@
 """Run-authorized Orca launch and release of lb control."""
 
 import os
+import shlex
 import shutil
+import sys
+from pathlib import Path
 
 from logbook_cli import configuration, records, unified
 from logbook_cli.adapters import orca
@@ -10,6 +13,57 @@ from logbook_cli.lifecycle import get
 from logbook_cli.repository import read_document, require_synced
 from logbook_cli.services import orca_claim, orca_ownership, run_ownership
 from logbook_cli.services.common import Result
+
+
+def launcher_path():
+    current = Path(sys.argv[0]).resolve()
+    fallback = Path(__file__).resolve().parents[3] / "bin" / "lb"
+    for path in (current, fallback):
+        if path.name == "lb" and path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    raise LbError("Cannot identify the absolute lb executable for Orca bootstrap", EXIT_REFUSED)
+
+
+def receiver_prompt(doc, directory, executable, launcher):
+    command = shlex.join([
+        "env", f"ORCA_CLI_COMMAND={executable}", launcher, "--root", str(doc.root),
+        "agent", "orca",
+    ])
+    log = shlex.quote(doc.path.relative_to(doc.root).as_posix())
+    mail = shlex.join([executable, "orchestration", "check", "--environment", "local",
+                       "--types", "dispatch", "--json"])
+    return f"""You are the lb Task receiver for one assigned Logbook.
+Work from {shlex.quote(directory)}. Control root: {shlex.quote(str(doc.root))}.
+Use this exact lb command prefix: {command}
+The assigned Logbook argument is {log}. Use only this Logbook.
+For this launch turn, output exactly lb-orca-ready as visible assistant text and end the turn.
+Do not check, poll, or wait for mail on the launch turn. Orca wakes this seat for mail.
+
+On a mail wake, read only your own inbox with one bounded tool invocation:
+{mail}
+Do not add --wait or set a different terminal, sender, or Run. Use the original message ID and
+the value following lb-orca-notice in the dispatch body. With the command prefix above:
+1. Run claim-context {log} --notice NOTICE --message-id MESSAGE_ID --json.
+2. Use its version_token in claim-prepare {log} --notice NOTICE --message-id MESSAGE_ID
+   --expect-execution-version TOKEN --json. lb selects and verifies a persistent ancestor.
+   If selection is missing or ambiguous, use ps -o pid=,ppid=,comm= -p "$$" and follow PPIDs
+   until you identify the persistent native agent process. Retry with --anchor-pid PID only
+   for that ancestor. Never use your short-lived tool shell or an unrelated process.
+3. Output only the returned assistant_reply as a visible assistant message and end the turn.
+   Keep the challenge and original notice/message ID in this conversation for the next wake.
+4. On the continuation wake, do not replace the original message ID with the wake message ID.
+   Run claim-context again for the token, then claim {log} --notice NOTICE --message-id MESSAGE_ID
+   --challenge CHALLENGE --expect-execution-version TOKEN --json.
+5. Only after claim succeeds, perform the returned instruction. Write the result to a file
+   inside the control root. Run result-prepare {log} --notice NOTICE --message-id MESSAGE_ID
+   --result-file FILE --expect-execution-version TOKEN --json with the current token.
+6. Output only the returned assistant_reply and end the turn. On the next continuation wake,
+   run result {log} --notice NOTICE --message-id MESSAGE_ID --result-file FILE
+   --challenge RESULT_CHALLENGE --expect-execution-version TOKEN --json.
+Run the next command in the same wake that supplies its prerequisites. Reading mail is not
+pickup. Never treat an unrelated message as permission to work. If there is no matching
+dispatch or a guarded command refuses, report that status and end the turn. Do not block in check.
+"""
 
 
 def check_token(run, token):
@@ -60,7 +114,10 @@ def launch(root, log, agent, worktree_id, working_directory, operation_id,
                 lambda item: item.get("id") == mapping["agent_id"],
                 "registered agent ID",
             )
+            launcher = launcher_path()
+            prompt = receiver_prompt(doc, working_directory, executable, launcher)
             request = {
+                "cli_launcher": launcher, "bootstrap_digest": unified.digest(prompt),
                 "agent": resolved["agent_id"], "mapping": mapping,
                 "config_digest": resolved["agent_digest"], "executable": executable,
                 "runtime_id": runtime, "instance_id": instance, "selector": selector,
@@ -96,7 +153,7 @@ def launch(root, log, agent, worktree_id, working_directory, operation_id,
 
         evidence = orca.launch(
             executable, mapping, selector, working_directory, runtime, native_retry,
-            worktree_id=worktree_id,
+            worktree_id=worktree_id, prompt=prompt,
         )
         with unified.writer(doc.root, doc.path):
             path, run = unified.locate(doc.root, doc.path, required=True)
