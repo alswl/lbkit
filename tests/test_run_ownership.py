@@ -153,6 +153,24 @@ class RunOwnershipTests(unittest.TestCase):
         self.assertEqual(self.writes, 1)
 
 
+    def test_revoked_unclaimed_bridge_delivery_allows_transfer(self):
+        self.change()
+        self.recipient = identity("session-b")
+        operation = {
+            "outcome": "submitted", "receipt": {"id": "native"},
+            "request": {"task_id": "T1", "delivery": "herdr_claim"},
+            "herdr_pickup": {"source": "instruction"},
+        }
+        self.run["execution"]["operations"]["wake"] = operation
+        with self.assertRaisesRegex(LbError, "pending business"):
+            self.change(transfer=True)
+        operation["herdr_pickup"]["revoked"] = {"basis": "cancelled by coordinator"}
+        self.change(transfer=True)
+        self.assertEqual(self.writes, 2)
+        self.assertEqual(operation["receipt"], {"id": "native"})
+        self.assertEqual(operation["outcome"], "submitted")
+
+
 class HostIdentityTests(unittest.TestCase):
     def test_owner_change_excludes_native_transport(self):
         with TemporaryDirectory() as directory:

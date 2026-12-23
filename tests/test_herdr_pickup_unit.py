@@ -145,3 +145,17 @@ class HerdrPickupTest(unittest.TestCase):
         del operation["herdr_pickup"]["wake_sha256"]
         with self.assertRaisesRegex(LbError, "historical"):
             herdr_pickup.active_turn(binding, operation)
+
+
+    def test_takeover_reservation_skips_only_revoked_bridge_deliveries(self):
+        operation = {"outcome": "submitted", "request": {"task_id": "T", "delivery": "herdr_claim"},
+                     "herdr_pickup": {}}
+        operations = {"old": operation}
+        with self.assertRaisesRegex(LbError, "before takeover"):
+            readiness.takeover_transition(operations, "new", {"task_id": "T"}, "reserve")
+        operation["herdr_pickup"]["revoked"] = {"basis": "cancelled"}
+        _, changed = readiness.takeover_transition(operations, "new", {"task_id": "T"}, "reserve")
+        self.assertTrue(changed)
+        operation["request"].pop("delivery")
+        with self.assertRaisesRegex(LbError, "before takeover"):
+            readiness.takeover_transition(operations, "new", {"task_id": "T"}, "reserve")

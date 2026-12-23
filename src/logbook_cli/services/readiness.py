@@ -337,6 +337,8 @@ def require_ready(doc, run, task_id, actor):
 def takeover_transition(
     operations, operation_id, request, transition, evidence=None, nonstarts=()
 ):
+    from logbook_cli.services.herdr_pickup import revoked
+
     existing = operations.get(operation_id)
     if existing and existing["request"] != request:
         raise LbError("operation ID belongs to another request", EXIT_REFUSED)
@@ -347,6 +349,7 @@ def takeover_transition(
             if operation["outcome"] == "unknown" or (
                 operation["request"].get("task_id") == request["task_id"]
                 and operation["outcome"] == "submitted"
+                and not revoked(operation)
                 and operation["request"].get("action") != "self-check"
                 and prior_id not in nonstarts
             ):

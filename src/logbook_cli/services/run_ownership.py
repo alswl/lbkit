@@ -168,6 +168,8 @@ def transport_fence(doc, *, changing_owner=False, dry_run=False):
 
 
 def require_quiescent(execution):
+    from logbook_cli.services.herdr_pickup import revoked
+
     observed = {
         fact["operation_id"]
         for fact in execution["facts"]
@@ -179,6 +181,7 @@ def require_quiescent(execution):
         if (
             operation["outcome"] == "submitted"
             and operation_id not in observed
+            and not revoked(operation)
             and not operation.get("legacy_attempt_ids")
             and operation.get("provenance") != "takeover"
             and operation["request"].get("action") != "self-check"
