@@ -263,13 +263,23 @@ route(
     ROOT,
     click.option("--input-file"),
     click.option("--log"),
+    click.option("--operation-id", help="Wait for an Orca notification receipt."),
     click.option("--expect-version", "token"),
     click.option("--stream", is_flag=True),
     DRY_RUN,
     click.option("--timeout", type=float, required=True),
     JSON,
 )
-def wait_command(root, input_file, log, token, stream, dry_run, timeout, json):
+def wait_command(root, input_file, log, operation_id, token, stream, dry_run, timeout, json):
+    if operation_id is not None:
+        from logbook_cli.services import orca_delivery
+
+        if not log or not token or input_file is not None or stream:
+            raise click.UsageError("operation wait requires --log and --expect-version")
+        finish(orca_delivery.wait_notification(
+            resolve_root(root), log, operation_id, token, timeout, dry_run
+        ), json)
+        return
     result = agent_wait.wait(
         resolve_root(root), input_file, timeout, log, token, stream, dry_run
     )

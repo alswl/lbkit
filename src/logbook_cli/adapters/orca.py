@@ -175,3 +175,91 @@ def inspect(binding, executable=None):
     if current["runtime_locator"] != binding["runtime_locator"]:
         raise LbError("Orca runtime binding differs from the live target", EXIT_REFUSED)
     return current
+
+
+def worktree_selector(executable, binding):
+    """Resolve an exact workspace selector and recheck the returned instance."""
+    locator = binding["runtime_locator"]
+    for prefix in ("id:", "folder:"):
+        selector = prefix + locator["worktree_id"]
+        try:
+            runtime, result = request(executable, "worktree", "show", "--worktree", selector)
+        except LbError:
+            continue
+        row = result.get("worktree")
+        if (
+            runtime == locator["runtime_id"]
+            and isinstance(row, dict)
+            and row.get("id") == locator["worktree_id"]
+            and row.get("instanceId") == locator["worktree_instance_id"]
+            and row.get("path") == binding["work_context"]["working_directory"]
+        ):
+            return selector
+    raise LbError("Orca worktree has no verified exact CLI selector", EXIT_REFUSED)
+
+
+def notification_command(executable, address, notice, output, sender):
+    """Construct shell startup code with no work content or caller override."""
+    import shlex
+
+    argv = [
+        executable, "orchestration", "send", "--environment", "local", "--type",
+        "dispatch", "--to", address, "--subject", "lb task available",
+        "--body", notice, "--json", "--full",
+    ]
+    shell = (
+        'test -n "$ORCA_TERMINAL_HANDLE" || exit 1; '
+        f'printf "%s" "$ORCA_TERMINAL_HANDLE" > {shlex.quote(str(sender))} && '
+        f'exec {shlex.join(argv)} > {shlex.quote(str(output))}'
+    )
+    return shlex.join(["/bin/sh", "-c", shell])
+
+
+def notification(executable, binding, notice, directory, record_sender):
+    """Use a dedicated Orca shell and retain its original send receipt."""
+    selector = worktree_selector(executable, binding)
+    output, sender = directory / "receipt", directory / "sender"
+    runtime, result = request(
+        executable, "terminal", "create", "--worktree", selector, "--command",
+        notification_command(
+            executable, binding["runtime_locator"]["recipient"]["address"],
+            notice, output, sender,
+        ),
+    )
+    terminal = result.get("terminal")
+    handle = terminal.get("handle") if isinstance(terminal, dict) else None
+    if (
+        runtime != binding["runtime_locator"]["runtime_id"]
+        or not isinstance(handle, str)
+        or not handle.startswith("term_")
+    ):
+        raise LbError("Orca sender shell creation receipt could not be verified", EXIT_REFUSED)
+    record_sender({"sender_handle": handle, "runtime_id": runtime})
+    try:
+        request(executable, "terminal", "wait", "--terminal", handle,
+                "--for", "exit", "--timeout-ms", "8000")
+    except LbError:
+        # The ephemeral shell may already have exited. Its receipt is still usable.
+        pass
+
+
+def notification_receipt(notice, directory, origin):
+    from logbook_cli.services.captain_handoff import trusted_file
+
+    try:
+        handle = origin["sender_handle"]
+        if trusted_file(directory / "sender").decode() != handle:
+            raise ValueError
+        envelope = json.loads(trusted_file(directory / "receipt"))
+        message = envelope["result"].get("message", envelope["result"])
+        message_id = message.get("messageId", message.get("id"))
+        if (
+            envelope["ok"] is not True
+            or envelope["_meta"]["runtimeId"] != origin["runtime_id"]
+            or not isinstance(message_id, str)
+            or not message_id.strip()
+        ):
+            raise ValueError
+    except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise LbError("Orca notification outcome unknown; do not resend", EXIT_REFUSED) from exc
+    return {"message_id": message_id, "sender_handle": handle, "notice": notice}

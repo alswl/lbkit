@@ -1,0 +1,159 @@
+"""Publish operation-bound Orca notifications without exposing task instructions."""
+
+import json
+import math
+import os
+import shutil
+import stat
+import time
+import uuid
+
+from logbook_cli import execution, unified
+from logbook_cli.adapters import orca
+from logbook_cli.bootstrap import cli_identity
+from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError
+from logbook_cli.repository import read_document, require_synced
+from logbook_cli.services import (
+    captain_handoff,
+    dependencies,
+    orca_ownership,
+    readiness,
+    run_ownership,
+    task_coordination,
+    transport,
+)
+from logbook_cli.services.common import Result
+
+
+def send_notification(
+    doc, task_id, binding, operation_id, request, token,
+    expected_observation, first_start, dry_run,
+):
+    executable = shutil.which(orca.configured_executable())
+    if executable is None or not os.path.isabs(executable):
+        raise LbError("official Orca executable unavailable", EXIT_REFUSED)
+    with run_ownership.transport_fence(doc, dry_run=dry_run):
+        with unified.writer(doc.root, doc.path, dry_run):
+            current, task = require_synced(doc.root, str(doc.path), task_id)
+            path, run = unified.locate(doc.root, doc.path, required=True)
+            if (
+                current.data != doc.data
+                or dependencies.effective(current) != dependencies.effective(doc)
+                or unified.section_token(run, "execution") != token
+            ):
+                raise LbError("Run changed before Orca notification", EXIT_REFUSED)
+            run_ownership.require_coordinator(run)
+            evidence = orca.inspect(binding, executable)
+            if unified.digest(evidence) != expected_observation:
+                raise LbError("Orca observation changed before notification", EXIT_REFUSED)
+            context = binding["work_context"]
+            if first_start:
+                readiness.require_ready(current, run, task_id, binding["subject"]["subject_id"])
+                launcher = context.get("cli_launcher")
+                task_coordination.validate_cli_launcher(launcher)
+                read = task_coordination.launcher_reader(
+                    launcher, context["working_directory"], False, None
+                )
+                sender, recipient = cli_identity(), task_coordination.read_identity(read)
+                if not sender.implementation or sender != recipient:
+                    raise transport.BuildRefusal(sender, recipient)
+                transport.verify_skills_with_reader(
+                    transport.execution_skill_scope(current, task, binding), read
+                )
+            orca.worktree_selector(executable, binding)
+            with orca_ownership.reserve(doc, run, task_id, binding, dry_run=dry_run):
+                if dry_run:
+                    return Result({"dry_run": True, "record_saved": False})
+                operations = run["execution"]["operations"]
+                intent = {
+                    "id": operation_id, "request": request, "outcome": "unknown",
+                    "receipt": None, "provenance": "adapter",
+                    "dispatch_sequence": execution.next_dispatch_sequence(operations.values()),
+                    "binding_evidence": transport.verified_binding_evidence(binding),
+                    "notification": {"notice": str(uuid.uuid4())},
+                }
+                operations[operation_id] = intent
+                unified.publish_run(doc.root, path, run)
+                recovery_index = transport.record_delivery(current, operation_id)
+
+        notice = intent["notification"]["notice"]
+        directory = receipt_dir(notice, create=True)
+        orca.notification(
+            executable, binding, notice, directory,
+            lambda origin: captain_handoff.save(directory, origin, "origin"),
+        )
+        receipt = persisted_receipt(notice)
+        with unified.writer(doc.root, doc.path):
+            path, run = unified.locate(doc.root, doc.path, required=True)
+            operations = run["execution"]["operations"]
+            if operations.get(operation_id) != intent:
+                raise LbError("Orca intent changed; reconcile without resend", EXIT_REFUSED)
+            operations[operation_id] = saved = {
+                **intent, "outcome": "submitted", "receipt": receipt,
+            }
+            unified.publish_run(doc.root, path, run)
+            token = unified.section_token(run, "execution")
+        transport.clear_recorded_delivery(recovery_index)
+        return Result({"operation": saved, "record_saved": True, "version_token": token})
+
+
+def receipt_dir(notice, *, create=False):
+    try:
+        if str(uuid.UUID(notice)) != notice:
+            raise ValueError
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise LbError("invalid Orca notice identity", EXIT_REFUSED) from exc
+    directory = captain_handoff.authority(create=create) / ("orca-notice-" + notice)
+    if create:
+        directory.mkdir(mode=0o700)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise LbError("unsafe Orca notice receipt directory", EXIT_REFUSED)
+    return directory
+
+
+def persisted_receipt(notice):
+    try:
+        directory = receipt_dir(notice)
+        origin = json.loads(captain_handoff.trusted_file(directory / "origin"))
+        return orca.notification_receipt(notice, directory, origin)
+    except (OSError, ValueError) as exc:
+        raise LbError("Orca notification outcome unknown; do not resend", EXIT_REFUSED) from exc
+
+
+def wait_notification(root, log, operation_id, token, timeout, dry_run):
+    """Recover only exact transport receipts, without querying recipient mail."""
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise LbError("timeout must be finite and positive", EXIT_USAGE)
+    doc = read_document(root, log, load_dependencies=False)
+    deadline = time.monotonic() + timeout
+    while True:
+        with unified.writer(doc.root, doc.path, dry_run):
+            path, run = unified.locate(doc.root, doc.path, required=True)
+            run_ownership.require_coordinator(run)
+            if unified.section_token(run, "execution") != token:
+                raise LbError("execution version conflict; reread Run", EXIT_REFUSED)
+            operations = run["execution"]["operations"]
+            operation = operations.get(operation_id)
+            if not operation or "notification" not in operation:
+                raise LbError("Orca notification operation not found", EXIT_REFUSED)
+            if operation["outcome"] != "unknown" or dry_run:
+                return Result({
+                    "operation": operation, "version_token": token, "dry_run": dry_run,
+                })
+            try:
+                receipt = persisted_receipt(operation["notification"]["notice"])
+            except LbError:
+                pass
+            else:
+                operations[operation_id] = saved = {
+                    **operation, "outcome": "submitted", "receipt": receipt,
+                }
+                unified.publish_run(doc.root, path, run)
+                return Result({
+                    "operation": saved, "version_token": unified.section_token(run, "execution"),
+                })
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return Result({"operation": operation, "version_token": token, "reason": "timeout"})
+        time.sleep(min(remaining, 0.2))

@@ -2050,6 +2050,34 @@ registry was introduced to enroll them before cross-Run use. Inspection refuses
 changed runtime, worktree instance or recipient address. Confirm a replacement
 binding through the existing authorization flow after an identity change.
 
-These commands support discovery, binding and inspection. Orca launch,
-notification, protected claim, result collection and reclaim are outside this
-command set. The existing Herdr Task send path refuses Orca bindings.
+### Orca notification transport
+
+For a verified Orca binding, the existing Task send command accepts the
+`observation_token` from `lb task agent inspect` as its expected observation:
+
+```sh
+lb task agent send LOG TASK_ID --binding-id BINDING_ID --operation-id OPERATION_ID \
+  --expect-execution-version TOKEN --expected-session orca_session_id:SESSION \
+  --expected-observation OBSERVATION_TOKEN --message-file MESSAGE_FILE --json
+lb agent wait --log LOG --operation-id OPERATION_ID --expect-version EXECUTION_TOKEN \
+  --timeout 10 --json
+```
+
+Use the same `ORCA_CLI_COMMAND` setting as for discovery. The existing
+coordinator and execution checks apply. lb saves the Run intent before
+starting a short-lived Orca terminal on the exact worktree. Its shell invokes
+official `orchestration send --type dispatch` using its own ambient sender
+identity. The notification contains a random correlation value and a fixed
+subject. The task file contents remain local and the Run stores their digest.
+The correlation value grants no access to that file.
+
+The operation wait uses the current execution token in this mode. It reads
+the private receipt captured by the original sender shell and can recover a
+submitted receipt after interruption. `submitted` means Orca accepted the
+notification. It supplies no evidence of pickup, turn execution or completion.
+When the evidence is missing, the operation remains unknown, and retrying
+cannot create a second delivery. The receiver's mailbox is untouched by wait.
+
+This mode does not provide a protected claim, result submission, configured
+Sailor startup or reclaim. Existing Herdr sends and managed monitoring use
+their original paths.

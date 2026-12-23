@@ -434,6 +434,10 @@ def inspect(root, log, task_id, binding_id):
         from logbook_cli.adapters import orca
 
         observation = orca.inspect(binding)
+        return {
+            "binding": binding, "observation": observation,
+            "observation_token": unified.digest(observation), "sync_status": view["sync_status"],
+        }
     else:
         native, _ = herdr.resolve_binding_scope(native_binding(binding))
         observation = herdr.inspect(native)

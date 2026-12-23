@@ -89,10 +89,17 @@ def verify_execution_skills(scope, binding, pinned, observation, ssh_target):
         return None
     from logbook_cli.services.task_coordination import recipient_reader
 
-    cwd, repository, names = scope
+    cwd, _, _ = scope
     read = recipient_reader(
         pinned, observation, cwd, binding["work_context"].get("cli_launcher"), ssh_target
     )
+    return verify_skills_with_reader(scope, read)
+
+
+def verify_skills_with_reader(scope, read):
+    if scope is None:
+        return None
+    cwd, repository, names = scope
     try:
         result = read("skill", "verify-execution", "--root", cwd, "--repository",
                       repository, "--json", "--", *names)
@@ -389,8 +396,9 @@ def send_task(
         binding = runtime.get("execution_bindings", {}).get(binding_id)
         if binding is None:
             raise LbError("Task binding not found", EXIT_REFUSED)
-        native = native_binding(binding)
-        if expected_session != native["session_id"]:
+        is_orca = binding.get("adapter", "herdr") == "orca"
+        native = None if is_orca else native_binding(binding)
+        if expected_session != binding["session_id"]:
             raise LbError("expected session differs", EXIT_REFUSED)
         request = {
             "task_id": task_id,
@@ -458,6 +466,13 @@ def send_task(
         first_start = not delivery_started(ex, task_id, request, released=released)
         if first_start:
             require_ready(doc, envelope, task_id, binding["subject"]["subject_id"])
+    if is_orca:
+        from logbook_cli.services import orca_delivery
+
+        return orca_delivery.send_notification(
+            doc, task_id, binding, operation_id, request, execution_token,
+            expected_observation, first_start, dry_run,
+        )
     intent_saved = False
     index_path = None
     intent = {
