@@ -171,7 +171,25 @@ requires an explicit scope.
 judges a current local managed caller. Use repeatable `--repo` options to narrow
 an operation's repository targets. Supported operations are read, edit, test,
 deploy, push, review and decide. Omitting the operation requests a role-level
-decision. A check grants no repository access. The response includes schema
+decision. A check grants no repository access. For routine management of an assigned
+single-repository Sailor Task, `--actor captain --operation read` can use an
+existing Run coordinator record. The CLI verifies the current coordinator's
+live machine, server, workspace, tab, pane and native session and uses the
+current Task repository and Sailor assignment. This decision covers progress
+and recorded delivery inspection and reports `decision.basis` as
+`current_run_coordinator`. It requires no new signature, claim or takeover.
+An expired or revoked read grant for the same session and repository blocks
+that default. Existing signed execution grants retain their meaning.
+
+For missing coordinator or assignment evidence, verify the current ownership
+and assignment using the existing Run and readable status reports. Do not
+claim the Run solely to inspect progress. If takeover restricts delegation,
+inspect `task ownership` and resolve the existing ownership or release path.
+A Captain who lacks execution authority during a retained takeover needs an
+Admiral decision, such as an explicit release. Do not assign a replacement
+Sailor as a fallback.
+
+The response includes schema
 version 1, responsibility, executor basis, assignment and binding, Captain
 eligibility, histories and an operation or role decision. Binding readback in
 the query is saved evidence. The Sailor check matches the verified local native

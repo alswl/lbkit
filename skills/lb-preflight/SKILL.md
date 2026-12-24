@@ -27,8 +27,10 @@ Validate the current assignee and native binding separately. Compare each ready
 Task with authorized idle or recoverable Sailors and actual parallel constraints,
 including ownership, capacity, dependency, takeover and hold. Return per-Task
 evidence for unavailable matches, failed recovery, and the observation that
-would unblock dispatch. For Captain work, run `task execution-check` with the
-specific operation and confirm separate repository and operation permissions.
+would unblock dispatch. Use the routine coordination queries for Sailor
+progress and returned deliveries within the current scope. Before Captain
+performs business work directly, run `task execution-check` with the specific
+operation and confirm separate repository and operation permissions.
 
 ## Scope and feasibility
 

@@ -149,3 +149,76 @@ class TaskAuthorityUnitTest(TestCase):
         self.assertEqual(check([GRANT], "edit"), "LIVE_IDENTITY_UNVERIFIED")
         held.return_value = True
         self.assertEqual(check([GRANT], "edit"), "GUIDANCE_HOLD")
+
+    @patch.object(service, "task_dependencies", return_value=[])
+    @patch.object(service, "require_preflight_clear")
+    @patch.object(service, "get", return_value={"value": "active"})
+    @patch.object(service, "guidance_held", return_value=False)
+    def test_management_read_uses_current_coordinator_and_sailor_scope(
+        self, held, lifecycle, *_,
+    ):
+        native = {
+            "server": "default", "socket": "/tmp/example.sock",
+            "runtime": "codex", "session_id": "session-fir",
+        }
+        coordinator = {
+            **native, "machine_id": "b" * 64, "workspace_id": "workspace",
+            "tab_id": "tab", "pane_id": "pane",
+        }
+        run = {"coordinator_history": [{"coordinator": coordinator}]}
+        runtime = {"assignee": {"kind": "agent", "subject_id": "sailor-orchard"}}
+        doc = SimpleNamespace(markdown_authority=True, sync_status="synced")
+        projected = {
+            "unresolved_operations": [], "restricted": False, "release": None,
+            "reported_owner": "captain-fir",
+        }
+
+        def check(operation="read", targets=("orchard",), management_read=True):
+            return service.decision(
+                doc, TASK, "parser", {}, runtime, run, policy.effective_scope(TASK, []),
+                [], "captain", operation, targets, management_read=management_read,
+            )
+
+        with (
+            patch.object(service, "caller", return_value=native) as caller,
+            patch.object(service.run_ownership, "caller", return_value=coordinator) as live,
+            patch.object(service.execution, "read", return_value=(None, None, {"captain": "captain-fir"})),
+            patch.object(service.execution, "projection", return_value=projected),
+        ):
+            self.assertEqual(check(), "MANAGEMENT_READ_ALLOWED")
+            self.assertEqual(check(management_read=False), "CAPTAIN_EXECUTION_NOT_AUTHORIZED")
+            self.assertEqual(check("edit"), "CAPTAIN_EXECUTION_NOT_AUTHORIZED")
+            self.assertEqual(check(targets=("harbor",)), "OPERATION_NOT_GRANTED")
+            projected["restricted"] = True
+            self.assertEqual(check("edit"), "CAPTAIN_TAKEOVER_EXECUTION_NOT_AUTHORIZED")
+            projected["release"] = {"id": "handoff"}
+            self.assertEqual(check(), "TAKEOVER_RESTRICTED")
+            projected.update(restricted=False, unresolved_operations=["send"])
+            self.assertEqual(check(), "UNKNOWN_DELIVERY")
+            projected["unresolved_operations"] = []
+            lifecycle.return_value = {"value": "paused"}
+            self.assertEqual(check(), "TASK_NOT_ACTIONABLE")
+            lifecycle.return_value = {"value": "active"}
+            held.return_value = True
+            self.assertEqual(check(), "GUIDANCE_HOLD")
+            held.return_value = False
+            runtime["authority"] = [
+                entry({**GRANT, "operations": ["read"]}, BEFORE), entry(REVOKE, AFTER)
+            ]
+            self.assertEqual(check(), "GRANT_INACTIVE")
+            del runtime["authority"]
+            live.return_value = {**coordinator, "pane_id": "other"}
+            self.assertEqual(check(), "LIVE_IDENTITY_UNVERIFIED")
+            live.return_value = coordinator
+            caller.return_value = None
+            self.assertEqual(check(), "LIVE_IDENTITY_UNVERIFIED")
+            caller.return_value = native
+            run["coordinator_history"].append({
+                "coordinator": {**coordinator, "session_id": "replacement-session"}
+            })
+            self.assertEqual(check(), "LIVE_IDENTITY_UNVERIFIED")
+            run["coordinator_history"] = []
+            self.assertEqual(check(), "MANAGEMENT_SCOPE_UNVERIFIED")
+            run["coordinator_history"] = [{"coordinator": coordinator}]
+            runtime["assignee"] = None
+            self.assertEqual(check(), "MANAGEMENT_SCOPE_UNVERIFIED")

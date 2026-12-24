@@ -16,7 +16,7 @@ from logbook_cli.document import (
     safe_path,
 )
 from logbook_cli.lifecycle import get
-from logbook_cli.services import captain_handoff
+from logbook_cli.services import captain_handoff, run_ownership
 from logbook_cli.services.common import Result, load
 from logbook_cli.task_identity import bindings, criteria, task_dependencies
 
@@ -28,13 +28,15 @@ NEXT = {
     "TASK_AMBIGUOUS": "RESOLVE_TASK_ID",
     "STATE_UNAVAILABLE": "READ_CURRENT_STATE",
     "CAPTAIN_EXECUTION_NOT_AUTHORIZED": "DISPATCH_TO_SAILOR",
+    "CAPTAIN_TAKEOVER_EXECUTION_NOT_AUTHORIZED": "REQUEST_ADMIRAL_DECISION",
+    "MANAGEMENT_SCOPE_UNVERIFIED": "VERIFY_CURRENT_COORDINATOR_AND_ASSIGNMENT",
     "ROLE_MISMATCH": "ROUTE_TO_ASSIGNED_ROLE",
     "OPERATION_NOT_GRANTED": "REQUEST_ADMIRAL_DECISION",
     "GRANT_INACTIVE": "REQUEST_ADMIRAL_DECISION",
     "ASSIGNMENT_MISMATCH": "VERIFY_OR_REBIND",
     "LIVE_IDENTITY_UNVERIFIED": "VERIFY_OR_REBIND",
     "GUIDANCE_HOLD": "FOLLOW_RECOVERY",
-    "TAKEOVER_RESTRICTED": "RESOLVE_TAKEOVER",
+    "TAKEOVER_RESTRICTED": "INSPECT_TASK_OWNERSHIP_AND_RESOLVE_TAKEOVER",
     "UNKNOWN_DELIVERY": "RECONCILE_DELIVERY",
     "TASK_NOT_ACTIONABLE": "RECHECK_TASK",
     "EXECUTION_SCOPE_UNKNOWN": "RESOLVE_SCOPE",
@@ -76,6 +78,35 @@ def binding_matches(binding, identity):
     )
 
 
+def management_read_decision(state, runtime, identity, targets, active):
+    current = run_ownership.view(state or {})["current"]
+    if not current or (runtime.get("assignee") or {}).get("kind") != "agent":
+        return "MANAGEMENT_SCOPE_UNVERIFIED"
+    expected = current["coordinator"]
+    if identity is None or any(
+        identity.get(key) != expected[key]
+        for key in ("server", "socket", "session_id", "runtime")
+    ):
+        return "LIVE_IDENTITY_UNVERIFIED"
+    try:
+        verified = run_ownership.caller(expected_machine=expected["machine_id"])
+    except (LbError, OSError, ValueError):
+        return "LIVE_IDENTITY_UNVERIFIED"
+    if verified != expected:
+        return "LIVE_IDENTITY_UNVERIFIED"
+    # A restrictive grant history for this session and repository takes priority.
+    if any(
+        event["kind"] == "grant"
+        and event["session_id"] == expected["session_id"]
+        and "read" in event["operations"]
+        and set(targets) <= set(event["repositories"])
+        and event not in active
+        for event in (entry["event"] for entry in runtime.get("authority", []))
+    ):
+        return "GRANT_INACTIVE"
+    return "MANAGEMENT_READ_ALLOWED"
+
+
 def decision(
     doc,
     task,
@@ -88,15 +119,19 @@ def decision(
     actor,
     operation,
     targets,
+    *,
+    management_read=False,
 ):
     repos, _, role, _, scope = authority
     identity = caller()
     if guidance_held(identity):
         return "GUIDANCE_HOLD"
     owner = runtime.get("assignee") or {}
+    restricted = False
     if state:
         _, _, current = execution.read(doc)
         projected = execution.projection(current, state, task_id=task_id)
+        restricted = projected["restricted"]
         if projected["unresolved_operations"]:
             return "UNKNOWN_DELIVERY"
         if projected["restricted"] and actor == "sailor":
@@ -141,10 +176,6 @@ def decision(
         return "OPERATION_NOT_GRANTED"
     if actor == "captain":
         choices = active + ([scope] if role == "captain" and scope else [])
-        if not choices:
-            journal = runtime.get("authority", [])
-            had_grant = any(entry["event"]["kind"] == "grant" for entry in journal)
-            return "GRANT_INACTIVE" if had_grant else "CAPTAIN_EXECUTION_NOT_AUTHORIZED"
         matching = [
             event
             for event in choices
@@ -154,13 +185,20 @@ def decision(
         if operation is None:
             # Role eligibility is independent of whether any one grant covers every repo.
             matching = choices
-        if not matching:
-            return "OPERATION_NOT_GRANTED"
-        if identity is None or not any(
+        if identity is not None and any(
             event["session_id"] == identity["session_id"] for event in matching
         ):
-            return "LIVE_IDENTITY_UNVERIFIED"
-        return "ALLOWED"
+            return "ALLOWED"
+        if management_read and operation == "read" and role == "sailor" and scope is None:
+            return management_read_decision(state, runtime, identity, targets, active)
+        if choices:
+            return "LIVE_IDENTITY_UNVERIFIED" if matching else "OPERATION_NOT_GRANTED"
+        journal = runtime.get("authority", [])
+        if any(entry["event"]["kind"] == "grant" for entry in journal):
+            return "GRANT_INACTIVE"
+        if restricted:
+            return "CAPTAIN_TAKEOVER_EXECUTION_NOT_AUTHORIZED"
+        return "CAPTAIN_EXECUTION_NOT_AUTHORIZED"
     if actor != role:
         return "ROLE_MISMATCH"
     if actor == "admiral":
@@ -196,7 +234,17 @@ def applicable_journal(task, journal):
     ]
 
 
-def query(root, log, task_id, actor=None, operation=None, repo=(), *, check=False):
+def query(
+    root,
+    log,
+    task_id,
+    actor=None,
+    operation=None,
+    repo=(),
+    *,
+    check=False,
+    management_read=False,
+):
     if (
         (check and actor not in policy.ROLES)
         or (operation is not None and operation not in policy.OPERATIONS)
@@ -295,9 +343,13 @@ def query(root, log, task_id, actor=None, operation=None, repo=(), *, check=Fals
             actor,
             operation,
             targets,
+            management_read=management_read,
         )
     except (LbError, OSError, ValueError):
         return error("STATE_UNAVAILABLE", 5)
+    management_allowed = code == "MANAGEMENT_READ_ALLOWED"
+    if management_allowed:
+        code = "ALLOWED"
     value["decision"] = {
         "allowed": code == "ALLOWED",
         "level": "operation" if operation else "role",
@@ -307,6 +359,8 @@ def query(root, log, task_id, actor=None, operation=None, repo=(), *, check=Fals
         "code": code,
         "next_action": NEXT[code],
     }
+    if management_allowed:
+        value["decision"]["basis"] = "current_run_coordinator"
     return Result(value, 0 if code == "ALLOWED" else 4)
 
 

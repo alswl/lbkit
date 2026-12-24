@@ -106,8 +106,17 @@ Admiral instruction activates [lb-takeover](../../skills/lb-takeover/SKILL.md).
 Apply an instruction already given without asking again. Takeover remains subject
 to actual execution, repository, model/provider, Git and publication permissions.
 
-Captain checks the particular Task and operation before acting. Single-repository
-work stays with its Sailor unless a Task-specific Admiral grant applies.
+Within the existing authorization, Captain checks progress and returned
+deliveries, schedules work, and coordinates with the responsible Sailor.
+These routine duties require no per-operation signature or takeover. Use the
+current Run, Task and assignment evidence, and apply the route, readiness,
+ownership and delivery guards before any new dispatch. Keep management inside
+the authorized repository and current responsibilities. If ownership or
+authority has been withdrawn, follow the current ownership and recovery record.
+
+Captain checks Task authority and host permissions before doing the Sailor's
+business work directly. Single-repository work stays with its Sailor unless a
+Task-specific Admiral grant applies.
 An authorized indivisible joint operation may be routed to Captain, including a
 joint read whose assertion requires a shared observation. Keep repository access,
 the actual operation's permission and the single-writer boundary in force.
@@ -346,7 +355,9 @@ The [operations contract](lifecycle-operations.md) defines the compact CLI-gener
 
 An explicit [guidance handoff](../../skills/lb-guidance-handoff/SKILL.md)
 opens a local Herdr tab and initializes a Sailor for direct operator guidance.
-The invocation ends when the operator can start the conversation.
+The invocation ends when the operator can start the conversation. Resume routine
+coordination using the current Task and Sailor evidence when the operator
+returns. The current guidance seat creates no signed hold.
 
 Legacy signed handoff records retain their Captain advancement hold and
 [return and recovery procedure](lb-cli.md#legacy-signed-guidance-records).

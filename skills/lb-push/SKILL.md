@@ -89,10 +89,19 @@ an executor returned or the user asked for status.
    takeover, check for an applicable release, executable work and an authorized
    available recipient. When all apply, enter [lb-handback](../lb-handback/SKILL.md).
    A direction to retain control keeps Captain responsible for coordination.
-   Resolve blockers through the current Sailor, authorized reassignment or a
-   human decision. Captain checks each proposed operation with
+   Read progress and registered deliveries for assigned Sailors in the
+   authorized route. Use `task list --with-execution` and `task result-status`.
+   Routine inspection and scheduling need no new signature, Run claim or
+   takeover. Keep dispatch subject to the current owner, release, readiness and
+   transport checks. If takeover blocks delegation, inspect `task ownership`
+   and resolve the existing release or ask Admiral for a decision before any
+   reassignment. Resolve other blockers through the current Sailor, authorized
+   reassignment or a human decision. Before doing business work in place of
+   Sailor, Captain checks the specific operation with
    `lb task execution-check LOG TASK --actor captain --operation ACTION --json`
-   and checks actual host and repository permissions separately. Retaining control,
+   and checks actual host and repository permissions separately. A read decision
+   with `basis: current_run_coordinator` covers coordination records only.
+   Retaining control,
    small edits, and missing Sailors supply no Task authority. Recover prior automatic takeover records for
    reconciliation or authorized handback; further takeover execution requires
    an explicit Admiral instruction. Ordinary delegation

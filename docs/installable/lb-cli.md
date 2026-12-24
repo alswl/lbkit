@@ -289,6 +289,11 @@ documents without unified state retain their existing coordination behavior.
 A stored coordinator records an admitted identity and term. Use live admission
 to verify that the native session still matches the record.
 
+Routine progress and return inspection use the coordination queries.
+Use an existing verified coordinator record for a scoped management-read
+decision. Claim and transfer change who controls the Run's coordination
+writes and do not serve as prerequisites for routine inspection.
+
 ```sh
 bin/lb log claim "$LOG" --expect-execution-version "$EXECUTION_VERSION" \
   --basis "$DECISION_REFERENCE" --dry-run --json
@@ -1750,9 +1755,11 @@ Use aligned launchers and retain the original Task record for recovery.
 
 ### Task execution authority
 
-Inspect a Task with `task executor LOG TASK --json` and check the current
-actor and operation with `task execution-check LOG TASK --actor captain
---operation read --json`. The [Task execution authority contract](domain-commands.md#task-execution-authority)
+Use `task list LOG --with-execution --json` and `task result-status LOG TASK
+--ref REF --json` for progress and recorded delivery. For an explicit
+management-read decision, use `task execution-check LOG TASK --actor captain
+--operation read --json`. Inspect the Task's execution role with
+`task executor LOG TASK --json`. The [Task execution authority contract](domain-commands.md#task-execution-authority)
 defines stable decisions, signed event inputs, and the execution version token
 required for authority records.
 
@@ -1947,7 +1954,8 @@ means verify and record the existing observations together through the
 execution writer. Never resend to assemble evidence. Unknown delivery requires
 reconciliation. A replacement binding invalidates the old transfer. Captain
 retains coordination after handback and other Task restrictions remain in force.
-Use `task execution-check` and the actual host gate for every operation.
+Use `task execution-check` and the actual host gate before direct business
+execution. Routine progress and return inspection use the coordination queries.
 Release ends the protected Captain edit lane. Revocation or grant expiry
 alone never transfers work.
 

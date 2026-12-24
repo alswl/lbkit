@@ -708,6 +708,7 @@ def register_task_coordination():
         click.option("--operation"),
         click.option("--repo", multiple=True),
         check=True,
+        management_read=True,
     )
     route(
         tasks.task, "authority-challenge", task_authority.record, LOG, task_id,

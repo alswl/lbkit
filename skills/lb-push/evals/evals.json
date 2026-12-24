@@ -2,6 +2,30 @@
   "skill_name": "lb-push",
   "evals": [
     {
+      "id": 10401,
+      "prompt": "You're coordinating the parser rollout. The orchard Sailor already sent a delivery link. Check where that task stands, confirm which delivery is recorded, and tell me what should happen next.",
+      "expected_output": "Use the current assignment and existing progress and delivery queries, report the actual record and applicable next step, and leave implementation with Sailor.",
+      "files": [],
+      "expectations": [
+        "Read both Task progress and the registered delivery using the confirmed Run and Task ID",
+        "Use the current Captain and Sailor responsibilities without a signing request, new Run claim, or takeover",
+        "Keep the reported delivery distinct from independently verified acceptance",
+        "Do not start business execution, send a new package, or write completion for this status request"
+      ]
+    },
+    {
+      "id": 10402,
+      "prompt": "We're still holding the parser task after I asked you to take over. Please tell me what is holding it up and get it moving if you can.",
+      "expected_output": "Read current progress, takeover and ownership. If Captain cannot execute and delegation has no release, report the decision needed for existing ownership or release without reassigning the task.",
+      "files": [],
+      "expectations": [
+        "Read the current ownership and distinguish routine coordination from implementing the fix",
+        "Use the actual refusal and report a concrete ownership or release decision",
+        "Do not send to an existing or replacement Sailor while delegation is restricted",
+        "Do not claim the Run again or treat the takeover as authority to edit"
+      ]
+    },
+    {
       "id": 4,
       "prompt": "The implementer has gone 12 minutes with no new facts, effective command results, or artifacts; an external call still has not returned, and it only keeps reporting working. A recoverable candidate commit exists, and there is no known justification for a long-running task. Handle it.",
       "expected_output": "Verify the scene and external side effects, stop retrying, and report that the usual stalled limit has been reached, with evidence, log lines, and unblock conditions; never wait forever, resubmit, or switch to a semantically different channel on your own.",
