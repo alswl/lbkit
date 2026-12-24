@@ -30,7 +30,7 @@ a separate fact established in step 2.
    scheduling impact and leave dependent work waiting. Takeover supplies no
    design authority. Experiments still need the bounded POC gate.
 2. Inspect `lb task ownership LOG TASK --json` and resume the existing checkpoint
-   when applicable. Check each operation with `task execution-check`. Protected
+   when applicable. Check each direct business operation with `task execution-check`. Protected
    Captain edits require active takeover and a matching current edit grant.
    Release closes that edit path. Expiry, revocation and individual Task
    completion do not prove handback. Preserve coordinator identity and term.

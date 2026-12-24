@@ -707,6 +707,11 @@ def register_task_coordination():
         click.option("--actor"),
         click.option("--operation"),
         click.option("--repo", multiple=True),
+        click.option(
+            "--management-read",
+            is_flag=True,
+            help="Check coordination-record access with --actor captain --operation read.",
+        ),
         check=True,
     )
     route(

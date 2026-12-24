@@ -4,6 +4,47 @@ version: 0.6.1-dev
 description: "Advance or resume a confirmed Logbook through its authorized endpoint. Preserve explicit Captain takeover across subsequent tasks; otherwise coordinate Sailor execution and recovery. Stop at human gates or concrete blockers. push means project advancement, not Git push; use lb-status for queries."
 ---
 
+## Query plan without execution
+
+If the user asks how to check progress or delivery and requests no execution,
+answer with the query plan and next step. Do not run commands or start the
+advancement sequence. Give a copy-ready shell block for the requested checks.
+Use the Logbook path and stable Task ID supplied by the user in every command
+that takes them. Quote actual values for the shell, including any delivery
+reference supplied for verification. Replace the metavariables in these command
+shapes with those values in the answer.
+
+```sh
+lb task list LOG --with-execution --json
+lb task executor LOG TASK_ID --json
+```
+
+Tell the user to match the Task ID and the candidate delivery reference against
+the current Task record, using `result_history[].ref` and the Logbook delivery
+entry. If the user supplied a reference, give the complete command in a
+separate copy-ready block, to run after confirming the match:
+
+```sh
+lb task result-status LOG TASK_ID --ref REF --json
+```
+
+If the reference is missing or the records disagree, have the user resolve it
+from the Task record or with the owning Sailor before running result-status.
+Never guess a reference.
+
+When the user asks whether takeover still restricts dispatch or who should act
+next, include the complete ownership command with the actual Logbook and Task ID:
+
+```sh
+lb task ownership LOG TASK_ID --json
+```
+
+Make the next step conditional on those reads. If takeover still restricts
+delegation and no applicable release is recorded, ask Admiral for a release or
+an ownership decision before dispatching or reassigning. If delegation is open
+and the delivery needs clarification, follow up with the recorded Sailor.
+Do not claim any observed status or completed operation in a query plan.
+
 ## Guidance handoff hold
 
 Check `lb agent guidance-handoff inspect --json` before advancing a Captain
@@ -89,10 +130,38 @@ an executor returned or the user asked for status.
    takeover, check for an applicable release, executable work and an authorized
    available recipient. When all apply, enter [lb-handback](../lb-handback/SKILL.md).
    A direction to retain control keeps Captain responsible for coordination.
-   Resolve blockers through the current Sailor, authorized reassignment or a
-   human decision. Captain checks each proposed operation with
+   Read progress and registered deliveries for assigned Sailors in the
+   authorized route. Set `LOG` to the actual Logbook path and read its Task
+   list. Set `TASK_ID` to the matching stable ID from that output. Use the
+   Task's recorded `result_history[].ref` and current Logbook delivery entry
+   to identify the exact delivery reference `REF`.
+
+   ```sh
+   lb task list "$LOG" --with-execution --json
+   lb task executor "$LOG" "$TASK_ID" --json
+   lb task result-status "$LOG" "$TASK_ID" --ref "$REF" --json
+   ```
+
+   If the reference is missing or ambiguous, inspect the current Task's
+   delivery entries and confirm the intended reference with the owning Sailor
+   if needed. Report the gap if it remains unresolved. Run or suggest the
+   result-status command only with the actual reference, passed verbatim.
+
+   Routine inspection and scheduling need no new signature, Run claim or
+   takeover. Keep dispatch subject to the current owner, release, readiness and
+   transport checks. If takeover blocks delegation, inspect `task ownership`
+   and resolve the existing release or ask Admiral for a decision before any
+   reassignment. Resolve other blockers through the current Sailor, authorized
+   reassignment or a human decision. Before doing business work in place of
+   Sailor, Captain checks the specific operation with
    `lb task execution-check LOG TASK --actor captain --operation ACTION --json`
-   and checks actual host and repository permissions separately. Retaining control,
+   and checks actual host and repository permissions separately. Plain
+   `--operation read` checks business execution authority. If the user asks
+   for an explicit check of Captain's coordination authority, use
+   `lb task execution-check LOG TASK --actor captain --operation read --management-read --json`.
+   Use this flag only with Captain and read. The result covers coordination
+   records. Progress and delivery queries need neither authority check.
+   Retaining control,
    small edits, and missing Sailors supply no Task authority. Recover prior automatic takeover records for
    reconciliation or authorized handback; further takeover execution requires
    an explicit Admiral instruction. Ordinary delegation

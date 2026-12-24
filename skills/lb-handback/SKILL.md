@@ -11,7 +11,7 @@ release, operation and current recipient binding. Reuse matching runtime
 evidence in any arrival order. For record_consolidated_handoff, verify and
 record the four existing observations together through the normal guarded
 execution writer. Do not repeat the send. Keep Captain responsible until
-the record confirms transfer. Check each operation with `task execution-check`.
+the record confirms transfer. Check each direct business operation with `task execution-check`.
 A Task handback cannot change the Run coordinator or other Tasks.
 
 For local status and Logbook or Thinking structure, use
