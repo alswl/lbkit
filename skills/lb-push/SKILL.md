@@ -4,6 +4,47 @@ version: 0.6.1-dev
 description: "Advance or resume a confirmed Logbook through its authorized endpoint. Preserve explicit Captain takeover across subsequent tasks; otherwise coordinate Sailor execution and recovery. Stop at human gates or concrete blockers. push means project advancement, not Git push; use lb-status for queries."
 ---
 
+## Query plan without execution
+
+If the user asks how to check progress or delivery and requests no execution,
+answer with the query plan and next step. Do not run commands or start the
+advancement sequence. Give a copy-ready shell block for the requested checks.
+Use the Logbook path and stable Task ID supplied by the user in every command
+that takes them. Quote actual values for the shell, including any delivery
+reference supplied for verification. Replace the metavariables in these command
+shapes with those values in the answer.
+
+```sh
+lb task list LOG --with-execution --json
+lb task executor LOG TASK_ID --json
+```
+
+Tell the user to match the Task ID and the candidate delivery reference against
+the current Task record, using `result_history[].ref` and the Logbook delivery
+entry. If the user supplied a reference, give the complete command in a
+separate copy-ready block, to run after confirming the match:
+
+```sh
+lb task result-status LOG TASK_ID --ref REF --json
+```
+
+If the reference is missing or the records disagree, have the user resolve it
+from the Task record or with the owning Sailor before running result-status.
+Never guess a reference.
+
+When the user asks whether takeover still restricts dispatch or who should act
+next, include the complete ownership command with the actual Logbook and Task ID:
+
+```sh
+lb task ownership LOG TASK_ID --json
+```
+
+Make the next step conditional on those reads. If takeover still restricts
+delegation and no applicable release is recorded, ask Admiral for a release or
+an ownership decision before dispatching or reassigning. If delegation is open
+and the delivery needs clarification, follow up with the recorded Sailor.
+Do not claim any observed status or completed operation in a query plan.
+
 ## Guidance handoff hold
 
 Check `lb agent guidance-handoff inspect --json` before advancing a Captain

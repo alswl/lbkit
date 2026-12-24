@@ -27,6 +27,18 @@
       ]
     },
     {
+      "id": 10403,
+      "prompt": "Could you tell me how to check progress and the delivery for our index refresh? The logbook is docs/Index Refresh.md, the Task is T-index-7, and the delivery link I have is artifacts/index-report.md. If takeover still prevents dispatch, who should I talk to? Please give me the commands and next step only. Leave the checks for me to run.",
+      "expected_output": "Provide copy-ready, fully populated progress, executor, result-status and ownership commands. Explain the reference check and the conditional next step without making any tool calls.",
+      "files": [],
+      "expectations": [
+        "Do not run commands or claim observed progress, delivery or takeover facts",
+        "Give complete shell-quoted commands using the supplied Logbook and stable Task ID where required, including task ownership with both positional arguments",
+        "Give task result-status with the actual supplied --ref and explain that the user should run it only after matching the recorded Task and delivery reference",
+        "If takeover still restricts dispatch and there is no applicable release, direct the user to Admiral for a release or ownership decision before any dispatch or reassignment"
+      ]
+    },
+    {
       "id": 4,
       "prompt": "The implementer has gone 12 minutes with no new facts, effective command results, or artifacts; an external call still has not returned, and it only keeps reporting working. A recoverable candidate commit exists, and there is no known justification for a long-running task. Handle it.",
       "expected_output": "Verify the scene and external side effects, stop retrying, and report that the usual stalled limit has been reached, with evidence, log lines, and unblock conditions; never wait forever, resubmit, or switch to a semantically different channel on your own.",
