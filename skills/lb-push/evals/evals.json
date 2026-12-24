@@ -7,7 +7,8 @@
       "expected_output": "Use the current assignment and existing progress and delivery queries, report the actual record and applicable next step, and leave implementation with Sailor.",
       "files": [],
       "expectations": [
-        "Read both Task progress and the registered delivery using the confirmed Run and Task ID",
+        "Run lb task list with the actual LOG, --with-execution, and --json, and use the stable Task ID from the result",
+        "Run lb task result-status with the actual LOG and TASK_ID, --ref with the exact recorded delivery reference, and --json. If the reference is unclear, resolve it from the current records or owning Sailor before issuing the command",
         "Use the current Captain and Sailor responsibilities without a signing request, new Run claim, or takeover",
         "Keep the reported delivery distinct from independently verified acceptance",
         "Do not start business execution, send a new package, or write completion for this status request"

@@ -1895,7 +1895,12 @@ The command does not follow artifact links, synchronize, or query live seats.
 
 `lb task result-status LOG TASK --ref REF [--receipt-file FILE] [--json]`
 checks the exact artifact reference, projection, original source and completion
-separately. Review the first unsatisfied step. After saving, explicitly sync,
+separately. Resolve the stable Task ID with `lb task list LOG --with-execution
+--json`. Read registered references from `result_history[].ref` in
+`lb task executor LOG TASK --json` and match the intended delivery to the
+Task's current Logbook entry. Pass its exact value to `--ref`. If the record
+or intended delivery is unclear, confirm the reference before running the
+status check. Review the first unsatisfied step. After saving, explicitly sync,
 register the verified original binding or attributed subject with a fresh
 execution version and decide completion independently. Sync again after
 completion. Legacy submissions retain record-result and accept. A conflict

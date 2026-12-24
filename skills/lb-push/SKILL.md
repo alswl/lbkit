@@ -90,7 +90,22 @@ an executor returned or the user asked for status.
    available recipient. When all apply, enter [lb-handback](../lb-handback/SKILL.md).
    A direction to retain control keeps Captain responsible for coordination.
    Read progress and registered deliveries for assigned Sailors in the
-   authorized route. Use `task list --with-execution` and `task result-status`.
+   authorized route. Set `LOG` to the actual Logbook path and read its Task
+   list. Set `TASK_ID` to the matching stable ID from that output. Use the
+   Task's recorded `result_history[].ref` and current Logbook delivery entry
+   to identify the exact delivery reference `REF`.
+
+   ```sh
+   lb task list "$LOG" --with-execution --json
+   lb task executor "$LOG" "$TASK_ID" --json
+   lb task result-status "$LOG" "$TASK_ID" --ref "$REF" --json
+   ```
+
+   If the reference is missing or ambiguous, inspect the current Task's
+   delivery entries and confirm the intended reference with the owning Sailor
+   if needed. Report the gap if it remains unresolved. Run or suggest the
+   result-status command only with the actual reference, passed verbatim.
+
    Routine inspection and scheduling need no new signature, Run claim or
    takeover. Keep dispatch subject to the current owner, release, readiness and
    transport checks. If takeover blocks delegation, inspect `task ownership`
