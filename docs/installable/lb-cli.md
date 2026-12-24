@@ -1757,8 +1757,10 @@ Use aligned launchers and retain the original Task record for recovery.
 
 Use `task list LOG --with-execution --json` and `task result-status LOG TASK
 --ref REF --json` for progress and recorded delivery. For an explicit
-management-read decision, use `task execution-check LOG TASK --actor captain
---operation read --json`. Inspect the Task's execution role with
+management-read decision, use `lb task execution-check LOG TASK --actor captain
+--operation read --management-read --json`. Plain `--operation read` checks
+business execution authority. The progress and delivery queries need neither
+check. Inspect the Task's execution role with
 `task executor LOG TASK --json`. The [Task execution authority contract](domain-commands.md#task-execution-authority)
 defines stable decisions, signed event inputs, and the execution version token
 required for authority records.

@@ -173,10 +173,12 @@ class TaskAuthorityUnitTest(TestCase):
             "reported_owner": "captain-fir",
         }
 
-        def check(operation="read", targets=("orchard",), management_read=True):
+        read_grant = {**GRANT, "operations": ["read"]}
+
+        def check(operation="read", targets=("orchard",), management_read=True, active=()):
             return service.decision(
                 doc, TASK, "parser", {}, runtime, run, policy.effective_scope(TASK, []),
-                [], "captain", operation, targets, management_read=management_read,
+                list(active), "captain", operation, targets, management_read=management_read,
             )
 
         with (
@@ -186,11 +188,15 @@ class TaskAuthorityUnitTest(TestCase):
             patch.object(service.execution, "projection", return_value=projected),
         ):
             self.assertEqual(check(), "MANAGEMENT_READ_ALLOWED")
+            self.assertEqual(check(active=[read_grant]), "MANAGEMENT_READ_ALLOWED")
             self.assertEqual(check(management_read=False), "CAPTAIN_EXECUTION_NOT_AUTHORIZED")
-            self.assertEqual(check("edit"), "CAPTAIN_EXECUTION_NOT_AUTHORIZED")
+            self.assertEqual(check("edit", management_read=False), "CAPTAIN_EXECUTION_NOT_AUTHORIZED")
             self.assertEqual(check(targets=("harbor",)), "OPERATION_NOT_GRANTED")
             projected["restricted"] = True
-            self.assertEqual(check("edit"), "CAPTAIN_TAKEOVER_EXECUTION_NOT_AUTHORIZED")
+            self.assertEqual(check(), "MANAGEMENT_READ_ALLOWED")
+            self.assertEqual(
+                check(management_read=False), "CAPTAIN_TAKEOVER_EXECUTION_NOT_AUTHORIZED"
+            )
             projected["release"] = {"id": "handoff"}
             self.assertEqual(check(), "TAKEOVER_RESTRICTED")
             projected.update(restricted=False, unresolved_operations=["send"])
@@ -219,6 +225,26 @@ class TaskAuthorityUnitTest(TestCase):
             self.assertEqual(check(), "LIVE_IDENTITY_UNVERIFIED")
             run["coordinator_history"] = []
             self.assertEqual(check(), "MANAGEMENT_SCOPE_UNVERIFIED")
+            self.assertEqual(check(active=[read_grant]), "MANAGEMENT_SCOPE_UNVERIFIED")
+            self.assertEqual(check(management_read=False, active=[read_grant]), "ALLOWED")
             run["coordinator_history"] = [{"coordinator": coordinator}]
             runtime["assignee"] = None
             self.assertEqual(check(), "MANAGEMENT_SCOPE_UNVERIFIED")
+
+
+    def test_management_read_requires_explicit_captain_read_check(self):
+        for check, actor, operation in (
+            (True, None, "read"),
+            (True, "sailor", "read"),
+            (True, "admiral", "read"),
+            (True, "captain", None),
+            (True, "captain", "edit"),
+            (False, "captain", "read"),
+        ):
+            with self.subTest(check=check, actor=actor, operation=operation):
+                result = service.query(
+                    ".", "log.md", "parser", actor, operation,
+                    check=check, management_read=True,
+                )
+                self.assertEqual(result.code, 2)
+                self.assertEqual(result.value["error"]["code"], "INVALID_REQUEST")

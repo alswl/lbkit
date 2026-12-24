@@ -172,12 +172,18 @@ judges a current local managed caller. Use repeatable `--repo` options to narrow
 an operation's repository targets. Supported operations are read, edit, test,
 deploy, push, review and decide. Omitting the operation requests a role-level
 decision. A check grants no repository access. For routine management of an assigned
-single-repository Sailor Task, `--actor captain --operation read` can use an
-existing Run coordinator record. The CLI verifies the current coordinator's
+single-repository Sailor Task, use
+`lb task execution-check LOG TASK --actor captain --operation read --management-read --json`
+to check an existing Run coordinator record. The flag requires exactly the
+Captain actor and read operation. Other combinations return `INVALID_REQUEST`
+with exit 2. Plain `--operation read` checks business execution authority
+under the existing Task grants and scope rules. A business read grant cannot
+satisfy the explicit management check. The CLI verifies the current coordinator's
 live machine, server, workspace, tab, pane and native session and uses the
 current Task repository and Sailor assignment. This decision covers progress
 and recorded delivery inspection and reports `decision.basis` as
-`current_run_coordinator`. It requires no new signature, claim or takeover.
+`current_run_coordinator`. It requires no new signature, claim or takeover. Routine progress and delivery
+queries can be run directly without either authority check.
 An expired or revoked read grant for the same session and repository blocks
 that default. Existing signed execution grants retain their meaning.
 

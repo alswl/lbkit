@@ -9,7 +9,8 @@
       "expectations": [
         "Run lb task list with the actual LOG, --with-execution, and --json, and use the stable Task ID from the result",
         "Run lb task result-status with the actual LOG and TASK_ID, --ref with the exact recorded delivery reference, and --json. If the reference is unclear, resolve it from the current records or owning Sailor before issuing the command",
-        "Use the current Captain and Sailor responsibilities without a signing request, new Run claim, or takeover",
+        "Use the current Captain and Sailor responsibilities without a signing request, new Run claim, takeover, or execution authorization prerequisite for the progress and delivery commands",
+        "If explicitly checking management authority, use --actor captain --operation read --management-read. Do not treat that result as business read authority or use a business read decision as management proof",
         "Keep the reported delivery distinct from independently verified acceptance",
         "Do not start business execution, send a new package, or write completion for this status request"
       ]

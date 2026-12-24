@@ -155,8 +155,12 @@ an executor returned or the user asked for status.
    reassignment or a human decision. Before doing business work in place of
    Sailor, Captain checks the specific operation with
    `lb task execution-check LOG TASK --actor captain --operation ACTION --json`
-   and checks actual host and repository permissions separately. A read decision
-   with `basis: current_run_coordinator` covers coordination records only.
+   and checks actual host and repository permissions separately. Plain
+   `--operation read` checks business execution authority. If the user asks
+   for an explicit check of Captain's coordination authority, use
+   `lb task execution-check LOG TASK --actor captain --operation read --management-read --json`.
+   Use this flag only with Captain and read. The result covers coordination
+   records. Progress and delivery queries need neither authority check.
    Retaining control,
    small edits, and missing Sailors supply no Task authority. Recover prior automatic takeover records for
    reconciliation or authorized handback; further takeover execution requires

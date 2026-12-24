@@ -174,6 +174,10 @@ def decision(
         return "EXECUTION_SCOPE_UNKNOWN"
     if set(targets) - set(repos):
         return "OPERATION_NOT_GRANTED"
+    if management_read:
+        if role != "sailor" or scope is not None:
+            return "MANAGEMENT_SCOPE_UNVERIFIED"
+        return management_read_decision(state, runtime, identity, targets, active)
     if actor == "captain":
         choices = active + ([scope] if role == "captain" and scope else [])
         matching = [
@@ -189,8 +193,6 @@ def decision(
             event["session_id"] == identity["session_id"] for event in matching
         ):
             return "ALLOWED"
-        if management_read and operation == "read" and role == "sailor" and scope is None:
-            return management_read_decision(state, runtime, identity, targets, active)
         if choices:
             return "LIVE_IDENTITY_UNVERIFIED" if matching else "OPERATION_NOT_GRANTED"
         journal = runtime.get("authority", [])
@@ -248,6 +250,7 @@ def query(
     if (
         (check and actor not in policy.ROLES)
         or (operation is not None and operation not in policy.OPERATIONS)
+        or (management_read and (not check or actor != "captain" or operation != "read"))
         or any(not value.strip() for value in repo)
     ):
         return error("INVALID_REQUEST", 2)
