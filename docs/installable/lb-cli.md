@@ -1131,6 +1131,27 @@ Already-reported unresolved work does not retrigger notifications. Another liste
 refuses while the real lock is held. SIGINT/SIGTERM clean only owned waiting children;
 a later exclusive admission records an abandoned gap after forced loss.
 
+During continuous blocked observations, a changed reliable native question ID or
+revision produces a new needs_input Event and preserves earlier handling history.
+Repeated samples of the same identity do not notify again. Temporary absence of
+identity does not erase the last known question. Text alone is not question identity.
+If the ID or revision is unavailable, `needs_input` includes a `capability_gap`
+indicating that consecutive questions cannot be distinguished. Inspect and
+answer through the native UI.
+
+Managed wait retains the existing persisted cursor format. On restart it recovers
+question identity only from the needs_input Event matching the same binding and
+current cursor sequence, including resolved Events. Existing reliable question
+Events therefore suppress duplicate notifications across upgrades and restarts.
+Missing or anonymous matching Events cannot establish an earlier identity. The
+first reliable question then emits once without changing earlier handling history.
+This requires no storage migration or consumer upgrade coordination.
+
+Raw wait carries optional question identity in its short-lived continuation cursor.
+Older clients may reject these newer continuation tokens. Resume them with the
+client that created them. Older tokens remain accepted, but without a saved question
+identity they cannot suppress the first reliable question after resumption.
+
 For a submitted `task agent send`, managed wait can detect a completion between
 samples. It compares the native completion sequence with the pre-submission
 sequence from the receipt for the verified binding and terminal. Repeated samples
