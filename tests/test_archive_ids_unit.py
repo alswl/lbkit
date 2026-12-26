@@ -40,6 +40,20 @@ class ArchiveIdsTests(unittest.TestCase):
                         doc = self.document(text)
                         self.assertEqual(set(doc.metadata["task-archive"]), {"reserved"})
 
+    def test_adjacent_comments_do_not_expose_hidden_fences_or_archive_ids(self):
+        for nl in ("\n", "\r\n"):
+            for start in ("<!-- note --> <!--", "<!--" + nl + "--> <!--"):
+                with self.subTest(nl=nl, start=start):
+                    text = nl.join((
+                        "# Work", "## Stage 1", "- [ ] New", "    <!-- lb-task a -->",
+                        start, "### Archived Task example", "~~~md", "-->",
+                        "### Archived Task a", "```markdown", "History", "```",
+                    ))
+                    doc = self.document(text)
+                    self.assertEqual(set(doc.metadata["task-archive"]), {"a"})
+                    with self.assertRaisesRegex(LbError, "archived Task ID cannot be reused: a"):
+                        project_document(doc.data, doc.path, doc.root)
+
     def test_projection_rejects_reused_archive_id(self):
         for nl in ('\n', '\r\n'):
             for ending in ('', nl):
