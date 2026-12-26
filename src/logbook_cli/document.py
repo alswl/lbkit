@@ -163,16 +163,17 @@ def visible_lines(lines: list[str]):
                 if tail.strip():
                     yield index, None
             continue
+        # A fence's info string can contain literal HTML comment markers.
+        marker = FENCE_RE.match(line)
+        if marker:
+            fence = (marker.group(1), len(marker.group(0).lstrip()))
+            continue
         if "<!--" in line:
             visible, after = line.split("<!--", 1)
             if "-->" not in after:
                 comment = True
             if visible.strip():
                 yield index, visible
-            continue
-        marker = FENCE_RE.match(line)
-        if marker:
-            fence = (marker.group(1), len(marker.group(0).lstrip()))
             continue
         yield index, line
 

@@ -31,7 +31,7 @@ def markdown_document(data, path, root):
         if line is not None
         if (match := re.fullmatch(
             r"### Archived Task ([A-Za-z][A-Za-z0-9_-]{0,63})",
-            line.rstrip("\r\n"),
+            line.rstrip(" \t\r\n"),
         ))
     }
     for stage in doc.stages:

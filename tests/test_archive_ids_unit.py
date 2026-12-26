@@ -21,11 +21,24 @@ class ArchiveIdsTests(unittest.TestCase):
                                     '### Archived Task fenced', '```',
                                     '~~~~', '### Archived Task tilde', '~~~~',
                                     '<!--', '### Archived Task commented', '-->',
-                                    '### Archived Task old',
+                                    '### Archived Task old  <!-- retained -->',
                                     '### Archived Task last')) + ending
                     doc = self.document(text)
                     self.assertEqual(set(doc.metadata['task-archive']), {'old', 'last'})
                     self.assertEqual(doc.data, text.encode())
+
+    def test_comment_in_fence_info_does_not_change_archive_visibility(self):
+        for nl in ("\n", "\r\n"):
+            for marker in ("~~~", "````"):
+                for suffix in ("<!-- example -->", "<!--"):
+                    with self.subTest(nl=nl, marker=marker, suffix=suffix):
+                        text = nl.join((
+                            "# Work", f"{marker}md {suffix}",
+                            "### Archived Task example", marker,
+                            "### Archived Task reserved",
+                        ))
+                        doc = self.document(text)
+                        self.assertEqual(set(doc.metadata["task-archive"]), {"reserved"})
 
     def test_projection_rejects_reused_archive_id(self):
         for nl in ('\n', '\r\n'):
