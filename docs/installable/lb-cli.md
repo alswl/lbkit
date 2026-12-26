@@ -1205,6 +1205,10 @@ format change. Live host/runtime acceptance remains separate from fixture tests.
 
 External prepare input is answer_digest, execution_owner, nonempty evidence and
 optional question_id. It stores external unknown and sends nothing. It cannot be
+prepared, including in preview, with an explicit question_id that conflicts with
+the saved Event's native question ID. A confirmed receipt also checks that saved
+ID before changing the Answer or resolving the Event, including for older intents.
+An omitted ID retains the evidence-based path. External preparation cannot be
 converted into adapter mode or bypass another pending attempt. Reconcile accepts a
 receipt with receipt_id, outcome (submitted/confirmed/not_submitted), answer_digest,
 matching question_id when present, and nonempty evidence. Supplied receipts remain
