@@ -812,6 +812,12 @@ Duplicate or existing replacement text, human/completed/skipped originals, human
 
 Legacy sidecar dispositions retain their existing validation against the saved task digest and readable annotation. Existing self-contained JSON dispositions remain readable. A unified readable disposition without a saved Markdown basis cannot establish its original scope from current text or from a projection. Preserve its decision, reason, Task ID and execution history. A verified legacy record remains compatible during migration and when retained under `legacy_history` or `legacy_metadata` in a unified Run. It supplies the original basis only when its saved digest matches current task text and its disposition, decision and reason uniquely match the readable line. Conflicting retained records confer no closure. This compatibility check never changes Markdown or historical records. A current projection alone is insufficient evidence. An operator may explicitly adopt the verified original digest in Markdown to make the disposition self-contained. Do not calculate a historical basis from newly edited text. If original scope is unavailable, or the task has changed, rename the old child field to `Historical disposition:` and run `task resolve` on the current unresolved `[-]` task with a fresh decision and reason, then run `log sync-state`. This also provides recovery for a stale cancellation. Restoring verified original task text preserves a matching existing disposition. A mere `--as` option does not prove a human decision occurred.
 
+Each retained Task record must agree with its key when it carries an ID.
+Multiple retained dispositions must agree on the full record, including the
+actor and source of a cancellation. An invalid Resolution makes an existing
+projection `stale` even when an older CLI synced the same Markdown bytes.
+Task execution then requires a valid decision and an explicit `log sync-state`.
+
 The first space-delimited em dash separates the decision source from the reason.
 Both fields require nonblank text. A unified Run rejects a decision source
 that would shift this boundary, including a `--decision` or cancellation

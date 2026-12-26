@@ -229,6 +229,134 @@ class ResolutionBasisTests(unittest.TestCase):
         )
         self.assertFalse(recovered(body, ()).stages[0].tasks[0].settled)
 
+    def test_retained_cancellation_requires_consistent_identity_and_attribution(self):
+        doc = self.parse("# Work\n## Stage 1\n- [-] A\n    <!-- lb-task stable -->\n")
+        value = {
+            "task": doc.stages[0].tasks[0].identity,
+            "as": "cancelled",
+            "decision": "owner",
+            "note": "reason",
+            "actor": "captain",
+            "source": "approval",
+        }
+        data = (
+            doc.text + "    - Resolution: " + resolution_text(value) + "\n"
+        ).encode()
+        row = {"id": "stable", "resolution": value}
+
+        def group(record):
+            return {"task": {"stable": record}}
+
+        def read(groups):
+            return (
+                markdown_document(data, doc.path, doc.root, resolution_records=groups)
+                .stages[0]
+                .tasks[0]
+            )
+
+        good = group(row)
+        self.assertTrue(read((good, group({"resolution": value}))).settled)
+        for groups in (
+            (group(row | {"id": "other"}),),
+            (good, group(row | {"id": None})),
+            (good, group({"resolution": value | {"actor": "other"}})),
+            (good, group({"resolution": value | {"source": "other"}})),
+            (group({"resolution": value | {"source": "two\nlines"}}),),
+            (good, group(None)),
+            (good, group([])),
+            (good, group({"resolution": None})),
+            (good, {"task": None}),
+            (good, None),
+        ):
+            with self.subTest(groups=groups):
+                task = read(groups)
+                self.assertFalse(task.settled)
+                self.assertTrue(task.resolution_error)
+                with self.assertRaisesRegex(LbError, "INVALID_RESOLUTION"):
+                    project_document(
+                        data, doc.path, doc.root, resolution_records=groups
+                    )
+
+    def test_matching_digest_cannot_authorize_execution_with_invalid_resolution(self):
+        import tempfile
+
+        from logbook_cli.repository import read_document, require_synced, source_digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            path = root / "work.md"
+            path.write_text(
+                "# Work\n## Stage 1\n- [-] A\n    <!-- lb-task stable -->\n"
+                "    - Resolution: human-cancelled: owner — reason\n"
+            )
+            projection = {
+                "source_digest": source_digest(path.read_bytes()),
+                "tasks": {"stable": {"effective_state": "cancelled"}},
+            }
+            run = {
+                "identity": {"log_path": path.name, "run_id": "example"},
+                "documents": {path.name: projection},
+            }
+            with patch(
+                "logbook_cli.unified.locate", return_value=(root / "run.json", run)
+            ):
+                doc = read_document(root, path)
+                self.assertEqual(doc.sync_status, "stale")
+                self.assertFalse(doc.stages[0].tasks[0].settled)
+                with self.assertRaisesRegex(LbError, "sync_required"):
+                    require_synced(root, path, "stable")
+                resolution = {
+                    "task": doc.stages[0].tasks[0].identity,
+                    "as": "human-cancelled",
+                    "decision": "owner",
+                    "note": "reason",
+                }
+                projection["legacy_metadata"] = {
+                    "task": {"stable": {"resolution": resolution}}
+                }
+                recovered, task = require_synced(root, path, "stable")
+                self.assertTrue(task.settled)
+                self.assertEqual(recovered.sync_status, "synced")
+
+    def test_instance_status_recognizes_a_verified_legacy_disposition(self):
+        import tempfile
+
+        from logbook_cli.repository import source_digest
+        from logbook_cli.services import instance_status as status
+
+        doc = self.parse(
+            "# Work\n## Stage 1\n- [-] A\n    <!-- lb-task stable -->\n"
+            "    - Resolution: human-cancelled: owner — reason\n"
+        )
+        decision = {
+            "task": doc.stages[0].tasks[0].identity,
+            "as": "human-cancelled",
+            "decision": "owner",
+            "note": "reason",
+        }
+        run = {
+            "identity": {"run_id": "example", "log_path": "work.md", "document_paths": ["work.md"]},
+            "documents": {"work.md": {"source_digest": source_digest(doc.data)}},
+            "legacy_history": {"work.md": {"task": {"stable": {"resolution": decision}}}},
+        }
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(status.startup, "fingerprint", return_value=(True, doc.data)),
+            patch.object(status.startup, "instance_owner", return_value=None),
+            patch.object(status.unified, "locate", return_value=(None, run)),
+            patch.object(status.pairs, "instance_preview", return_value={
+                "selection": {}, "provenance": {"inputs": {}},
+            }),
+        ):
+            def sync():
+                return status.instance_status(
+                    root, "work.md", name="example", input_file="input.json"
+                )["sync"]["main"]
+
+            self.assertEqual(sync(), "synced")
+            decision["task"] = "0" * 64
+            self.assertEqual(sync(), "stale")
+
     def test_legacy_sidecar_and_json_original_basis_remain_valid(self):
         import json
 

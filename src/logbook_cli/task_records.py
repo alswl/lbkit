@@ -194,17 +194,30 @@ def migrate_inline(doc, mappings):
     return "".join(lines)
 
 
+def _retained_resolutions(groups):
+    """Conflicting or malformed evidence disqualifies that ID in every source."""
+    resolutions = {}
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("task", {}), dict):
+            return {}
+        for key, row in group.get("task", {}).items():
+            if not isinstance(row, dict) or row.get("id", key) != key:
+                resolutions[key] = None
+            elif "resolution" in row:
+                value = row["resolution"]
+                if not isinstance(value, dict) or resolutions.get(key, value) != value:
+                    resolutions[key] = None
+                else:
+                    resolutions[key] = value
+    return {key: value for key, value in resolutions.items() if value is not None}
+
+
 def hydrate_readable(doc, groups):
     """Recover only a matching original disposition from retained legacy records."""
     from logbook_cli.task_identity import bindings
 
-    rows = [
-        row["resolution"]
-        for group in groups
-        for row in group.get("task", {}).values()
-        if isinstance(row, dict) and "resolution" in row
-    ]
-    if not rows:
+    resolutions = _retained_resolutions(groups)
+    if not resolutions:
         return
     pending = [
         task
@@ -217,8 +230,9 @@ def hydrate_readable(doc, groups):
         == 1
         and _BASIS_PREFIX not in values[0]
         and any(
-            valid_resolution(value, task) and values == [resolution_text(value)]
-            for value in rows
+            valid_retained_resolution(value, task)
+            and values == [resolution_text(value)]
+            for value in resolutions.values()
         )
     ]
     if not pending:
@@ -233,25 +247,23 @@ def hydrate_readable(doc, groups):
         # A Markdown basis is self-contained and must never be overridden by history.
         if len(annotations) != 1 or _BASIS_PREFIX in annotations[0]:
             continue
-        candidates = [
-            group.get("task", {}).get(key, {}).get("resolution")
-            for group in groups
-            if "resolution" in group.get("task", {}).get(key, {})
-        ]
-        if not candidates:
+        value = resolutions.get(key)
+        if not valid_retained_resolution(value, task):
             continue
-        if not all(valid_resolution(value, task) for value in candidates):
-            continue
-        normalized = [
-            {field: value[field] for field in ("task", "as", "decision", "note")}
-            for value in candidates
-        ]
-        if any(value != normalized[0] for value in normalized):
-            continue
-        expected = readable_resolution(normalized[0])
+        expected = readable_resolution(value)
         if (
             parse_readable_resolution(annotations[0], legacy_basis=expected["task"])
             == expected
         ):
             task.resolution = expected
             task.resolution_error = False
+
+
+def valid_retained_resolution(value, task):
+    return valid_resolution(value, task) and all(
+        isinstance(value[field], str)
+        and value[field].strip()
+        and not any(c in value[field] for c in "\r\n")
+        for field in ("actor", "source")
+        if field in value
+    )

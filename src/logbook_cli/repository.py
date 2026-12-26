@@ -122,18 +122,29 @@ def artifact_refs(task):
     return list(dict.fromkeys(refs))
 
 
+def resolution_sources(run, key):
+    """Use the same retained evidence for status, document reads and sync."""
+    if not run:
+        return {}, {}
+    return (
+        run.get("legacy_history", {}).get(key, {}),
+        run["documents"].get(key, {}).get("legacy_metadata", {}),
+    )
+
+
 def sync_status(doc, value):
     projection = (
         (value or {}).get("documents", {}).get(state.section(doc.path, doc.root))
     )
+    if projection is None:
+        return "missing"
+    # Older writers could sync a disposition without checking its original basis.
+    if any(task.resolution_error for stage in doc.stages for task in stage.tasks):
+        return "stale"
     return (
-        "missing"
-        if projection is None
-        else (
-            "synced"
-            if projection.get("source_digest") == source_digest(doc.data)
-            else "stale"
-        )
+        "synced"
+        if projection.get("source_digest") == source_digest(doc.data)
+        else "stale"
     )
 
 
@@ -166,7 +177,6 @@ def read_document(root, log, *, load_dependencies=True):
     path = safe_path(base, str(log), field="LOG")
     doc = markdown_document(path.read_bytes(), path, base)
     target, value = unified.locate(base, path)
-    doc.sync_status = sync_status(doc, value)
     if value:
         key = state.section(path, base)
         doc.unified_state_path = target
@@ -176,8 +186,7 @@ def read_document(root, log, *, load_dependencies=True):
             doc.task_dependency_graph = load(doc, target, value)
             if state.read_regular(base, path) != doc.data:
                 raise LbError("Logbook changed during dependency read; reread", EXIT_REFUSED)
-        doc.legacy_metadata = value["documents"].get(key, {}).get("legacy_metadata", {})
-        doc.legacy_history = value.get("legacy_history", {}).get(key, {})
+        doc.legacy_history, doc.legacy_metadata = resolution_sources(value, key)
         from logbook_cli.task_records import hydrate_readable
 
         hydrate_readable(doc, (doc.legacy_history, doc.legacy_metadata))
@@ -193,6 +202,7 @@ def read_document(root, log, *, load_dependencies=True):
         doc.metadata["document"] = {
             "identity": {"id": "identity", "uuid": value["identity"]["run_id"]}
         }
+    doc.sync_status = sync_status(doc, value)
     return doc
 
 
@@ -214,10 +224,7 @@ def sync_document(root, log, dry_run=False):
             base,
             reserved_archive_ids=imported_archive_ids(value),
             dependency_graph=graph,
-            resolution_records=(
-                value.get("legacy_history", {}).get(key, {}),
-                value["documents"].get(key, {}).get("legacy_metadata", {}),
-            ),
+            resolution_records=resolution_sources(value, key),
         )
         prior = value["documents"].get(key, {})
         if "legacy_metadata" in prior:

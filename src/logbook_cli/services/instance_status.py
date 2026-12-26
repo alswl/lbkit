@@ -119,7 +119,9 @@ def instance_status(root, log, *, name, input_file, receipt_file=None):
     missing = []
     rows = []
     if present:
-        doc = repository.markdown_document(data, main, base)
+        doc = repository.markdown_document(
+            data, main, base, resolution_records=repository.resolution_sources(run, key)
+        )
         rows = views.query_tasks(doc)
         missing = [r["locator"] for r in rows if r["identity_gap"]]
         sync["main"] = repository.sync_status(doc, run)
