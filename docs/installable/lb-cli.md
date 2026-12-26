@@ -659,7 +659,7 @@ All write commands re-parse the candidate text before writing and reject newly i
 
 Before writing, the tool re-checks root containment and the source file's bytes after fsyncing the temp file and before `os.replace`, then performs the same-directory atomic replacement. This narrows the clobber window of ordinary concurrent editing but is not a CAS/lock guarantee against arbitrary editors or malicious processes; on conflict, still re-read context after the refused write.
 
-Paths resolve symlinks on both read and write, and targets must still lie inside `--root`. The exception is read-only `skills usage`: it reads session records from `~/.claude/projects` and `~/.codex/sessions`, reporting only sessions whose working directory falls in a logbook-registered directory or this repo. Edits preserve UTF-8, the original CRLF/LF style, and all untouched bytes; `log sync` only changes the H2 emoji of delivery stages whose status is determinable — empty stages, unresolved `[-]`, and unknown statuses are never silently judged complete. An unresolved `[-]` is reported by `log check` as a skipped record, neither an approval signal nor a blocker: `next_task` skips it and advancement continues with the next unfinished item; a valid task disposition permits closure without claiming acceptance.
+Paths resolve symlinks on both read and write, and targets must still lie inside `--root`. The exception is read-only `skill history`: it reads session records from `~/.claude/projects` and `~/.codex/sessions`, reporting only sessions whose working directory falls in a logbook-registered directory or this repo. Edits preserve UTF-8, the original CRLF/LF style, and all untouched bytes; `log sync` only changes the H2 emoji of delivery stages whose status is determinable — empty stages, unresolved `[-]`, and unknown statuses are never silently judged complete. An unresolved `[-]` is reported by `log check` as a skipped record, neither an approval signal nor a blocker: `next_task` skips it and advancement continues with the next unfinished item; a valid task disposition permits closure without claiming acceptance.
 
 ## Checks, Status, and Limits
 
@@ -818,7 +818,7 @@ The low-level CLI remains a standard-library Markdown tool for inspection, migra
 
 `task note --kind` also accepts Source/来源, Acceptance/验收 and Skills/技能. Values are single nonempty lines; new Skills are four-space-indented slash/backtick spans. Historical chain forms remain readable. Without `--replace-line N`, notes append and all Acceptance entries remain conjunctive. With that option, explicit Source/Acceptance/Skills/Status replaces exactly the matching current task annotation line; a mismatch, stale token or ambiguous task is refused. Status replacement maintains a current fact such as the Captain takeover marker without changing the task checkbox or first line. Without confirmation, human items accept only the additive Status exception. With explicit human approval and `--confirmed`, note/artifact may append details and note may replace the exact same-kind annotation line. Source/Acceptance append or replacement on `[x]` or `[-]` tasks requires an authorized reopening first; Skills correction establishes no new acceptance. Context exposes annotation kind/value/line and parsed skill names/diagnostics. Changed conditions invalidate affected returns/bindings.
 
-Machine groups accept `- ` followed by a backticked explicit machine name, alongside legacy local/remote groups. Context preserves machine spelling and adds machine_name/group_kind. `skills usage --machine NAME` includes only that named group plus legacy local groups and this repository; without it named groups are not scanned. This selector grants no remote access and probes no remote filesystem.
+Machine groups accept `- ` followed by a backticked explicit machine name, alongside legacy local/remote groups. Context preserves machine spelling and adds machine_name/group_kind. `skill history --machine NAME` includes only that named group plus legacy local groups and this repository; without it named groups are not scanned. This selector grants no remote access and probes no remote filesystem.
 
 ```sh
 bin/lb log links record-check log.md --line 18 --target 'https://sources.example.com/reference/12' --label 'Primary reference' --observed-at '2026-10-14T08:00:00+08:00' --observer sailor-a --basis 'Read with the host tool' --outcome verified --expect-version TOKEN --dry-run --json
@@ -889,6 +889,26 @@ pause, resume, launch or hand execution to an Agent, and they never require
 renewed human approval. Every fact is **caller-reported**: the CLI validates
 structure and references, not truth. `runtime_transfer_verified` is always false.
 
+### Skill usage facts
+
+`skill usage LOG --thinking THINKING --json` reads the protected native usage
+stream and retained historical returns through the verified Thinking binding.
+`skill record-usage` requires the current Thinking `--expect-version` in both
+layouts. A unified Run preview checks the token without taking the writer lock
+and shows only the selected Thinking's usage changes. Apply locks and reloads
+the Run, checks the token again and returns the refreshed token after publication.
+Host-root and project-root calls use the same project-relative Run identity.
+If a concurrent update changes the Thinking context during a read or preview,
+retry with a fresh `skill usage` result. Usage streams attached to a different
+companion require reconciliation before querying or recording returns.
+Readback and replay match migrated records against the original Logbook path
+verified by the migration manifest. The CLI preserves the original records and
+refuses conflicting same-ID writes.
+See [document state](document-state.md) for storage and compatibility and the
+[domain command contract](domain-commands.md) for seven-field inputs, attribution,
+unknown evidence and authorized backfill. lb-retro reads and reports these facts.
+The project Captain owns any authorized backfill through lb-update.
+
 ### Target-file tokens and a minimal recording workflow
 
 Run from the coordination root and keep input files inside it; `/tmp` inputs are
@@ -898,6 +918,7 @@ refused. Extract tokens from context JSON programmatically.
 | --- | --- | --- |
 | `log execution record LOG` | `log execution context LOG --json`: `version_token` | Execution JSON |
 | `dispatch create LOG --thinking THINKING` / `agent bind` | `log context THINKING --no-link-content --json`: `version_token` | Thinking and its `lb/` state section |
+| `skill record-usage LOG --thinking THINKING` | Current Thinking `version_token` from `skill usage LOG --thinking THINKING --json` | Bound Thinking Markdown plus Run metric and usage streams or its legacy state section |
 | `agent send LOG --thinking THINKING` | Thinking token plus execution token as `--expect-execution-version` | Thinking precondition and execution journal |
 | `log sync LOG` / `task note LOG` | `log context LOG --no-link-content --json`: `version_token` | Logbook Markdown and its `lb/` state section |
 

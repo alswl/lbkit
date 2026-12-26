@@ -502,7 +502,10 @@ def register(app):
                 "using the returned Thinking token; arrays are not accepted."
             ),
         ),
-        DOCUMENT_TOKEN,
+        click.option(
+            "--expect-version", "token", required=True,
+            help="Current Thinking version_token returned by skill usage.",
+        ),
         DRY_RUN,
     )
     route(

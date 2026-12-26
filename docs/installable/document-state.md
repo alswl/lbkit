@@ -51,6 +51,20 @@ The authoritative structured file is `lb/<name>.json`, format
   facts and send operations; independent facts, never erased by sync.
 - monitoring: targets, cursors, retired targets, events, answers and revision; null means
   unconfigured, configured empty targets is valid.
+- `skill_usage` holds protected skill-return maps keyed by project-relative bound
+  Thinking path and stable return ID. Each row carries the Run's project-relative
+  log_path, task_id, skill, definition_digest, state, outcome, basis and at.
+  New native records also pin definition_path relative to the selected root.
+  Sync preserves the stream and retained migration evidence. New definitions are
+  resolved only under the selected `--root`, matching `skill show`. Native records
+  may advance without changing identity, definition path or digest. Retained
+  records remain read-only. The CLI rejects conflicting copies. The Thinking
+  token covers its Markdown, metric events and skill
+  returns. Registration requires that current token even in Markdown-authority
+  Runs. Input times must not be future times, while persisted times are checked
+  structurally without consulting the reader's clock. Align readers and writers
+  before the first usage write. Older strict readers reject this optional field
+  during lookup of any Run in the same project.
 - run_events: optional run-metric streams keyed by bound companion path. Sync
   preserves them. Update all CLI clients that access the project before
   recording the first native event. Older builds refuse files with this section

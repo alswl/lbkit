@@ -162,11 +162,14 @@ def imported_archive_ids(value):
 
 def event_context(run, document):
     """Version the event stream together with its exact companion association."""
-    return unified.encode({
+    context = {
         "run_id": run["identity"]["run_id"],
         "document": document,
         "events": run.get("run_events", {}).get(document, []),
-    })
+    }
+    if run.get("skill_usage", {}).get(document):
+        context["skill_usage"] = run["skill_usage"][document]
+    return unified.encode(context)
 
 
 def read_document(root, log, *, load_dependencies=True):

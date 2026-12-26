@@ -81,18 +81,40 @@ def validate_manifest(value):
         raise ValueError("invalid legacy Attempt mapping")
 
 
-def verify_legacy_sources(root, directory, manifest, execution):
-    old_execution = None
-    for relative, checksum in manifest["sources"].items():
-        path = root / relative
+def retained_source_root(root, directory, manifest):
+    """Recover the migration's root from paths in the published manifest.
+
+    Compare paths lexically. Every source must resolve to the same project's
+    lb directory, and file access remains anchored at the caller's root.
+    """
+    project = directory.parent
+    candidates = {root, project}
+    if root == project:
+        candidates.update(project.parents)
+    for relative in manifest["sources"]:
+        if not state.is_filesystem_path(relative):
+            refuse("invalid retained legacy source location")
+        path = Path(relative)
+        folder = path.parent
+        if folder.name == "observations":
+            folder = folder.parent
+        candidates = {base for base in candidates if base / folder == directory}
         if (
-            Path(relative).as_posix() != relative
-            or not path.is_relative_to(directory)
+            len(candidates) != 1
+            or path.is_absolute()
+            or path.as_posix() != relative
             or ".." in path.parts
             or path.suffix != ".json"
-            or path.parent not in (directory, directory / "observations")
         ):
             refuse("invalid retained legacy source location")
+    return candidates.pop() if manifest["sources"] else root
+
+
+def verify_legacy_sources(root, directory, manifest, execution):
+    old_execution = None
+    base = retained_source_root(root, directory, manifest)
+    for relative, checksum in manifest["sources"].items():
+        path = base / relative
         try:
             data = state.read_regular(root, path)
         except OSError as exc:

@@ -458,6 +458,14 @@ Record verified decisions through normal readiness updates. Older histories
 without these decisions support proposals only for parallel work. No new
 persistent state, configuration version or authority is created by a preview.
 
+### Skill usage stream compatibility
+
+Before recording usage in a unified Run, align all readers and writers with the
+optional `skill_usage` stream described in the [domain command contract](../installable/domain-commands.md).
+Older readers reject this added field. Preserve the Run and retained legacy
+history during upgrades and rollback. Synchronization rebuilds document
+projections without replacing attributed execution facts.
+
 ### Coordination compatibility checks
 
 Keep the [command index](../installable/lb-cli.md#coordination-command-index),

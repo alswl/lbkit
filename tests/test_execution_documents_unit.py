@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from logbook_cli import legacy_conversion, unified
 from logbook_cli.document import EXIT_REFUSED, LbError, parse_text
+from logbook_cli.repository import event_context
 from logbook_cli.services import dispatches, skill_capabilities
 
 
@@ -25,11 +26,13 @@ class ExecutionDocumentsTest(TestCase):
         self.log_doc.metadata["document"] = {"identity": {"uuid": self.run_id}}
         self.run = {
             "identity": {
+                "run_id": self.run_id,
                 "log_path": self.log_key,
                 "document_paths": [self.log_key, self.prompt_key, self.thinking_key],
             },
             "execution": {"facts": [], "operations": {}},
         }
+        self.thinking_doc.run_event_context = event_context(self.run, self.thinking_key)
         self.run_path = self.root / "lb" / "work.json"
         self.enterContext(
             patch.object(unified, "locate", return_value=(self.run_path, self.run))
@@ -125,6 +128,7 @@ class ExecutionDocumentsTest(TestCase):
     def test_verified_migration_binding_precedes_layout(self):
         notes = "decisions.md"
         self.thinking_doc = self.document(notes)
+        self.thinking_doc.run_event_context = event_context(self.run, notes)
         self.run["identity"]["document_paths"].append(notes)
         source = self.run_path.with_name("original.json")
         source.parent.mkdir()
