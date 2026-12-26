@@ -1131,6 +1131,31 @@ Already-reported unresolved work does not retrigger notifications. Another liste
 refuses while the real lock is held. SIGINT/SIGTERM clean only owned waiting children;
 a later exclusive admission records an abandoned gap after forced loss.
 
+During continuous blocked observations, a changed reliable native question ID or
+revision produces a new needs_input Event and preserves earlier handling history.
+Repeated samples of the same identity do not notify again. Temporary absence of
+identity does not erase the last known question. Text alone is not question identity.
+If a blocked sample lacks an ID or revision, consecutive questions cannot be
+distinguished. Inspect and answer through the native UI. A `needs_input` Event
+from such a sample includes a `capability_gap`. Even without an Event, raw and managed
+wait results and the stream's `listener_end` report `capability_gap` and
+`capability_gap_targets` for the invocation. These zero-based indices refer to
+`next_input.targets` in raw mode or the configured targets in managed mode.
+The warning does not create work, advance the cursor or end the wait early.
+
+Managed wait retains the existing persisted cursor format. On restart it recovers
+question identity only from the needs_input Event matching the same binding and
+current cursor sequence, including resolved Events. Existing reliable question
+Events therefore suppress duplicate notifications across upgrades and restarts.
+Missing or anonymous matching Events cannot establish an earlier identity. The
+first reliable question then emits once without changing earlier handling history.
+This requires no storage migration or consumer upgrade coordination.
+
+Raw wait carries optional question identity in its short-lived continuation cursor.
+Older clients may reject these newer continuation tokens. Resume them with the
+client that created them. Older tokens remain accepted, but without a saved question
+identity they cannot suppress the first reliable question after resumption.
+
 For a submitted `task agent send`, managed wait can detect a completion between
 samples. It compares the native completion sequence with the pre-submission
 sequence from the receipt for the verified binding and terminal. Repeated samples
@@ -1161,7 +1186,11 @@ answer confirmation; uncertain Answer delivery blocks obsolete closure. Action I
 and canonical content replay without writes; conflicting content refuses. New actions
 on resolved Events refuse. Caller cannot provide adapter provenance.
 
-Automatic submit input is question_id, revision and answer. Unknown intent and answer
+Automatic submit input is question_id, revision and answer. New automatic
+submissions require the saved Event to identify the same native question and
+revision. An anonymous Event cannot authorize an answer to a later question.
+Inspect the native UI or select the Event with the matching identity.
+Unknown intent and answer
 digest persist before sending; raw answer text is not stored. The current Herdr adapter
 supports explicitly configured local Claude Code AskUserQuestion hooks. Without
 that native callback it refuses with capability_unavailable, or identity_missing

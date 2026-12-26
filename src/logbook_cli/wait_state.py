@@ -4,6 +4,11 @@ import copy
 import hashlib
 import json
 
+QUESTION_GAP = (
+    "The native question ID or revision is unavailable. Consecutive "
+    "questions cannot be distinguished. Inspect and answer in the native UI."
+)
+
 
 def normalized(state):
     if state == "done":
@@ -40,10 +45,24 @@ def native_position(observation):
     return None
 
 
+def question_identity(question):
+    if isinstance(question, dict) and all(
+        isinstance(question.get(key), str) and bool(question[key].strip())
+        for key in ("id", "revision")
+    ):
+        return {key: question[key] for key in ("id", "revision")}
+    return None
+
+
 def cursor_fields_valid(cursor, target):
     required = set(initial(target))
-    optional = {"dispatch_id", "working_dispatch", "last_completion"}
+    optional = {"dispatch_id", "working_dispatch", "last_completion", "question_identity"}
     if not required <= cursor.keys() <= required | optional:
+        return False
+    if "question_identity" in cursor and (
+        question_identity(cursor["question_identity"]) != cursor["question_identity"]
+        or cursor["question_identity"] is None
+    ):
         return False
     return all(
         isinstance(cursor[key], str) and bool(cursor[key])
@@ -79,6 +98,11 @@ def dispatch_idle(context, position, completion, dispatch):
     return "observation_gap"
 
 
+def event_id(binding, sequence, kind):
+    identity = json.dumps([binding, sequence, kind], sort_keys=True)
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
 def observe(context, observation, *, dispatch=None):
     result = copy.deepcopy(context)
     # A retired binding must be explicitly replaced by the caller. A later
@@ -97,6 +121,10 @@ def observe(context, observation, *, dispatch=None):
     new_dispatch = operation_id is not None and operation_id != result.get(
         "dispatch_id"
     )
+    question = question_identity(observation.get("question"))
+    new_question = False
+    if state != "blocked":
+        result.pop("question_identity", None)
     kind = None
     dispatch_event = False
     correlation = "observed" if result["observed"] else "uncorrelated"
@@ -109,8 +137,12 @@ def observe(context, observation, *, dispatch=None):
         if new_dispatch:
             result["working_dispatch"] = operation_id
     elif state == "blocked":
-        if result["state"] != "blocked" or result["reported"] != "needs_input":
+        new_question = question is not None and question != result.get("question_identity")
+        if (result["state"] != "blocked" or result["reported"] != "needs_input"
+                or new_question):
             kind = "needs_input"
+        if question is not None:
+            result["question_identity"] = question
         result["armed"] = False
     elif state == "idle":
         if new_dispatch:
@@ -140,17 +172,14 @@ def observe(context, observation, *, dispatch=None):
         result["armed"] = False
     events = []
     if kind and (
-        dispatch_event or not (result["reported"] == kind and result["state"] == state)
+        dispatch_event or new_question or not (result["reported"] == kind and result["state"] == state)
     ):
         if kind == "settled" and completion:
             result["last_completion"] = position
         result["sequence"] += 1
-        identity = json.dumps(
-            [result["binding"], result["sequence"], kind], sort_keys=True
-        )
         events.append(
             {
-                "event_id": hashlib.sha256(identity.encode()).hexdigest(),
+                "event_id": event_id(result["binding"], result["sequence"], kind),
                 "binding": copy.deepcopy(result["binding"]),
                 "kind": kind,
                 "state": state,
@@ -167,6 +196,8 @@ def observe(context, observation, *, dispatch=None):
             events[-1]["operation_id"] = operation_id
         if kind == "needs_input" and observation.get("question") is not None:
             events[-1]["question"] = copy.deepcopy(observation["question"])
+        if kind == "needs_input" and question is None:
+            events[-1]["capability_gap"] = QUESTION_GAP
         result["reported"] = kind
     result["state"] = state
     result["observed"] = True

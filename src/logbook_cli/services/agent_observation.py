@@ -2,7 +2,7 @@
 
 import json
 
-from logbook_cli import observation, state
+from logbook_cli import observation, state, wait_state
 from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError, safe_path
 from logbook_cli.services.common import load
 
@@ -234,11 +234,16 @@ def answer_submit(root, log, event_id, operation_id, input_file, token, dry_run,
                 "dry_run": dry_run,
             }
         if mode == "adapter":
-            native_question = event["observation"].get("question")
-            if native_question is not None and (
-                not isinstance(native_question, dict)
-                or native_question.get("id") != payload["question_id"]
-                or native_question.get("revision") != payload["revision"]
+            native_question = wait_state.question_identity(event["observation"].get("question"))
+            if native_question is None:
+                raise LbError(
+                    "identity_missing: saved Event lacks a question ID or revision. "
+                    "Inspect the native UI or select an Event with verified identity.",
+                    EXIT_REFUSED,
+                )
+            if (
+                native_question["id"] != payload["question_id"]
+                or native_question["revision"] != payload["revision"]
             ):
                 raise LbError(
                     "identity_changed: saved Event names a different native question",

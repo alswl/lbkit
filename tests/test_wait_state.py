@@ -77,6 +77,110 @@ class WaitStateTest(unittest.TestCase):
         self.assertEqual(events[0]["question"], native)
         self.assertIsNot(events[0]["question"], native)
 
+    def test_consecutive_questions_and_revisions_survive_reload(self):
+        import json
+
+        context = self.reducer.initial(self.target)
+        saved = []
+        for identity in (("first", "r1"), ("first", "r1"),
+                         ("second", "r1"), ("second", "r2")):
+            context, events = self.reducer.observe(context, {
+                "binding": self.target["binding"], "state": "blocked",
+                "question": dict(zip(("id", "revision"), identity)),
+            })
+            saved.extend(events)
+            context = json.loads(json.dumps(context))
+            self.assertTrue(self.reducer.cursor_fields_valid(context, self.target))
+        self.assertEqual(len(saved), 3)
+        self.assertEqual(len({e["event_id"] for e in saved}), 3)
+        self.assertEqual(saved[0]["question"]["id"], "first")
+
+    def test_anonymous_to_known_and_temporary_identity_loss(self):
+        context = self.reducer.initial(self.target)
+        snapshot = {"binding": self.target["binding"], "state": "blocked"}
+        context, events = self.reducer.observe(context, snapshot)
+        self.assertIn("native UI", events[0]["capability_gap"])
+        known = {**snapshot, "question": {"id": "first", "revision": "r1"}}
+        context, events = self.reducer.observe(context, known)
+        self.assertEqual(len(events), 1)
+        for sample in (snapshot, known, {**known, "question": {
+            "id": "first", "revision": "r1", "questions": ["changed text"],
+        }}):
+            context, events = self.reducer.observe(context, sample)
+            self.assertEqual(events, [])
+
+    def test_legacy_blocked_cursor_adopts_known_identity_once(self):
+        context = self.reducer.initial(self.target)
+        context.update(state="blocked", reported="needs_input", sequence=1)
+        snapshot = {"binding": self.target["binding"], "state": "blocked",
+                    "question": {"id": "first", "revision": "r1"}}
+        context, events = self.reducer.observe(context, snapshot)
+        self.assertEqual(len(events), 1)
+        _, events = self.reducer.observe(context, snapshot)
+        self.assertEqual(events, [])
+
+    def test_incomplete_identity_does_not_invent_new_questions(self):
+        context = self.reducer.initial(self.target)
+        for index, question in enumerate((
+            {"id": "first"}, {"revision": "r1"},
+            {"id": "second", "revision": " "}, None,
+        )):
+            context, events = self.reducer.observe(context, {
+                "binding": self.target["binding"], "state": "blocked",
+                "question": question,
+            })
+            self.assertEqual(len(events), int(index == 0))
+            self.assertNotIn("question_identity", context)
+        for invalid in (None, {}, {"id": "first"},
+                        {"id": "first", "revision": "r1", "extra": True}):
+            self.assertFalse(self.reducer.cursor_fields_valid(
+                {**context, "question_identity": invalid}, self.target
+            ))
+
+    def test_question_change_cannot_override_retired_binding(self):
+        context = self.reducer.initial(self.target)
+        context["reported"] = "identity_changed"
+        _, events = self.reducer.observe(context, {
+            "binding": self.target["binding"], "state": "blocked",
+            "question": {"id": "first", "revision": "r1"},
+        })
+        self.assertEqual(events, [])
+
+    def test_managed_identity_recovery_uses_exact_cursor_event_even_if_resolved(self):
+        from logbook_cli.services.agent_wait import restore_question_identity
+
+        snapshot = {"binding": self.target["binding"], "state": "blocked",
+                    "question": {"id": "first", "revision": "r1"}}
+        context, events = self.reducer.observe(self.reducer.initial(self.target), snapshot)
+        context.pop("question_identity")
+        saved = [{"observation": events[0], "handling": "resolved",
+                  "history": [{"action": "obsolete"}]}]
+        before = copy.deepcopy((context, saved))
+        restored = restore_question_identity(context, saved)
+        self.assertEqual((context, saved), before)
+        _, repeated = self.reducer.observe(restored, snapshot)
+        self.assertEqual(repeated, [])
+        _, new = self.reducer.observe(restored, {**snapshot, "question": {
+            "id": "second", "revision": "r1",
+        }})
+        self.assertEqual(len(new), 1)
+        for changes in ({"event_id": "unrelated"}, {"binding": {}},
+                        {"state": "working"}, {"kind": "settled"},
+                        {"question": {}}, {"question": {"id": "first"}}):
+            recovered = restore_question_identity(context, [
+                {"observation": {**events[0], **changes}},
+            ])
+            self.assertNotIn("question_identity", recovered)
+        for records in ([], saved * 2):
+            self.assertNotIn("question_identity", restore_question_identity(
+                context, records
+            ))
+        for changes in ({"sequence": 2}, {"state": "working"},
+                        {"reported": "observation_gap"}):
+            self.assertNotIn("question_identity", restore_question_identity(
+                {**context, **changes}, saved
+            ))
+
     def test_unknown_is_not_exit_or_completion(self):
         _, events = self.trace("working", ["unknown", "unknown"])
         self.assertFalse(any(e["kind"] in {"settled", "exited"} for e in events))
