@@ -138,18 +138,20 @@ the successful write token for the next record. Captain aligns returns in
 lb-update. lb-retro reads and consolidates them without modifying project usage.
 
 Unified Runs store an optional `skill_usage` stream keyed by project-relative
-Thinking path and return ID. Each saved log uses the Run identity log_path
-regardless of the caller's root. The first native record pins the actual
-`definition_path` relative to the selected root and `definition_digest` returned
-by definition lookup. Later updates and retries retain both without resolving
+Thinking path and return ID. Native records and usage views use the Run's
+project-relative `log_path` regardless of the caller's root. Migrated records
+retain their original root-relative paths on disk. The first native record pins
+the `definition_path` relative to the selected root and the `definition_digest`
+returned by lookup. Later updates and retries retain both without resolving
 a replacement definition. Old records without a saved path keep that source
 unknown. Legacy layouts retain their existing fields and protected writer.
 
-Writes lock and reread the Run, validate the binding, Task and Thinking token,
-and return a refreshed token. Preview shows only the selected usage stream and
-does not publish. Identical retries do not duplicate records. Declarations may
-advance to calls and then evidenced outcomes. Explicit non-use cannot become a
-call under the same ID, and calls cannot become non-use. An observed explicit
+Apply locks and rereads the Run, validates the binding, Task and Thinking token,
+and returns a refreshed token. Unified Run previews check the token without
+locking or publishing and show only the selected usage stream. Identical retries
+do not duplicate records. Declarations may advance to calls and then evidenced
+outcomes. Explicit non-use cannot become a call under the same ID, and calls
+cannot become non-use. An observed explicit
 result cannot be overwritten. Conflicting same-state retries cannot replace
 attribution or evidence. Use a distinct return ID referencing the original in
 basis for corrections or supplemental evidence. Retained legacy entries are

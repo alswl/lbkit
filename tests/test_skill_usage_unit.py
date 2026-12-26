@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from logbook_cli import legacy_migration
 from logbook_cli.document import LbError
 from logbook_cli.services import skill_capabilities as service
 
@@ -50,8 +51,9 @@ class UsageHistoryTest(TestCase):
                                    path=Path('/synthetic/projects/demo/docs/work.md'))
         self.target = SimpleNamespace(path=Path('/synthetic/projects/demo/thinking/work.md'),
                                       legacy_history={}, legacy_metadata={})
-        self.run = {'identity': {}, 'skill_usage': {}}
-        self.enterContext(patch.object(service.unified, 'locate', return_value=(None, self.run)))
+        self.run = {'identity': {'log_path': 'docs/work.md'}, 'skill_usage': {}}
+        path = self.doc.root / 'projects/demo/lb/work.json'
+        self.enterContext(patch.object(service.unified, 'locate', return_value=(path, self.run)))
         self.key = self.enterContext(patch.object(service.unified, 'companion_key',
                                                   return_value='thinking/work.md'))
 
@@ -77,6 +79,35 @@ class UsageHistoryTest(TestCase):
         self.target.legacy_history = {'skill-usage': {'return-one': self.row}}
         self.target.legacy_metadata = {'skill-usage': {'return-one': {**self.row, 'skill': 'other'}}}
         with self.assertRaisesRegex(LbError, 'conflicting'):
+            service.usage_rows(self.doc, self.target)
+
+    def test_host_relative_history_matches_project_key_after_root_change(self):
+        self.run['legacy_migration'] = {'sources': {'projects/demo/lb/work.md.json': 'a' * 64}}
+        host_row = dict(self.row, log='projects/demo/docs/work.md')
+        self.target.legacy_history = {'skill-usage': {'return-one': host_row}}
+        self.target.legacy_metadata = {'skill-usage': {'return-one': self.row}}
+        self.run['skill_usage']['thinking/work.md'] = {'return-one': self.row}
+        for root in (Path('/synthetic'), Path('/synthetic/projects/demo')):
+            with self.subTest(root=root):
+                self.doc.root = root
+                self.assertEqual(service.usage_rows(self.doc, self.target), [self.row])
+                self.assertEqual(host_row['log'], 'projects/demo/docs/work.md')
+
+    def test_unrelated_or_noncanonical_log_path_cannot_claim_a_retained_id(self):
+        self.run['legacy_migration'] = {'sources': {'projects/demo/lb/work.md.json': 'a' * 64}}
+        for log in ('docs/work.md', 'projects/other/docs/work.md', 'projects/demo/../demo/docs/work.md',
+                    'other/projects/demo/docs/work.md', 'projects/demo/docs/else.md'):
+            with self.subTest(log=log), self.assertRaisesRegex(LbError, 'Logbook'):
+                self.target.legacy_history = {'skill-usage': {'return-one': dict(self.row, log=log)}}
+                service.usage_rows(self.doc, self.target)
+
+    def test_host_relative_history_cannot_hide_conflicting_native_copy(self):
+        self.run['legacy_migration'] = {'sources': {'projects/demo/lb/work.md.json': 'a' * 64}}
+        self.target.legacy_history = {'skill-usage': {
+            'return-one': dict(self.row, log='projects/demo/docs/work.md')}}
+        self.run['skill_usage']['thinking/work.md'] = {
+            'return-one': dict(self.row, basis='Different evidence')}
+        with self.assertRaisesRegex(LbError, 'conflicts'):
             service.usage_rows(self.doc, self.target)
 
     def test_lock_is_acquired_before_writer_reloads(self):
@@ -119,7 +150,8 @@ class UnifiedUsageWriterTest(TestCase):
         self.enterContext(patch.object(service.dispatches, 'documents', return_value=(self.doc, self.target)))
         self.enterContext(patch.object(service.dispatches, 'guard'))
         self.enterContext(patch.object(service.unified, 'writer', return_value=nullcontext()))
-        self.enterContext(patch.object(service.unified, 'locate', return_value=(self.root/'lb/work.json', self.run)))
+        path = self.root / 'projects/demo/lb/work.json'
+        self.enterContext(patch.object(service.unified, 'locate', return_value=(path, self.run)))
         self.enterContext(patch.object(service.unified, 'companion_key', return_value='thinking/work.md'))
         self.enterContext(patch.object(service.state, 'section', return_value='docs/work.md'))
         self.enterContext(patch.object(service.task_identity, 'lookup'))
@@ -207,6 +239,20 @@ class UnifiedUsageWriterTest(TestCase):
             self.write()
         self.publish.assert_not_called()
 
+    def test_migrated_host_return_replays_without_rewriting_evidence(self):
+        self.run['legacy_migration'] = {'sources': {'projects/demo/lb/work.md.json': 'a' * 64}}
+        old = dict(self.data, log='projects/demo/docs/work.md', definition_digest='a'*64)
+        self.target.legacy_history = {'skill-usage': {'return-one': old}}
+        for preview in (True, False):
+            result = self.write(preview=preview)
+            self.assertTrue(result['replay'])
+            self.assertFalse(result['changed'])
+            self.assertEqual(result['usage']['log'], 'docs/work.md')
+            self.assertEqual(old['log'], 'projects/demo/docs/work.md')
+        self.assertNotIn('skill_usage', self.run)
+        self.definition.assert_not_called()
+        self.publish.assert_not_called()
+
     def test_task_rebinding_refuses_publication(self):
         self.write()
         self.publish.reset_mock()
@@ -220,6 +266,31 @@ class UnifiedUsageWriterTest(TestCase):
         with self.assertRaisesRegex(LbError, 'invalid saved usage'):
             self.write()
         self.publish.assert_not_called()
+
+
+class RetainedSourcesTest(TestCase):
+    host = Path('/synthetic')
+    project = host / 'projects/demo'
+    directory = project / 'lb'
+
+    def test_host_and_project_sources_use_the_same_in_project_files(self):
+        for original in (self.host, self.project):
+            paths = (self.directory / 'work.md.json', self.directory / 'observations/example.json')
+            manifest = {'sources': {path.relative_to(original).as_posix(): 'a'*64 for path in paths}}
+            for current in (self.host, self.project):
+                with self.subTest(original=original, current=current):
+                    self.assertEqual(legacy_migration.retained_source_root(
+                        current, self.directory, manifest), original)
+
+    def test_cross_project_traversal_and_mixed_sources_refuse_before_read(self):
+        for keys in (['projects/other/lb/work.md.json'], ['../demo/lb/work.md.json'],
+                     ['projects/demo/lb/a.json', 'lb/work.md.json'], ['lb/a/b.json'],
+                     ['lb/./a.json'], [str(self.directory / 'work.md.json')]):
+            manifest = {'sources': {key: 'a'*64 for key in keys}}
+            with self.subTest(keys=keys), patch.object(service.state, 'read_regular') as read:
+                with self.assertRaisesRegex(LbError, 'invalid retained legacy source location'):
+                    legacy_migration.verify_legacy_sources(self.project, self.directory, manifest, {})
+                read.assert_not_called()
 
 
 class DefinitionLookupTest(TestCase):

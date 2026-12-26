@@ -230,13 +230,33 @@ def usage_log(doc):
 def usage_rows(doc, target):
     if not doc.markdown_authority:
         return [r for _, r in records.read(target, "skill-usage", retained=True)]
-    _, run = unified.locate(doc.root, doc.path, required=True)
+    path, run = unified.locate(doc.root, doc.path, required=True)
     key = unified.companion_key(doc.root, doc.path, target.path, run["identity"], str(target.path))
+    log = run["identity"]["log_path"]
+    history_logs = {log, doc.path.relative_to(doc.root).as_posix()}
+    if "legacy_migration" in run:
+        from logbook_cli.legacy_migration import retained_source_root
+
+        base = retained_source_root(doc.root, path.parent, run["legacy_migration"])
+        history_logs = {doc.path.relative_to(base).as_posix()}
     rows = {}
-    for groups in (target.legacy_history, target.legacy_metadata):
-        for identity, row in groups.get("skill-usage", {}).items():
+    for groups, valid_logs in (
+        (target.legacy_history, history_logs),
+        (target.legacy_metadata, history_logs | {log}),
+    ):
+        retained = groups.get("skill-usage", {}) if isinstance(groups, dict) else None
+        if not isinstance(retained, dict):
+            raise LbError("invalid retained usage records", EXIT_REFUSED)
+        for identity, row in retained.items():
+            # Older read-only rows can lack attribution fields required for replay.
             if not isinstance(row, dict) or row.get("id") != identity:
                 raise LbError("invalid saved usage identity", EXIT_REFUSED)
+            if not isinstance(row.get("log"), str):
+                raise LbError("invalid saved usage Logbook", EXIT_REFUSED)
+            if row["log"] not in valid_logs:
+                raise LbError("retained usage belongs to another Logbook", EXIT_REFUSED)
+            # Compare the bound identity without rewriting migration evidence.
+            row = dict(row, log=log)
             if identity in rows and rows[identity] != row:
                 raise LbError("conflicting retained usage ID", EXIT_REFUSED)
             rows[identity] = row

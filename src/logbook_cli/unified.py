@@ -322,10 +322,14 @@ def locate(root, log, *, required=False, recovering_dependencies=False):
         documents = [directory.parent / p for p in value["identity"]["document_paths"]]
         retained = set()
         if migration:
-            from logbook_cli.legacy_migration import verify_legacy_sources
+            from logbook_cli.legacy_migration import (
+                retained_source_root,
+                verify_legacy_sources,
+            )
 
             verify_legacy_sources(root, directory, migration, value["execution"])
-            retained = {root / source for source in migration["sources"]}
+            base = retained_source_root(root, directory, migration)
+            retained = {base / source for source in migration["sources"]}
         legacy_run.disjoint_sidecars(root, directory, documents, conflict, retained=retained)
         return path, value
     if undecodable_markdown:
