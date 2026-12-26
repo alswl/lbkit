@@ -6,6 +6,10 @@ This file contains the development conventions for the lbkit repository itself a
 
 lbkit provides cross-repository reusable `lb-*` collaboration skills, Markdown contracts, and the `lb` CLI, installed into consuming repositories as a Git submodule; it uses Python 3.11+ and Click, with dependencies locked by uv. For background aimed at consumers, see [README.md](README.md).
 
+## Language
+
+lbkit is an English-first project. Write pull request titles and descriptions in English. Use English by default for commit messages, code comments, instructions and documentation. Preserve the intended language of translations, localized UI text, parser examples and test fixtures.
+
 ## Common Commands
 
 - Unit tests: `uv run --locked python -m unittest discover tests`
