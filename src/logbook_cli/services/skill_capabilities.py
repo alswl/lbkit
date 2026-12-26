@@ -227,11 +227,25 @@ def usage_log(doc):
             else doc.path.relative_to(doc.root).as_posix())
 
 
+def _usage_run(doc, target):
+    """Keep each reload consistent with the validated Thinking snapshot."""
+    from logbook_cli.repository import event_context
+
+    path, run = unified.locate(doc.root, doc.path, required=True)
+    key = unified.companion_key(doc.root, doc.path, target.path, run["identity"], str(target.path))
+    # dispatches.documents has already verified the unique Thinking role, including
+    # legacy bindings that cannot be inferred from the companion's directory.
+    if set(run.get("skill_usage", {})) - {key}:
+        raise LbError("usage stream conflicts with the Thinking binding", EXIT_REFUSED)
+    if event_context(run, key) != target.run_event_context:
+        raise LbError("Thinking changed during usage lookup. Reread before retrying.", EXIT_REFUSED)
+    return path, run, key
+
+
 def usage_rows(doc, target):
     if not doc.markdown_authority:
         return [r for _, r in records.read(target, "skill-usage", retained=True)]
-    path, run = unified.locate(doc.root, doc.path, required=True)
-    key = unified.companion_key(doc.root, doc.path, target.path, run["identity"], str(target.path))
+    path, run, key = _usage_run(doc, target)
     log = run["identity"]["log_path"]
     history_logs = {log, doc.path.relative_to(doc.root).as_posix()}
     if "legacy_migration" in run:
@@ -395,8 +409,7 @@ def _record_usage(root, log, thinking, input_file, token, dry_run):
     if doc.markdown_authority:
         from logbook_cli.repository import event_context
 
-        path, run = unified.locate(doc.root, doc.path, required=True)
-        key = unified.companion_key(doc.root, doc.path, target.path, run["identity"], thinking)
+        path, run, key = _usage_run(doc, target)
         replay = bool(prior and prior[0] == value)
         result = dict(usage=value, changed=not replay, replay=replay,
                       dry_run=dry_run, version_token=target.token)

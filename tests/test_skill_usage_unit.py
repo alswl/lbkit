@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from logbook_cli import legacy_migration
 from logbook_cli.document import LbError
+from logbook_cli.repository import event_context
 from logbook_cli.services import skill_capabilities as service
 
 
@@ -51,15 +52,19 @@ class UsageHistoryTest(TestCase):
                                    path=Path('/synthetic/projects/demo/docs/work.md'))
         self.target = SimpleNamespace(path=Path('/synthetic/projects/demo/thinking/work.md'),
                                       legacy_history={}, legacy_metadata={})
-        self.run = {'identity': {'log_path': 'docs/work.md'}, 'skill_usage': {}}
+        self.run = {'identity': {'run_id': 'one', 'log_path': 'docs/work.md'}, 'skill_usage': {}}
         path = self.doc.root / 'projects/demo/lb/work.json'
         self.enterContext(patch.object(service.unified, 'locate', return_value=(path, self.run)))
         self.key = self.enterContext(patch.object(service.unified, 'companion_key',
                                                   return_value='thinking/work.md'))
 
+    def rows(self):
+        self.target.run_event_context = event_context(self.run, 'thinking/work.md')
+        return service.usage_rows(self.doc, self.target)
+
     def test_project_key_selects_native_stream(self):
         self.run['skill_usage']['thinking/work.md'] = {'return-one': self.row}
-        self.assertEqual(service.usage_rows(self.doc, self.target), [self.row])
+        self.assertEqual(self.rows(), [self.row])
         self.key.assert_called_once()
 
     def test_retained_same_id_conflict_is_refused(self):
@@ -67,19 +72,19 @@ class UsageHistoryTest(TestCase):
         self.run['skill_usage']['thinking/work.md'] = {
             'return-one': {**self.row, 'task_id': 'other'}}
         with self.assertRaisesRegex(LbError, 'conflicts'):
-            service.usage_rows(self.doc, self.target)
+            self.rows()
 
     def test_identical_retained_copy_deduplicates(self):
         self.target.legacy_history = {'skill-usage': {'return-one': self.row}}
         self.target.legacy_metadata = {'skill-usage': {'return-one': self.row}}
         self.run['skill_usage']['thinking/work.md'] = {'return-one': self.row}
-        self.assertEqual(service.usage_rows(self.doc, self.target), [self.row])
+        self.assertEqual(self.rows(), [self.row])
 
     def test_conflicting_retained_copies_refuse(self):
         self.target.legacy_history = {'skill-usage': {'return-one': self.row}}
         self.target.legacy_metadata = {'skill-usage': {'return-one': {**self.row, 'skill': 'other'}}}
         with self.assertRaisesRegex(LbError, 'conflicting'):
-            service.usage_rows(self.doc, self.target)
+            self.rows()
 
     def test_host_relative_history_matches_project_key_after_root_change(self):
         self.run['legacy_migration'] = {'sources': {'projects/demo/lb/work.md.json': 'a' * 64}}
@@ -90,7 +95,7 @@ class UsageHistoryTest(TestCase):
         for root in (Path('/synthetic'), Path('/synthetic/projects/demo')):
             with self.subTest(root=root):
                 self.doc.root = root
-                self.assertEqual(service.usage_rows(self.doc, self.target), [self.row])
+                self.assertEqual(self.rows(), [self.row])
                 self.assertEqual(host_row['log'], 'projects/demo/docs/work.md')
 
     def test_unrelated_or_noncanonical_log_path_cannot_claim_a_retained_id(self):
@@ -99,7 +104,7 @@ class UsageHistoryTest(TestCase):
                     'other/projects/demo/docs/work.md', 'projects/demo/docs/else.md'):
             with self.subTest(log=log), self.assertRaisesRegex(LbError, 'Logbook'):
                 self.target.legacy_history = {'skill-usage': {'return-one': dict(self.row, log=log)}}
-                service.usage_rows(self.doc, self.target)
+                self.rows()
 
     def test_host_relative_history_cannot_hide_conflicting_native_copy(self):
         self.run['legacy_migration'] = {'sources': {'projects/demo/lb/work.md.json': 'a' * 64}}
@@ -108,7 +113,7 @@ class UsageHistoryTest(TestCase):
         self.run['skill_usage']['thinking/work.md'] = {
             'return-one': dict(self.row, basis='Different evidence')}
         with self.assertRaisesRegex(LbError, 'conflicts'):
-            service.usage_rows(self.doc, self.target)
+            self.rows()
 
     def test_lock_is_acquired_before_writer_reloads(self):
         entered = []
@@ -165,7 +170,39 @@ class UnifiedUsageWriterTest(TestCase):
         self.publish = self.enterContext(patch.object(service.unified, 'publish_run'))
 
     def write(self, token='current', preview=False):
+        self.target.run_event_context = event_context(self.run, 'thinking/work.md')
         return service.record_usage(self.root, 'log', 'thinking', 'input', token, preview).value
+
+    def test_read_refuses_rows_from_a_newer_snapshot_than_the_token(self):
+        self.target.run_event_context = event_context(self.run, 'thinking/work.md')
+        self.run['skill_usage'] = {'thinking/work.md': {'return-one': {
+            **self.data, 'log': 'docs/work.md', 'definition_digest': 'a'*64}}}
+        with self.assertRaisesRegex(LbError, 'Thinking changed'):
+            service.usage(self.root, 'log', 'thinking')
+
+    def test_preview_cannot_replace_an_outcome_recorded_during_lookup(self):
+        failed = dict(self.data, log='docs/work.md', definition_digest='a'*64, outcome='failed')
+
+        def concurrent_result(*args):
+            self.run['skill_usage'] = {'thinking/work.md': {'return-one': failed}}
+            return self.definition.return_value
+
+        self.definition.side_effect = concurrent_result
+        with self.assertRaisesRegex(LbError, 'Thinking changed'):
+            self.write(preview=True)
+        self.assertEqual(self.run['skill_usage']['thinking/work.md']['return-one'], failed)
+        self.publish.assert_not_called()
+
+    def test_usage_under_another_companion_cannot_be_hidden_or_duplicated(self):
+        self.run['identity']['document_paths'].append('prompts/work.md')
+        self.run['skill_usage'] = {'prompts/work.md': {'return-one': {
+            **self.data, 'log': 'docs/work.md', 'definition_digest': 'a'*64}}}
+        self.target.run_event_context = event_context(self.run, 'thinking/work.md')
+        with self.assertRaisesRegex(LbError, 'Thinking binding'):
+            service.usage(self.root, 'log', 'thinking')
+        with self.assertRaisesRegex(LbError, 'Thinking binding'):
+            self.write()
+        self.publish.assert_not_called()
 
     def test_write_pins_selected_root_source_and_replay(self):
         result = self.write()

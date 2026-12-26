@@ -898,6 +898,9 @@ layouts. A unified Run preview checks the token without taking the writer lock
 and shows only the selected Thinking's usage changes. Apply locks and reloads
 the Run, checks the token again and returns the refreshed token after publication.
 Host-root and project-root calls use the same project-relative Run identity.
+If a concurrent update changes the Thinking context during a read or preview,
+retry with a fresh `skill usage` result. Usage streams attached to a different
+companion require reconciliation before querying or recording returns.
 Readback and replay match migrated records against the original Logbook path
 verified by the migration manifest. The CLI preserves the original records and
 refuses conflicting same-ID writes.
