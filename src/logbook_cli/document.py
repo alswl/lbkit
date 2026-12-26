@@ -28,7 +28,12 @@ from logbook_cli.format import (
     split_marker,
     task_metadata,
 )
-from logbook_cli.link_records import LINK_CONTENT_SKIPPED, LinkInspection, inspect_links
+from logbook_cli.link_records import (
+    LINK_CONTENT_SKIPPED,
+    LinkInspection,
+    comment_open,
+    inspect_links,
+)
 from logbook_cli.models import (
     Field,
     Stage,
@@ -159,20 +164,20 @@ def visible_lines(lines: list[str]):
         if comment:
             if "-->" in line:
                 tail = line.split("-->", 1)[1]
-                comment = False
+                comment = comment_open(tail)
                 if tail.strip():
                     yield index, None
             continue
-        if "<!--" in line:
-            visible, after = line.split("<!--", 1)
-            if "-->" not in after:
-                comment = True
-            if visible.strip():
-                yield index, visible
-            continue
+        # A fence's info string can contain literal HTML comment markers.
         marker = FENCE_RE.match(line)
         if marker:
             fence = (marker.group(1), len(marker.group(0).lstrip()))
+            continue
+        if "<!--" in line:
+            visible = line.split("<!--", 1)[0]
+            comment = comment_open(line)
+            if visible.strip():
+                yield index, visible
             continue
         yield index, line
 

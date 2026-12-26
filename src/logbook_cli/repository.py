@@ -5,7 +5,14 @@ from __future__ import annotations
 import hashlib
 
 from logbook_cli import records, state, unified
-from logbook_cli.document import EXIT_REFUSED, LbError, parse_text, root_path, safe_path
+from logbook_cli.document import (
+    EXIT_REFUSED,
+    LbError,
+    parse_text,
+    root_path,
+    safe_path,
+    visible_lines,
+)
 from logbook_cli.models import Field
 
 
@@ -19,10 +26,13 @@ def markdown_document(data, path, root):
     import re
 
     doc.metadata["task-archive"] = {
-        key: {"id": key}
-        for key in re.findall(
-            r"^### Archived Task ([A-Za-z][A-Za-z0-9_-]{0,63})$", doc.text, re.M
-        )
+        match[1]: {"id": match[1]}
+        for _, line in visible_lines(doc.lines)
+        if line is not None
+        if (match := re.fullmatch(
+            r"### Archived Task ([A-Za-z][A-Za-z0-9_-]{0,63})",
+            line.rstrip(" \t\r\n"),
+        ))
     }
     for stage in doc.stages:
         for task in stage.tasks:
@@ -57,8 +67,14 @@ def project_document(data, path, root, *, reserved_archive_ids=(), dependency_gr
     if h1_count(doc) != 1 or any(stage.unknown_task_lines for stage in doc.stages):
         raise LbError('invalid document structure or task marker', EXIT_REFUSED)
     known = bindings(doc)
-    if set(known).intersection(set(doc.metadata.get("task-archive", {})) | set(reserved_archive_ids)):
-        raise LbError('archived Task ID cannot be reused', EXIT_REFUSED)
+    conflicts = set(known).intersection(
+        set(doc.metadata.get("task-archive", {})) | set(reserved_archive_ids)
+    )
+    if conflicts:
+        raise LbError(
+            "archived Task ID cannot be reused: " + ", ".join(sorted(conflicts)),
+            EXIT_REFUSED,
+        )
     all_tasks = [t for s in doc.stages for t in s.tasks]
     if len(all_tasks) != len(known):
         raise LbError("identity_missing: identify every task before sync", EXIT_REFUSED)
@@ -255,7 +271,10 @@ def edit_document(doc, changed, dry_run=False, *, dependency_graph=None):
 
     candidate = markdown_document(changed.encode(), doc.path, doc.root)
     active_ids = {key for _, key in records.anchors(candidate, require_closed=True)}
-    if active_ids.intersection(doc.metadata.get("task-archive", {})):
+    if active_ids.intersection(
+        set(doc.metadata.get("task-archive", {}))
+        | set(candidate.metadata.get("task-archive", {}))
+    ):
         raise LbError("archived Task ID cannot be reused", EXIT_REFUSED)
     if dependency_graph is not None:
         if set(dependency_graph) != active_ids:
