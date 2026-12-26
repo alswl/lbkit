@@ -1205,14 +1205,19 @@ format change. Live host/runtime acceptance remains separate from fixture tests.
 
 External prepare input is answer_digest, execution_owner, nonempty evidence and
 optional question_id. It stores external unknown and sends nothing. It cannot be
+prepared, including in preview, with an explicit question_id that conflicts with
+the saved Event's native question ID. A confirmed receipt also checks that saved
+ID before changing the Answer or resolving the Event, including for older intents.
+An omitted ID retains the evidence-based path. External preparation cannot be
 converted into adapter mode or bypass another pending attempt. Reconcile accepts a
 receipt with receipt_id, outcome (submitted/confirmed/not_submitted), answer_digest,
 matching question_id when present, and nonempty evidence. Supplied receipts remain
 caller-attributed; a native probe remains adapter-attributed. not_submitted additionally
 requires affirmative non_submission evidence and, for external execution,
 executor_terminated=true. Idle, timeout and lock possession are not evidence of
-non-submission. Confirmed receipt and Event resolution commit together. Same operation
-is replay before live question checks; a new ID cannot bypass uncertain delivery.
+non-submission. Confirmed receipt and Event resolution commit together. Replaying
+the same operation checks the saved Event's question ID even for older intents.
+A valid replay skips live question checks. A new ID cannot bypass uncertain delivery.
 
 State is private consumer runtime data at `project/lb/observations/<document-id>.json`.
 The cooperating single-location transaction uses safe no-follow directory descriptors,

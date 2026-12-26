@@ -525,6 +525,17 @@ def event_transition(value, event_id, action_id, action, payload):
     return result
 
 
+def _require_matching_answer_question(event, correlation):
+    question = event["observation"].get("question")
+    native_id = question.get("id") if isinstance(question, dict) else None
+    answer_id = correlation.get("question_id")
+    if native_id is not None and answer_id is not None and native_id != answer_id:
+        raise LbError(
+            "identity_changed: saved Event names a different native question",
+            EXIT_REFUSED,
+        )
+
+
 def answer_intent(
     value, event_id, operation_id, mode, request_digest, correlation, *, create
 ):
@@ -533,6 +544,9 @@ def answer_intent(
     previous = next(
         (row for row in value["answers"] if row["id"] == operation_id), None
     )
+    event = next((row for row in value["events"] if row["id"] == event_id), None)
+    if event is None:
+        raise LbError("invalid_transition: unknown Event", EXIT_REFUSED)
     if previous is not None:
         if (
             previous["request_digest"] != request_digest
@@ -542,16 +556,13 @@ def answer_intent(
             raise LbError(
                 "invalid_transition: operation ID content/mode conflict", EXIT_REFUSED
             )
+        _require_matching_answer_question(event, previous)
         return copy.deepcopy(previous)
-    event = next((row for row in value["events"] if row["id"] == event_id), None)
-    if (
-        event is None
-        or event["handling"] == "resolved"
-        or event["observation"]["kind"] != "needs_input"
-    ):
+    if event["handling"] == "resolved" or event["observation"]["kind"] != "needs_input":
         raise LbError(
             "invalid_transition: Answer requires an unresolved question", EXIT_REFUSED
         )
+    _require_matching_answer_question(event, correlation)
     binding = event["observation"]["binding"]
     if any(
         row.get("binding") == binding and row["status"] in {"unknown", "submitted"}
@@ -610,6 +621,9 @@ def answer_receipt(value, operation_id, receipt, source):
     _evidence_bounds(receipt)
     if len(encode(receipt)) > RECORD_LIMIT:
         raise LbError("capacity_exceeded: receipt exceeds 16 KiB", EXIT_REFUSED)
+    if receipt["outcome"] == "confirmed":
+        event = next(row for row in value["events"] if row["id"] == answer["event_id"])
+        _require_matching_answer_question(event, answer)
     digest = hashlib.sha256(encode({"receipt": receipt, "source": source})).hexdigest()
     previous = next(
         (row for row in answer["history"] if row["id"] == receipt["receipt_id"]), None
