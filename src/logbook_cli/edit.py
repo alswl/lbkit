@@ -331,9 +331,11 @@ def resolve_task(
     import uuid
 
     from logbook_cli import records
+    from logbook_cli.task_identity import bindings
     from logbook_cli.task_records import resolution_text
 
-    task_id = "task-" + uuid.uuid4().hex[:12]
+    existing = next((key for key, (bound, _, _) in bindings(doc).items() if bound.line == task.line), None)
+    task_id = existing or "task-" + uuid.uuid4().hex[:12]
     record = {
         "task": task.identity,
         "as": disposition,
@@ -350,10 +352,9 @@ def resolve_task(
         + separator
         + "    - "
         + prefix(Field.RESOLUTION, doc.locale)
-        + resolution_text(record)
+        + resolution_text(record, bound=doc.markdown_authority)
         + newline
-        + f"    <!-- lb-task {task_id} -->"
-        + newline
+        + (f"    <!-- lb-task {task_id} -->" + newline if existing is None else "")
         + doc.text[at:]
     )
 

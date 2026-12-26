@@ -257,7 +257,7 @@ def semantic_transition(
             "actor": "captain",
             "source": basis,
         }
-        notes.append("Resolution: " + resolution_text(item["resolution"]))
+        notes.append("Resolution: " + resolution_text(item["resolution"], bound=doc.markdown_authority))
     lines = list(doc.lines)
     nl = "\r\n" if b"\r\n" in doc.data else "\n"
     at = task.state_at - doc.offsets[task.line - 1]

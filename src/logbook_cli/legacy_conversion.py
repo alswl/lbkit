@@ -97,7 +97,7 @@ def document_state(root, project, relative, data, groups):
         refuse(f"migration supports Markdown documents only: {relative}")
     old = parse_text(data, path, root)
     old.metadata = groups
-    current = markdown_document(data, path, root)
+    current = markdown_document(data, path, root, resolution_records=(groups,))
     if lifecycle(old)["value"] != lifecycle(current)["value"]:
         refuse(f"legacy lifecycle differs from Markdown: {relative}")
     legacy_tasks = task_identity.bindings(old)
@@ -107,13 +107,13 @@ def document_state(root, project, relative, data, groups):
         current_task = current_tasks[key][0]
         if "resolution" in row:
             validate_task_resolution(key, task, current_task, row["resolution"])
-        elif current_task.resolution is not None:
+        elif any(a.kind is Field.RESOLUTION for a in current_task.annotations):
             refuse(
                 f"legacy Resolution record is missing for Markdown disposition: {key}"
             )
     hydrate(old)
 
-    projected = project_document(data, path, root)
+    projected = project_document(data, path, root, resolution_records=(groups,))
     for key, (task, _, row) in legacy_tasks.items():
         snapshot = task_identity.snapshot(task, row)
         if (

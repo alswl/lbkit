@@ -1,5 +1,6 @@
 """Task machine facts in the existing document state, with readable projections."""
 
+import re
 import uuid
 
 from logbook_cli import records
@@ -7,9 +8,10 @@ from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.models import Field
 
 
-def resolution_text(value):
+def resolution_text(value, *, bound=False):
     text = f"{value['as']}: {value['decision']} — {value['note']}"
-    return text.replace("<", "&lt;").replace(">", "&gt;")
+    text = text.replace("<", "&lt;").replace(">", "&gt;")
+    return text + (f" [task-sha256:{value['task']}]" if bound else "")
 
 
 def valid_resolution(value, task):
@@ -52,16 +54,22 @@ def hydrate(doc):
         if "resolution" not in item:
             continue
         annotations = [a.value for a in task.annotations if a.kind is Field.RESOLUTION]
-        valid = valid_resolution(value, task) and annotations == [
-            resolution_text(value)
-        ]
+        valid = valid_resolution(value, task) and annotations in (
+            [resolution_text(value)],
+            [resolution_text(value, bound=True)],
+        )
         task.resolution = value if valid else None
         task.resolution_error = not valid
 
 
-def require_current(task, item):
-    if task.resolution_error:
-        raise LbError("invalid, conflicting or stale task resolution", EXIT_REFUSED)
+def require_current(task, item, *, allow_stale_resolution=False):
+    if task.resolution_error and not allow_stale_resolution:
+        raise LbError(
+            "invalid, conflicting or stale task resolution (INVALID_RESOLUTION). "
+            "Restore the verified original text or preserve the old line as Historical "
+            "disposition and resolve the current task again.",
+            EXIT_REFUSED,
+        )
     prior = [a.value for a in task.annotations if a.kind is Field.RESUME]
     if prior and "resume" in item:
         raise LbError(
@@ -136,3 +144,78 @@ def migrate_inline(doc, mappings):
             item["history"] = [*item.get("history", []), history]
             records.put(doc, "task", item)
     return "".join(lines)
+
+
+def hydrate_readable(doc, groups):
+    """Recover only a matching original disposition from retained legacy records."""
+    from logbook_cli.task_identity import bindings
+
+    rows = [
+        row["resolution"]
+        for group in groups
+        for row in group.get("task", {}).values()
+        if isinstance(row, dict) and "resolution" in row
+    ]
+    if not rows:
+        return
+    pending = [
+        task
+        for stage in doc.stages
+        for task in stage.tasks
+        if task.resolution_error
+        and len(
+            values := [a.value for a in task.annotations if a.kind is Field.RESOLUTION]
+        )
+        == 1
+        and "[task-sha256:" not in values[0]
+        and any(
+            valid_resolution(value, task) and values == [resolution_text(value)]
+            for value in rows
+        )
+    ]
+    if not pending:
+        return
+    try:
+        known = bindings(doc)
+    except LbError:
+        # Identity diagnostics and write admission retain their own strict checks.
+        return
+    for key, (task, _, _) in known.items():
+        annotations = [a.value for a in task.annotations if a.kind is Field.RESOLUTION]
+        # A Markdown basis is self-contained and must never be overridden by history.
+        if len(annotations) != 1 or "[task-sha256:" in annotations[0]:
+            continue
+        candidates = [
+            group.get("task", {}).get(key, {}).get("resolution")
+            for group in groups
+            if "resolution" in group.get("task", {}).get(key, {})
+        ]
+        if not candidates:
+            continue
+        if not all(valid_resolution(value, task) for value in candidates):
+            continue
+        normalized = [
+            {field: value[field] for field in ("task", "as", "decision", "note")}
+            for value in candidates
+        ]
+        if any(value != normalized[0] for value in normalized):
+            continue
+        value = normalized[0]
+        readable = re.fullmatch(
+            r"(cancelled|human-cancelled|not-applicable): (.+?) — (.+)", annotations[0]
+        )
+        escaped = {
+            field: value[field].replace("<", "&lt;").replace(">", "&gt;")
+            for field in ("decision", "note")
+        }
+        if (
+            annotations == [resolution_text(value)]
+            and readable
+            and (readable[1], readable[2], readable[3])
+            == (value["as"], escaped["decision"], escaped["note"])
+        ):
+            task.resolution = {
+                **value,
+                **escaped,
+            }
+            task.resolution_error = False

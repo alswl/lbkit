@@ -23,7 +23,7 @@ class BriefingTests(unittest.TestCase):
 
     def test_effective_states_and_subsets(self):
         doc = document(
-            "- [!] Paused @example\n- [x] Done\n- [ ] Decide 👱\n- [-] Skip\n    - Resolution: cancelled: choice — reason\n"
+            "- [!] Paused @example\n- [x] Done\n- [ ] Decide 👱\n- [-] Skip\n    - Resolution: cancelled: choice — reason [task-sha256:28d03596d24eeb4eab2d6fe21ca1cb95be7cb1fa6f92933db05e2cc4f4cdfa06]\n"
         )
         counts, _ = briefing_counts(doc)
         self.assertEqual(counts["completion_percent"], 25)
