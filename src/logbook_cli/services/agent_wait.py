@@ -60,6 +60,15 @@ def encoded(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
 
 
+def question_gap(indices):
+    if not indices:
+        return {}
+    return {
+        "capability_gap": wait_state.QUESTION_GAP,
+        "capability_gap_targets": sorted(indices),
+    }
+
+
 def validate(value, *, allow_empty=False):
     if not isinstance(value, dict) or set(value) - {
         "targets",
@@ -234,6 +243,7 @@ async def observe_batch(
     stopping = False
     committing: set[asyncio.Task] = set()
     errors = set()
+    gap_targets = set()
     scopes = {}
 
     async def call(machine, *args):
@@ -287,6 +297,12 @@ async def observe_batch(
                     native = await claude_questions.observe_native(binding, deadline)
                     if native is not None:
                         observation.update(state="blocked", question=native)
+                    if (
+                        observation["state"] == "blocked"
+                        and wait_state.question_identity(observation.get("question")) is None
+                    ):
+                        # A repeated sample can lack identity without emitting an Event.
+                        gap_targets.add(index)
                 contexts[index], events = wait_state.observe(
                     contexts[index], observation, dispatch=dispatch
                 )
@@ -394,6 +410,7 @@ async def observe_batch(
             if t["binding"] not in [e["binding"] for e in events]
         ],
         "next_input": next_input,
+        **question_gap(gap_targets),
     }
     if cleanup_errors:
         result["cleanup_errors"] = cleanup_errors
@@ -556,6 +573,7 @@ def managed_wait(root, log, timeout, token, dry_run, *, stream=False):
     run_path = observation.scope(doc) if getattr(doc, "markdown_authority", False) else None
     new_events = []
     failures = []
+    gap_targets = set()
 
     def start(value):
         previous = value.get("listener", {})
@@ -675,6 +693,7 @@ def managed_wait(root, log, timeout, token, dry_run, *, stream=False):
             )
             if failures:
                 raise failures[0]
+            gap_targets.update(result.value.get("capability_gap_targets", []))
             if (
                 not stream
                 or time.monotonic() >= deadline
@@ -724,6 +743,7 @@ def managed_wait(root, log, timeout, token, dry_run, *, stream=False):
     interruption = None
     with observation.listener_lock(doc, create=True):
         result, value, current = asyncio.run(run_listener())
+    gap = question_gap(gap_targets)
     if stream:
         emit_jsonl(
             {
@@ -736,6 +756,7 @@ def managed_wait(root, log, timeout, token, dry_run, *, stream=False):
                 if result.code
                 else "timeout",
                 "version_token": current,
+                **gap,
             }
         )
     return Result(
@@ -754,6 +775,7 @@ def managed_wait(root, log, timeout, token, dry_run, *, stream=False):
                 if answer["status"] in {"unknown", "submitted"}
             ],
             "version_token": current,
+            **gap,
         },
         code=result.code,
     )

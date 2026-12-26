@@ -4,6 +4,11 @@ import copy
 import hashlib
 import json
 
+QUESTION_GAP = (
+    "The native question ID or revision is unavailable. Consecutive "
+    "questions cannot be distinguished. Inspect and answer in the native UI."
+)
+
 
 def normalized(state):
     if state == "done":
@@ -192,10 +197,7 @@ def observe(context, observation, *, dispatch=None):
         if kind == "needs_input" and observation.get("question") is not None:
             events[-1]["question"] = copy.deepcopy(observation["question"])
         if kind == "needs_input" and question is None:
-            events[-1]["capability_gap"] = (
-                "The native question ID or revision is unavailable. Consecutive "
-                "questions cannot be distinguished. Inspect and answer in the native UI."
-            )
+            events[-1]["capability_gap"] = QUESTION_GAP
         result["reported"] = kind
     result["state"] = state
     result["observed"] = True

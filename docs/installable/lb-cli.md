@@ -1135,9 +1135,13 @@ During continuous blocked observations, a changed reliable native question ID or
 revision produces a new needs_input Event and preserves earlier handling history.
 Repeated samples of the same identity do not notify again. Temporary absence of
 identity does not erase the last known question. Text alone is not question identity.
-If the ID or revision is unavailable, `needs_input` includes a `capability_gap`
-indicating that consecutive questions cannot be distinguished. Inspect and
-answer through the native UI.
+If a blocked sample lacks an ID or revision, consecutive questions cannot be
+distinguished. Inspect and answer through the native UI. A `needs_input` Event
+from such a sample includes a `capability_gap`. Even without an Event, raw and managed
+wait results and the stream's `listener_end` report `capability_gap` and
+`capability_gap_targets` for the invocation. These zero-based indices refer to
+`next_input.targets` in raw mode or the configured targets in managed mode.
+The warning does not create work, advance the cursor or end the wait early.
 
 Managed wait retains the existing persisted cursor format. On restart it recovers
 question identity only from the needs_input Event matching the same binding and
