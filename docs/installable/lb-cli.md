@@ -812,6 +812,12 @@ Duplicate or existing replacement text, human/completed/skipped originals, human
 
 Legacy sidecar dispositions retain their existing validation against the saved task digest and readable annotation. Existing self-contained JSON dispositions remain readable. A unified readable disposition without a saved Markdown basis cannot establish its original scope from current text or from a projection. Preserve its decision, reason, Task ID and execution history. A verified legacy record remains compatible during migration and when retained under `legacy_history` or `legacy_metadata` in a unified Run. It supplies the original basis only when its saved digest matches current task text and its disposition, decision and reason uniquely match the readable line. Conflicting retained records confer no closure. This compatibility check never changes Markdown or historical records. A current projection alone is insufficient evidence. An operator may explicitly adopt the verified original digest in Markdown to make the disposition self-contained. Do not calculate a historical basis from newly edited text. If original scope is unavailable, or the task has changed, rename the old child field to `Historical disposition:` and run `task resolve` on the current unresolved `[-]` task with a fresh decision and reason, then run `log sync-state`. This also provides recovery for a stale cancellation. Restoring verified original task text preserves a matching existing disposition. A mere `--as` option does not prove a human decision occurred.
 
+The first space-delimited em dash separates the decision source from the reason.
+Both fields require nonblank text. A unified Run rejects a decision source
+that would shift this boundary, including a `--decision` or cancellation
+`--basis` containing ` — ` or ending in ` —`. The reason may contain further
+em dashes. The prefix `[task-sha256:` is reserved for the single trailing basis.
+
 Stages whose items are all accepted or explicitly dispositioned derive ✅. Context exposes each task's resolution; task queries retain the distinction between unresolved skips and dispositioned items. Summaries say “已收口（含取消/不适用项）” rather than claiming successful acceptance. All-skipped stages can close only with valid dispositions for every item. Existing unresolved skips retain their old non-pass behavior.
 
 `link add LOG --stage STAGE --link '[label](target)' --expect-version TOKEN` appends one Markdown link as a list item to the stage's `相关链接：` (`Related links:`) block, creating the block right before `待办：` when the stage has none; an identical existing line is refused. `link rewrite LOG --from PREFIX --to PREFIX --expect-version TOKEN` replaces the prefix in every visible link target (code fences and comments untouched) and returns the `rewritten` list; it refuses the whole write when any rewritten target does not exist (`file://`, `~` and relative targets are resolved for this). That existence check covers only the links it rewrites: `log check` still reports links outside the root as `LOCAL_LINK_UNVERIFIED` without probing them.
@@ -1040,13 +1046,17 @@ resume without a recorded prior state requires `--to pending|active`.
 Completion requires no Run, submission or fabricated start event. Human tasks
 remain protected. These actions preserve history and derive current state from
 Markdown plus validated disposition records, without a duplicate current status.
-Resume reads the prior state from the task record in `lb/`. Blocker remains in
+Resume reads the prior state from the Markdown Resume child in a unified Run
+or the task record in `lb/` for a legacy layout. Blocker remains in
 Markdown. Current Task dependencies come from the Run's authoritative graph.
 Cancellation and reopen preserve readable reasons and
 structured historical evidence. See [document and Task authority](document-state.md#read-and-edit).
 
-`task migrate LOG --expect-version TOKEN --dry-run --json` previews supported
-legacy mappings and inline Resolution/Resume conversion; omit `--dry-run` to apply with the same token. Consistent
+In legacy layouts, `task migrate LOG --expect-version TOKEN --dry-run --json`
+previews supported mappings and inline Resolution/Resume conversion. Omit
+`--dry-run` to apply with the same token. In unified Runs, omit the document
+token. Migration validates and preserves the authoritative Markdown Resolution
+and Resume annotations in place. Consistent
 accepted/submitted become Markdown-derived done/active, with prior evidence
 retained. Conflicts, ambiguous skipped states and unsupported ownership/parent
 mappings refuse apply; resolve those explicitly before retrying. Reads do not

@@ -133,17 +133,22 @@ The [operations contract](lifecycle-operations.md) defines the compact CLI-gener
 
 ## Machine metadata
 
-Keep only a short stable task ID as an indented `<!-- lb-task task-example -->`
-line. Store machine records in the consumer-owned `lb/<name>.md.json` under
-[document state](document-state.md). Keep human criteria and decisions readable;
-never place JSON task, dispatch or agent dumps in Markdown.
+Reserve indented Task metadata comments for a short stable ID such as
+`<!-- lb-task task-example -->`. A unified Run also keeps one original
+task-text digest at the end of each readable Resolution child as described in
+[Status and Links](#status-and-links). Store machine records under the
+consumer-owned `lb/` directory as defined in [document state](document-state.md).
+Keep human criteria and decisions readable and never place JSON task, dispatch
+or agent dumps in Markdown.
 
 
 ## Canonical Task state
 
-`[!]` means pause and stays visible but unscheduled. The task record in `lb/` stores the prior state consumed by resume;
-without it the caller must explicitly choose a destination. Legacy
-`- Resume: pending|active` requires explicit `task migrate` before transition. A nonempty
+`[!]` means pause and stays visible but unscheduled. In a unified Run,
+`- Resume: pending|active` records the prior state in Markdown. Legacy sidecar
+layouts store it in `lb/` and require explicit `task migrate` for an inline
+Resume before transition. Without a prior state the caller must explicitly
+choose a destination. A nonempty
 `- Blocker: reason` on `[ ]` or `[/]` means blocked without losing that underlying
 marker. Pause retains the blocker; resume does not resolve it. Unknown checkbox
 markers stay visible with diagnostics and are never selected as next work.

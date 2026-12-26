@@ -7,6 +7,7 @@ import hashlib
 from logbook_cli import records, state, unified
 from logbook_cli.document import EXIT_REFUSED, LbError, parse_text, root_path, safe_path
 from logbook_cli.models import Field
+from logbook_cli.task_records import parse_readable_resolution
 
 
 def source_digest(data):
@@ -30,22 +31,16 @@ def markdown_document(data, path, root, *, resolution_records=()):
                 a.value for a in task.annotations if a.kind is Field.RESOLUTION
             ]
             if resolutions and task.resolution is None:
-                match = re.fullmatch(
-                    r"(cancelled|human-cancelled|not-applicable): (.+?) — (.+) \[task-sha256:([0-9a-f]{64})\]",
-                    resolutions[0],
-                )
+                record = parse_readable_resolution(resolutions[0])
                 if (
-                    len(resolutions) != 1 or not match
-                    or task.state != "-" or match[4] != task.identity
+                    len(resolutions) != 1
+                    or not record
+                    or task.state != "-"
+                    or record["task"] != task.identity
                 ):
                     task.resolution_error = True
                 else:
-                    task.resolution = {
-                        "task": match[4],
-                        "as": match[1],
-                        "decision": match[2],
-                        "note": match[3],
-                    }
+                    task.resolution = record
                     task.resolution_error = False
     if resolution_records:
         from logbook_cli.task_records import hydrate_readable

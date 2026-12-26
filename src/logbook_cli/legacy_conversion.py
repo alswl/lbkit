@@ -25,7 +25,7 @@ from logbook_cli.services.transport import (
     legacy_binding_digest,
     legacy_digest,
 )
-from logbook_cli.task_records import hydrate, valid_resolution
+from logbook_cli.task_records import hydrate, readable_resolution, valid_resolution
 
 
 def refuse(message):
@@ -79,14 +79,7 @@ def validate_task_resolution(key, old, current, value):
         refuse(f"invalid or stale legacy Resolution: {key}")
     if not any(a.kind is Field.RESOLUTION for a in current.annotations):
         refuse(f"legacy Resolution is missing from Markdown: {key}")
-    expected = {
-        "task": value["task"],
-        "as": value["as"],
-        **{
-            field: value[field].replace("<", "&lt;").replace(">", "&gt;")
-            for field in ("decision", "note")
-        },
-    }
+    expected = readable_resolution(value)
     if current.resolution_error or current.resolution != expected:
         refuse(f"legacy Resolution differs from Markdown: {key}")
 

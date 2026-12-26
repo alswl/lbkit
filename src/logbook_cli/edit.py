@@ -342,6 +342,7 @@ def resolve_task(
         "decision": decision,
         "note": note,
     }
+    annotation = resolution_text(record, bound=doc.markdown_authority)
     records.put(doc, "task", {"id": task_id, "resolution": record})
     last = task_content_end(doc, task)
     at = doc.offsets[last] + len(doc.lines[last])
@@ -352,7 +353,7 @@ def resolve_task(
         + separator
         + "    - "
         + prefix(Field.RESOLUTION, doc.locale)
-        + resolution_text(record, bound=doc.markdown_authority)
+        + annotation
         + newline
         + (f"    <!-- lb-task {task_id} -->" + newline if existing is None else "")
         + doc.text[at:]

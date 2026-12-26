@@ -477,7 +477,10 @@ same lock and recheck workflow provenance before any continuation.
 ### Disposition basis adoption
 
 New unified Markdown dispositions include their original task-text digest in
-the readable Resolution line. Retained verified legacy records supply compatible
+the readable Resolution line. Keep the first spaced em dash as the separator
+between decision source and reason, and reserve `[task-sha256:` for the
+single trailing digest. Task migration leaves unified Resolution and Resume
+annotations in Markdown. Retained verified legacy records supply compatible
 bases for unchanged older dispositions without rewriting them. Align write-capable
 launchers before adoption. Older readers may interpret the basis as reason text
 and fail to enforce applicability. Retain legacy records and verify their original

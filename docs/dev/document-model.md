@@ -5,7 +5,10 @@
 Use the Logbook as the single human-facing view of Tasks. Keep Task descriptions,
 acceptance criteria, progress, and explanations readable in Markdown. The CLI
 can consume Markdown where the document contract defines a stable, validated
-format. Keep machine-only metadata out of Task text.
+format. Keep machine-only metadata out of the Task's first line. In a unified
+Run, the readable Resolution child carries one `[task-sha256:HEX]` suffix.
+This binds the decision to its original Task text even after a projection
+rebuild. The short Task ID continues to identify the Task across edits.
 
 Extend the Task model with established concepts such as Assignee and Dependency.
 Represent a dependency on work with a Task-to-Task relationship. Record the result

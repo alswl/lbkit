@@ -4,14 +4,54 @@ import re
 import uuid
 
 from logbook_cli import records
-from logbook_cli.document import EXIT_REFUSED, LbError
+from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError
 from logbook_cli.models import Field
+
+_BASIS_PREFIX = "[task-sha256:"
+_DISPOSITIONS = {"cancelled", "human-cancelled", "not-applicable"}
+
+
+def readable_resolution(value):
+    """Project a structured decision to the fields visible in Markdown."""
+    return {
+        "task": value["task"],
+        "as": value["as"],
+        **{
+            field: value[field].replace("<", "&lt;").replace(">", "&gt;")
+            for field in ("decision", "note")
+        },
+    }
+
+
+def parse_readable_resolution(text, *, legacy_basis=None):
+    """Only a verified legacy record may supply a missing Markdown basis."""
+    basis = legacy_basis
+    if basis is None:
+        text, _, suffix = text.rpartition(" " + _BASIS_PREFIX)
+        if not re.fullmatch(r"[0-9a-f]{64}\]", suffix):
+            return None
+        basis = suffix[:-1]
+    if _BASIS_PREFIX in text:
+        return None
+    disposition, _, fields = text.partition(": ")
+    decision, _, note = fields.partition(" — ")
+    if disposition not in _DISPOSITIONS or not decision.strip() or not note.strip():
+        return None
+    return {"task": basis, "as": disposition, "decision": decision, "note": note}
 
 
 def resolution_text(value, *, bound=False):
-    text = f"{value['as']}: {value['decision']} — {value['note']}"
-    text = text.replace("<", "&lt;").replace(">", "&gt;")
-    return text + (f" [task-sha256:{value['task']}]" if bound else "")
+    fields = readable_resolution(value)
+    text = f"{fields['as']}: {fields['decision']} — {fields['note']}"
+    if bound:
+        text += f" {_BASIS_PREFIX}{fields['task']}]"
+        if parse_readable_resolution(text) != fields:
+            raise LbError(
+                "ambiguous Resolution: avoid the ' — ' separator in the decision "
+                "and the reserved [task-sha256: marker in either field",
+                EXIT_USAGE,
+            )
+    return text
 
 
 def valid_resolution(value, task):
@@ -24,7 +64,7 @@ def valid_resolution(value, task):
         )
         and value.get("task") == task.identity
         and isinstance(value.get("as"), str)
-        and value.get("as") in {"cancelled", "human-cancelled", "not-applicable"}
+        and value.get("as") in _DISPOSITIONS
         and all(
             isinstance(value.get(k), str)
             and value[k].strip()
@@ -54,9 +94,14 @@ def hydrate(doc):
         if "resolution" not in item:
             continue
         annotations = [a.value for a in task.annotations if a.kind is Field.RESOLUTION]
-        valid = valid_resolution(value, task) and annotations in (
-            [resolution_text(value)],
-            [resolution_text(value, bound=True)],
+        valid = (
+            valid_resolution(value, task)
+            and len(annotations) == 1
+            and (
+                annotations[0] == resolution_text(value)
+                or parse_readable_resolution(annotations[0])
+                == readable_resolution(value)
+            )
         )
         task.resolution = value if valid else None
         task.resolution_error = not valid
@@ -100,6 +145,9 @@ def migrate_inline(doc, mappings):
         for task in stage.tasks:
             item = dict(known.get(task.line, {}))
             require_current(task, item)
+            if doc.markdown_authority:
+                # Resolution and Resume already live in their authoritative document.
+                continue
             legacy = [
                 a
                 for a in task.annotations
@@ -167,7 +215,7 @@ def hydrate_readable(doc, groups):
             values := [a.value for a in task.annotations if a.kind is Field.RESOLUTION]
         )
         == 1
-        and "[task-sha256:" not in values[0]
+        and _BASIS_PREFIX not in values[0]
         and any(
             valid_resolution(value, task) and values == [resolution_text(value)]
             for value in rows
@@ -183,7 +231,7 @@ def hydrate_readable(doc, groups):
     for key, (task, _, _) in known.items():
         annotations = [a.value for a in task.annotations if a.kind is Field.RESOLUTION]
         # A Markdown basis is self-contained and must never be overridden by history.
-        if len(annotations) != 1 or "[task-sha256:" in annotations[0]:
+        if len(annotations) != 1 or _BASIS_PREFIX in annotations[0]:
             continue
         candidates = [
             group.get("task", {}).get(key, {}).get("resolution")
@@ -200,22 +248,10 @@ def hydrate_readable(doc, groups):
         ]
         if any(value != normalized[0] for value in normalized):
             continue
-        value = normalized[0]
-        readable = re.fullmatch(
-            r"(cancelled|human-cancelled|not-applicable): (.+?) — (.+)", annotations[0]
-        )
-        escaped = {
-            field: value[field].replace("<", "&lt;").replace(">", "&gt;")
-            for field in ("decision", "note")
-        }
+        expected = readable_resolution(normalized[0])
         if (
-            annotations == [resolution_text(value)]
-            and readable
-            and (readable[1], readable[2], readable[3])
-            == (value["as"], escaped["decision"], escaped["note"])
+            parse_readable_resolution(annotations[0], legacy_basis=expected["task"])
+            == expected
         ):
-            task.resolution = {
-                **value,
-                **escaped,
-            }
+            task.resolution = expected
             task.resolution_error = False

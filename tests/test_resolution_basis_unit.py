@@ -53,6 +53,78 @@ class ResolutionBasisTests(unittest.TestCase):
             self.parse(body.replace("[-] A", "[-] B")).stages[0].tasks[0].settled
         )
 
+    def test_malformed_or_duplicate_bases_and_blank_fields_cannot_settle(self):
+        doc = self.parse("# Work\n## Stage 1\n- [-] A\n    <!-- lb-task stable -->\n")
+        basis = f"[task-sha256:{doc.stages[0].tasks[0].identity}]"
+        stale = f"[task-sha256:{'0' * 64}]"
+        for text in (
+            f"owner — reason {stale} {basis}",
+            f"owner — reason {basis} {basis}",
+            f"owner [task-sha256:bad] — reason {basis}",
+            f"   — reason {basis}",
+            f"owner —    {basis}",
+        ):
+            with self.subTest(text=text):
+                body = doc.text + f"    - Resolution: human-cancelled: {text}\n"
+                task = self.parse(body).stages[0].tasks[0]
+                self.assertFalse(task.settled)
+                self.assertTrue(task.resolution_error)
+                with self.assertRaisesRegex(LbError, "INVALID_RESOLUTION"):
+                    project_document(body.encode(), doc.path, doc.root)
+
+    def test_writers_preserve_field_boundaries_or_refuse_ambiguous_text(self):
+        doc = self.parse("# Work\n## Stage 1\n- [-] A\n    <!-- lb-task stable -->\n")
+        task = doc.stages[0].tasks[0]
+        for decision, note in (
+            ("owner — lead", "reason"),
+            ("owner —", "reason"),
+            ("owner", "reason [task-sha256:bad]"),
+        ):
+            with (
+                self.subTest(decision=decision, note=note),
+                patch("logbook_cli.records.put") as put,
+            ):
+                with self.assertRaisesRegex(LbError, "Resolution"):
+                    resolve_task(doc, task, "not-applicable", decision, note)
+                put.assert_not_called()
+        changed = resolve_task(doc, task, "not-applicable", "owner", "reason — detail")
+        record = self.parse(changed).stages[0].tasks[0].resolution
+        self.assertEqual(
+            (record["decision"], record["note"]), ("owner", "reason — detail")
+        )
+
+    def test_cancel_rejects_ambiguous_decision_before_saving(self):
+        from logbook_cli.services.task_lifecycle import semantic_transition
+
+        doc = self.parse("# Work\n## Stage 1\n- [ ] A\n    <!-- lb-task stable -->\n")
+        with (
+            patch("logbook_cli.services.task_lifecycle.writable", return_value=doc),
+            patch("logbook_cli.services.task_lifecycle.save") as save,
+            self.assertRaisesRegex(LbError, "Resolution"),
+        ):
+            semantic_transition(
+                "/example", "work.md", "stable", "cancel", "owner — lead", None, False
+            )
+        save.assert_not_called()
+
+    def test_migration_validates_and_preserves_unified_annotations(self):
+        from logbook_cli.task_records import migrate_inline
+
+        doc = self.parse("# Work\n## Stage 1\n- [-] A\n    <!-- lb-task stable -->\n")
+        text = resolve_task(
+            doc, doc.stages[0].tasks[0], "human-cancelled", "owner", "reason"
+        )
+        text += "- [!] B\n    <!-- lb-task paused -->\n    - Resume: pending\n"
+        mappings = []
+        with patch("logbook_cli.records.put") as put:
+            self.assertEqual(migrate_inline(self.parse(text), mappings), text)
+            self.assertEqual(mappings, [])
+            with self.assertRaisesRegex(LbError, "INVALID_RESOLUTION"):
+                migrate_inline(self.parse(text.replace("[-] A", "[-] C")), mappings)
+            with self.assertRaisesRegex(LbError, "Resume"):
+                migrate_inline(self.parse(text.replace("pending", "unknown")), mappings)
+            put.assert_not_called()
+
     def test_unbound_old_readable_resolution_never_infers_original_text(self):
         task = (
             self.parse(
