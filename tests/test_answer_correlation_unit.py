@@ -58,6 +58,15 @@ class AnswerCorrelationTests(unittest.TestCase):
                     self.intent(state, "q2", create)
                 self.assertEqual(state, before)
 
+    def test_legacy_conflicting_replay_refuses_preview_and_creation(self):
+        for create in (False, True):
+            with self.subTest(create=create):
+                state = self.legacy()
+                before = copy.deepcopy(state)
+                with self.assertRaisesRegex(LbError, "different native question"):
+                    self.intent(state, "q2", create)
+                self.assertEqual(state, before)
+
     def test_legacy_conflicting_confirmation_preserves_event_and_answer(self):
         for status in ("unknown", "submitted"):
             with self.subTest(status=status):

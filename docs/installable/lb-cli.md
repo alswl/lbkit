@@ -1215,8 +1215,9 @@ matching question_id when present, and nonempty evidence. Supplied receipts rema
 caller-attributed; a native probe remains adapter-attributed. not_submitted additionally
 requires affirmative non_submission evidence and, for external execution,
 executor_terminated=true. Idle, timeout and lock possession are not evidence of
-non-submission. Confirmed receipt and Event resolution commit together. Same operation
-is replay before live question checks; a new ID cannot bypass uncertain delivery.
+non-submission. Confirmed receipt and Event resolution commit together. Replaying
+the same operation checks the saved Event's question ID even for older intents.
+A valid replay skips live question checks. A new ID cannot bypass uncertain delivery.
 
 State is private consumer runtime data at `project/lb/observations/<document-id>.json`.
 The cooperating single-location transaction uses safe no-follow directory descriptors,
