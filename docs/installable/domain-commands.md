@@ -122,17 +122,50 @@ Inspection and control are separate calls, not a transactional runtime compare-a
 
 `skill check NAME --command EXECUTABLE` only checks executable discovery. It reports
 authentication and full readiness as unknown. It never executes configured shell code.
-Definitions come only from the selected repository. Usage JSON requires `id`, `task_id`,
-`skill`, `state`, `outcome`, `basis`, `at` (ISO timestamp). States are declared, invoked,
-observed; only observed permits effective/ineffective/failed, otherwise use unknown.
+Definitions come only from the selected `--root`, using the same lookup as
+`skill show`. A project-root selection never scans its ancestors. A host-root
+selection does not substitute a same-named definition in a nested project.
+Usage JSON requires `id`, `task_id`, `skill`, `state`, `outcome`, `basis` and `at`
+(an ISO timestamp). States distinguish declared plans, explicit not-used,
+invoked calls and observed outcomes. Only observed permits effective, ineffective
+or failed outcomes. Use unknown when effectiveness is unverified.
+
 `skill record-usage LOG --thinking THINKING --input-file FILE --expect-version TOKEN`
-takes one object with exactly those fields, not an array or wrapper. For multiple
-supplied returns, prepare one input per record inside the approved root, preview
-and save each with the Thinking token, then read back `skill usage`. Extract tokens
-from JSON programmatically; use the successful write token for the next record.
-The command pins the definition digest at the first record. Later definition edits do not rewrite
-past adoption evidence. Captain aligns returned usage in lb-update; lb-retro consolidates
-it on the host main branch without manufacturing project tasks.
+takes one object with exactly those seven fields. Prepare each supplied return
+inside the approved root, preview and save with the current Thinking token,
+then read back `skill usage`. Extract tokens from JSON programmatically and use
+the successful write token for the next record. Captain aligns returns in
+lb-update. lb-retro reads and consolidates them without modifying project usage.
+
+Unified Runs store an optional `skill_usage` stream keyed by project-relative
+Thinking path and return ID. Each saved log uses the Run identity log_path
+regardless of the caller's root. The first native record pins the actual
+`definition_path` relative to the selected root and `definition_digest` returned
+by definition lookup. Later updates and retries retain both without resolving
+a replacement definition. Old records without a saved path keep that source
+unknown. Legacy layouts retain their existing fields and protected writer.
+
+Writes lock and reread the Run, validate the binding, Task and Thinking token,
+and return a refreshed token. Preview shows only the selected usage stream and
+does not publish. Identical retries do not duplicate records. Declarations may
+advance to calls and then evidenced outcomes. Explicit non-use cannot become a
+call under the same ID, and calls cannot become non-use. An observed explicit
+result cannot be overwritten. Conflicting same-state retries cannot replace
+attribution or evidence. Use a distinct return ID referencing the original in
+basis for corrections or supplemental evidence. Retained legacy entries are
+read-only and conflicting copies refuse. Sync preserves the stream and history.
+
+Older strict readers reject this optional Run field. Align all readers and
+writers before the first usage write. No format version changes or implicit
+migrations occur.
+
+Attribution is caller-reported and is not authenticated by the CLI. Keep actual
+executor, invocation, definition source and verification references in `basis`.
+A declaration or submitted dispatch does not prove invocation. A call without
+verified effect remains unknown. Empty records mean unknown coverage, never 0%
+adoption. Report missing returns and missing evidence separately. Backfill only
+authorized evidence through `skill record-usage`, then read back `skill usage`.
+Never scan private history automatically or invent historical calls.
 
 ## Workflow and delivery
 

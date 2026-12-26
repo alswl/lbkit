@@ -33,6 +33,25 @@ def digest(value):
     return hashlib.sha256(encode(value)).hexdigest()
 
 
+def validate_usage_stream(value):
+    identity = value["identity"]
+    usage = value.get("skill_usage", {})
+    if (not isinstance(usage, dict) or set(usage) - (
+            set(identity["document_paths"]) - {identity["log_path"]})):
+        raise ValueError("invalid skill usage document associations")
+    from logbook_cli.services.skill_capabilities import check_saved_usage
+
+    for rows in usage.values():
+        if not isinstance(rows, dict):
+            raise ValueError("invalid skill usage records")
+        for key, row in rows.items():
+            if (not isinstance(row, dict) or row.get("id") != key
+                    or row.get("log") != identity["log_path"]
+                    or not re.fullmatch(r"[0-9a-f]{64}", row.get("definition_digest", ""))):
+                raise ValueError("invalid skill usage identity")
+            check_saved_usage(row)
+
+
 def read(path, root=None):
     if path.is_symlink():
         raise LbError("unsafe unified state symlink", EXIT_REFUSED)
@@ -45,7 +64,7 @@ def read(path, root=None):
             or set(value)
             - {
                 "legacy_migration", "legacy_history", "preflight",
-                "dependency_source", "run_events",
+                "dependency_source", "run_events", "skill_usage",
             }
             != {"format", "identity", "documents", "execution", "monitoring"}
             or value["format"] != FORMAT
@@ -225,6 +244,7 @@ def read(path, root=None):
                 or digest(history) != migration.get("history_sha256")
             ):
                 raise ValueError("invalid retained legacy history")
+        validate_usage_stream(value)
         streams = value.get("run_events", {})
         if not isinstance(streams, dict) or set(streams) - (
             set(identity["document_paths"]) - {identity["log_path"]}

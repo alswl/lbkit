@@ -1,18 +1,21 @@
 """Skill definitions, local readiness and attributed usage are separate facts."""
 
+import difflib
 import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from logbook_cli import records, state, task_identity
+from logbook_cli import records, state, task_identity, unified
 from logbook_cli.document import (
     EXIT_REFUSED,
     EXIT_USAGE,
     LbError,
+    require_version_token,
     root_path,
     safe_path,
     workdirs,
@@ -219,23 +222,54 @@ def readiness(root, name, commands):
     )
 
 
+def usage_log(doc):
+    return (state.section(doc.path, doc.root) if doc.markdown_authority
+            else doc.path.relative_to(doc.root).as_posix())
+
+
+def usage_rows(doc, target):
+    if not doc.markdown_authority:
+        return [r for _, r in records.read(target, "skill-usage", retained=True)]
+    _, run = unified.locate(doc.root, doc.path, required=True)
+    key = unified.companion_key(doc.root, doc.path, target.path, run["identity"], str(target.path))
+    rows = {}
+    for groups in (target.legacy_history, target.legacy_metadata):
+        for identity, row in groups.get("skill-usage", {}).items():
+            if not isinstance(row, dict) or row.get("id") != identity:
+                raise LbError("invalid saved usage identity", EXIT_REFUSED)
+            if identity in rows and rows[identity] != row:
+                raise LbError("conflicting retained usage ID", EXIT_REFUSED)
+            rows[identity] = row
+    for identity, row in run.get("skill_usage", {}).get(key, {}).items():
+        check_saved_usage(row)
+        if row["id"] != identity:
+            raise LbError("invalid saved usage identity", EXIT_REFUSED)
+        if identity in rows and rows[identity] != row:
+            raise LbError("usage conflicts with retained history", EXIT_REFUSED)
+        rows[identity] = row
+    return list(rows.values())
+
+
 def usage(root, log, thinking):
     doc, target = dispatches.documents(root, log, thinking)
     rows = [
         r
-        for _, r in records.read(target, "skill-usage", retained=True)
-        if r.get("log") == str(doc.path.relative_to(doc.root))
+        for r in usage_rows(doc, target)
+        if r.get("log") == usage_log(doc)
     ]
     return Result(
         {
             "usage": rows,
+            "adoption": "unknown",
+            "gaps": "Saved returns alone cannot establish complete coverage. Missing calls and evidence remain unknown.",
+            "backfill": "Record each authorized return with its evidence using skill record-usage and the current Thinking token. Then read back skill usage.",
             "version_token": target.token,
             "coverage": "attributed saved returns; declarations are not invocations and invocations are not effective adoption",
         }
     )
 
 
-def validate_usage_payload(data):
+def validate_usage_payload(data, *, persisted=False):
     keys = {"id", "task_id", "skill", "state", "outcome", "basis", "at"}
     if not isinstance(data, dict) or set(data) != keys:
         raise ValueError(
@@ -246,18 +280,68 @@ def validate_usage_payload(data):
         )
     for key in keys:
         records.single_line(data[key], key)
-    records.observed(data["at"])
-    if data["state"] not in {"declared", "invoked", "observed"}:
-        raise ValueError("usage state must be declared, invoked or observed")
+    if persisted:
+        if datetime.fromisoformat(data["at"].replace("Z", "+00:00")).utcoffset() is None:
+            raise ValueError("usage time must be timezone-qualified")
+    else:
+        records.observed(data["at"])
+    if data["state"] not in {"declared", "not-used", "invoked", "observed"}:
+        raise ValueError("usage state must be declared, not-used, invoked or observed")
     if data["outcome"] not in {"unknown", "effective", "ineffective", "failed"}:
         raise ValueError("invalid usage outcome")
     if data["state"] != "observed" and data["outcome"] != "unknown":
         raise ValueError("only an observed return can claim an outcome")
 
 
+def check_saved_usage(row):
+    try:
+        if not isinstance(row, dict):
+            raise ValueError("usage record must be an object")
+        validate_usage_payload({k: v for k, v in row.items()
+                                if k not in {"log", "definition_digest", "definition_path"}},
+                               persisted=True)
+        records.single_line(row.get("log"), "log")
+        if not isinstance(row.get("definition_digest"), str) or not re.fullmatch(
+                r"[0-9a-f]{64}", row["definition_digest"]):
+            raise ValueError("invalid saved definition digest")
+        if "definition_path" in row:
+            path = row["definition_path"]
+            if (not isinstance(path, str) or not path or PurePosixPath(path).is_absolute()
+                    or ".." in PurePosixPath(path).parts
+                    or PurePosixPath(path).as_posix() != path):
+                raise ValueError("invalid saved definition path")
+    except (ValueError, TypeError, LbError) as exc:
+        raise LbError(f"invalid saved usage: {exc}", EXIT_REFUSED) from exc
+
+
+def check_usage_progress(old, data):
+    if any(old[k] != data[k] for k in ("task_id", "skill")):
+        raise LbError("usage identity cannot be rebound", EXIT_REFUSED)
+    before, after = old["state"], data["state"]
+    if (before == "not-used" and after != before) or (
+            after == "not-used" and before in {"invoked", "observed"}):
+        raise LbError("usage contradicts an existing invocation or non-use", EXIT_REFUSED)
+    order = {"declared": 0, "not-used": 1, "invoked": 1, "observed": 2}
+    if order[after] < order[before]:
+        raise LbError("usage cannot regress to a declaration", EXIT_REFUSED)
+    if before == "observed" and old["outcome"] != "unknown":
+        if any(old[k] != data[k] for k in data):
+            raise LbError("verified usage conclusion is immutable. Use a new return ID.", EXIT_REFUSED)
+    elif before == after and old["outcome"] == data["outcome"]:
+        if any(old[k] != data[k] for k in data):
+            raise LbError("conflicting usage retry. Use a new return ID.", EXIT_REFUSED)
+
+
 def record_usage(root, log, thinking, input_file, token, dry_run):
+    doc, _ = dispatches.documents(root, log, thinking)
+    with unified.writer(doc.root, doc.path, dry_run):
+        return _record_usage(root, log, thinking, input_file, token, dry_run)
+
+
+def _record_usage(root, log, thinking, input_file, token, dry_run):
     doc, target = dispatches.documents(root, log, thinking)
     dispatches.guard(doc, target, token, False)
+    require_version_token(target, token)
     try:
         data = json.loads(safe_path(doc.root, input_file, field="--input-file").read_text())
         validate_usage_payload(data)
@@ -265,27 +349,58 @@ def record_usage(root, log, thinking, input_file, token, dry_run):
         raise LbError(str(exc), EXIT_USAGE) from exc
     task_identity.lookup(doc, data["task_id"])
     prior = [
-        r for _, r in records.read(target, "skill-usage") if r.get("id") == data["id"]
+        r for r in usage_rows(doc, target) if r.get("id") == data["id"]
     ]
     if len(prior) > 1:
         raise LbError("duplicate usage ID", EXIT_REFUSED)
     if prior:
         old = prior[0]
-        if any(old[k] != data[k] for k in ("task_id", "skill")) or old["log"] != str(
-            doc.path.relative_to(doc.root)
-        ):
+        check_saved_usage(old)
+        if old["log"] != usage_log(doc):
             raise LbError("usage identity cannot be rebound", EXIT_REFUSED)
-        order = {"declared": 0, "invoked": 1, "observed": 2}
-        if order[data["state"]] < order[old["state"]]:
-            raise LbError("usage cannot regress to a declaration", EXIT_REFUSED)
+        check_usage_progress(old, data)
         digest = old["definition_digest"]
+        source = old.get("definition_path")
     else:
-        digest = definition(root, data["skill"])["definition_digest"]
+        item = definition(root, data["skill"])
+        digest = item["definition_digest"]
+        source = item["path"] if doc.markdown_authority else None
     value = {
         **data,
-        "log": str(doc.path.relative_to(doc.root)),
+        "log": usage_log(doc),
         "definition_digest": digest,
     }
+    if source is not None:
+        value["definition_path"] = source
+    if doc.markdown_authority:
+        from logbook_cli.repository import event_context
+
+        path, run = unified.locate(doc.root, doc.path, required=True)
+        key = unified.companion_key(doc.root, doc.path, target.path, run["identity"], thinking)
+        replay = bool(prior and prior[0] == value)
+        result = dict(usage=value, changed=not replay, replay=replay,
+                      dry_run=dry_run, version_token=target.token)
+        retained = any(data["id"] in groups.get("skill-usage", {})
+                       for groups in (target.legacy_history, target.legacy_metadata))
+        if retained and not replay:
+            raise LbError("retained usage history is read-only. Use a new return ID.", EXIT_REFUSED)
+        previous = run.get("skill_usage", {}).get(key, {})
+        before = unified.encode(previous)
+        if not replay:
+            run.setdefault("skill_usage", {}).setdefault(key, {})[data["id"]] = value
+        unified.validate_usage_stream(run)
+        if dry_run:
+            result["diff"] = "".join(difflib.unified_diff(
+                before.decode().splitlines(True),
+                unified.encode(run.get("skill_usage", {}).get(key, {})).decode().splitlines(True),
+                fromfile=f"skill_usage/{key}", tofile=f"skill_usage/{key}"))
+        elif not replay:
+            if (state.read_regular(doc.root, doc.path) != doc.data
+                    or state.read_regular(doc.root, target.path) != target.data):
+                raise LbError("document changed during usage recording. Reread before retrying.", EXIT_REFUSED)
+            unified.publish_run(doc.root, path, run, requires_dependencies=False)
+            result["version_token"] = state.token(target.data, event_context(run, key))
+        return Result(result)
     return save(target, records.put(target, "skill-usage", value), dry_run, usage=value)
 
 

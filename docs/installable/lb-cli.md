@@ -889,6 +889,20 @@ pause, resume, launch or hand execution to an Agent, and they never require
 renewed human approval. Every fact is **caller-reported**: the CLI validates
 structure and references, not truth. `runtime_transfer_verified` is always false.
 
+### Skill usage facts
+
+`skill usage LOG --thinking THINKING --json` reads the protected native usage
+stream and retained historical returns through the verified Thinking binding.
+`skill record-usage` uses the current Thinking `--expect-version` in both layouts,
+including previews. It locks and reloads the Run before validating the write,
+returns the refreshed token after publication, and previews only this Thinking's
+usage stream. Host-root and project-root selection use the same project-relative
+Run identity. Retained entries are immutable. Conflicting same-ID writes refuse.
+See [document state](document-state.md) for storage and compatibility and the
+[domain command contract](domain-commands.md) for seven-field inputs, attribution,
+unknown evidence and authorized backfill. lb-retro reads and reports these facts.
+The project Captain owns any authorized backfill through lb-update.
+
 ### Target-file tokens and a minimal recording workflow
 
 Run from the coordination root and keep input files inside it; `/tmp` inputs are
@@ -898,6 +912,7 @@ refused. Extract tokens from context JSON programmatically.
 | --- | --- | --- |
 | `log execution record LOG` | `log execution context LOG --json`: `version_token` | Execution JSON |
 | `dispatch create LOG --thinking THINKING` / `agent bind` | `log context THINKING --no-link-content --json`: `version_token` | Thinking and its `lb/` state section |
+| `skill record-usage LOG --thinking THINKING` | Current Thinking `version_token` from `skill usage LOG --thinking THINKING --json` | Bound Thinking Markdown and independent Run metric/usage streams, required in both layouts |
 | `agent send LOG --thinking THINKING` | Thinking token plus execution token as `--expect-execution-version` | Thinking precondition and execution journal |
 | `log sync LOG` / `task note LOG` | `log context LOG --no-link-content --json`: `version_token` | Logbook Markdown and its `lb/` state section |
 
