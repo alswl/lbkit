@@ -346,7 +346,10 @@ def parse_text(
     if source is not None and source.markdown_authority:
         from logbook_cli.repository import markdown_document
 
-        candidate = markdown_document(data, path, root)
+        candidate = markdown_document(
+            data, path, root,
+            resolution_records=(source.legacy_history, source.legacy_metadata),
+        )
         candidate.legacy_history = source.legacy_history
         candidate.legacy_metadata = source.legacy_metadata
         candidate.unified_state_path = source.unified_state_path
@@ -521,7 +524,7 @@ def context(doc: Document, *, no_link_content: bool = False) -> dict:
     identity_errors = []
     try:
         managed = {
-            task.line: snapshot(task, item, doc) for task, _, item in bindings(doc).values()
+            task.line: snapshot(task, item, doc, read_only=True) for task, _, item in bindings(doc).values()
         }
     except LbError as exc:
         managed = {}
@@ -810,7 +813,7 @@ def check_diagnostics(doc: Document, inspection: LinkInspection) -> list[dict]:
                         doc,
                         task.line,
                         "INVALID_RESOLUTION",
-                        "resolution must uniquely match this skipped task and cite a decision and reason",
+                        "Resolution basis is missing, stale or conflicting. Restore the verified original text or preserve the old line as Historical disposition and resolve again.",
                     )
                 )
         for line in stage.unknown_task_lines:

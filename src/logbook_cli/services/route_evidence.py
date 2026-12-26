@@ -235,12 +235,12 @@ def current_records(records, task_id, route_ref, scope_ref):
 
 
 def update_evidence(doc, thinking, proposed, dry_run=False):
-    from logbook_cli.repository import edit_document, markdown_document, sync_status
+    from logbook_cli.repository import edit_document, markdown_with_history, sync_status
 
     _, run = unified.locate(doc.root, doc.path, required=True)
     path = bound_thinking(doc, run["identity"], thinking)
     data = _read_thinking(doc.root, path, "--thinking", thinking)
-    target = markdown_document(data, path, doc.root)
+    target = markdown_with_history(data, path, doc.root, run)
     target.sync_status = sync_status(target, run)
     previous = parse_evidence(target.text, path=path)
     value = merge_evidence(previous, proposed, run["identity"]["run_id"])

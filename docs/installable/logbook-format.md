@@ -69,7 +69,7 @@ Authorization for later work follows the existing route and execution rules.
 
 Stage headings use `🛫` not started, `🚧` in progress, and `✅` closed. All `[x]` means accepted completion. A stage containing `[-]` may close only when every such item has a valid, task-bound disposition with actor/source attribution and every other item is `[x]`; display “closed with cancelled/not-applicable items” rather than claiming all criteria passed. Unresolved `[-]` never implies a pass, and it is not a pending human job either: when finding the next item, skip it and continue in document order; it does not block advancement. Unstarted items remain 🛫; active or partially completed work remains 🚧. Unknown states are not inferred.
 
-Use `task resolve --as human-cancelled|not-applicable --decision <source> --note <reason>` for an existing `[-]` after an explicit applicable human ruling. The CLI stores a readable `处置：` sub-line and a task-bound structured disposition in the owning mind’s `lb/` document state, adding a short task ID if needed. This records a ruling, not authenticated human identity; the calling skill must verify the ruling. Changing the task text invalidates the disposition. The CLI has no force-close flag. Stage status is based on explicit todos, not incidental links to other unfinished work.
+Use `task resolve --as human-cancelled|not-applicable --decision <source> --note <reason>` for an existing `[-]` after an explicit applicable human ruling. In a unified Run, the CLI stores a readable `处置：` / `Resolution:` sub-line ending with `[task-sha256:HEX]`, which records the original task-text digest. It retains an existing Task ID and adds one only when needed. Legacy sidecar records remain compatible when their saved digest and uniquely matching readable decision verify the unchanged task. A bare readable line without reliable original basis cannot close the task. See the [CLI disposition contract](lb-cli.md) for compatibility and recovery. The calling skill must verify the ruling because the CLI cannot authenticate the decision maker. Changing the task text invalidates the disposition. The CLI has no force-close flag. Only explicit todos determine stage status.
 
 For authorized Stage or summary maintenance, preview `bin/lb log sync LOG --dry-run` and apply after checking the proposed change. In a unified Run, omit the document token and explicitly run `bin/lb log sync-state LOG` after the authorized document edit batch. Projection refresh alone does not authorize editing Stage markers or summaries. In a legacy Logbook, supply `--expect-version TOKEN` from current context for both preview and apply. Use the CLI for the machine-readable segment and preserve human commentary. See [lifecycle operations](lifecycle-operations.md) for summary creation and ownership rules. The status line splits at the first `——`: the first half is the script-maintained machine-readable segment (`状态：<emoji> <首个未验收交付阶段>[ · 🔮 待讨论 N 项 · 下一项：<待办原文>]`), and a narrative line not starting with an emoji is treated as human prose and left untouched; the second half is human commentary. The summary only mirrors the ordered checklist and stage statuses — it is not a second task queue or an independent completion basis.
 
@@ -133,17 +133,22 @@ The [operations contract](lifecycle-operations.md) defines the compact CLI-gener
 
 ## Machine metadata
 
-Keep only a short stable task ID as an indented `<!-- lb-task task-example -->`
-line. Store machine records in the consumer-owned `lb/<name>.md.json` under
-[document state](document-state.md). Keep human criteria and decisions readable;
-never place JSON task, dispatch or agent dumps in Markdown.
+Reserve indented Task metadata comments for a short stable ID such as
+`<!-- lb-task task-example -->`. A unified Run also keeps one original
+task-text digest at the end of each readable Resolution child as described in
+[Status and Links](#status-and-links). Store machine records under the
+consumer-owned `lb/` directory as defined in [document state](document-state.md).
+Keep human criteria and decisions readable and never place JSON task, dispatch
+or agent dumps in Markdown.
 
 
 ## Canonical Task state
 
-`[!]` means pause and stays visible but unscheduled. The task record in `lb/` stores the prior state consumed by resume;
-without it the caller must explicitly choose a destination. Legacy
-`- Resume: pending|active` requires explicit `task migrate` before transition. A nonempty
+`[!]` means pause and stays visible but unscheduled. In a unified Run,
+`- Resume: pending|active` records the prior state in Markdown. Legacy sidecar
+layouts store it in `lb/` and require explicit `task migrate` for an inline
+Resume before transition. Without a prior state the caller must explicitly
+choose a destination. A nonempty
 `- Blocker: reason` on `[ ]` or `[/]` means blocked without losing that underlying
 marker. Pause retains the blocker; resume does not resolve it. Unknown checkbox
 markers stay visible with diagnostics and are never selected as next work.
@@ -152,9 +157,12 @@ Hard dependencies require a done predecessor. Use `lb task depends` to manage
 them for a Run. Older formats may have `- Depends: ID, ID` annotations. After the
 Run switches to its dependency file, those annotations remain historical text.
 Cancellation
-uses `[-]` plus readable Resolution prose; the task record in `lb/` holds
-`as: cancelled`, task digest, decision, note, actor and source. Existing `human-cancelled` provenance remains valid; legacy
-not-applicable or unexplained skips are not silently reclassified.
+uses `[-]` plus a readable Resolution with the original task-text digest in
+unified Markdown. Legacy task records in `lb/` retain `as: cancelled`, task
+digest, decision, note, actor and source. Task text changes invalidate either
+form while task movement and LF/CRLF changes preserve applicability. Existing
+`human-cancelled` provenance remains valid. Legacy not-applicable or unexplained
+skips keep their original classification.
 
 Explicit Task completion may go directly from pending/active to `[x]` after the
 Captain checks the actual result. Notes and result references are optional and

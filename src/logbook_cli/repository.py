@@ -14,13 +14,14 @@ from logbook_cli.document import (
     visible_lines,
 )
 from logbook_cli.models import Field
+from logbook_cli.task_records import parse_readable_resolution
 
 
 def source_digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def markdown_document(data, path, root):
+def markdown_document(data, path, root, *, resolution_records=()):
     doc = parse_text(data, path, root)
     doc.markdown_authority = True
     import re
@@ -39,29 +40,33 @@ def markdown_document(data, path, root):
             resolutions = [
                 a.value for a in task.annotations if a.kind is Field.RESOLUTION
             ]
-            if resolutions:
-                match = re.fullmatch(
-                    r"(cancelled|human-cancelled|not-applicable): (.+?) — (.+)",
-                    resolutions[0],
-                )
-                if len(resolutions) != 1 or not match or task.state != "-":
+            if resolutions and task.resolution is None:
+                record = parse_readable_resolution(resolutions[0])
+                if (
+                    len(resolutions) != 1
+                    or not record
+                    or task.state != "-"
+                    or record["task"] != task.identity
+                ):
                     task.resolution_error = True
                 else:
-                    task.resolution = {
-                        "task": task.identity,
-                        "as": match[1],
-                        "decision": match[2],
-                        "note": match[3],
-                    }
+                    task.resolution = record
                     task.resolution_error = False
+    if resolution_records:
+        from logbook_cli.task_records import hydrate_readable
+
+        hydrate_readable(doc, resolution_records)
     return doc
 
 
-def project_document(data, path, root, *, reserved_archive_ids=(), dependency_graph=None):
+def project_document(
+    data, path, root, *, reserved_archive_ids=(), dependency_graph=None,
+    resolution_records=(),
+):
     from logbook_cli.services.dependencies import validate
     from logbook_cli.task_identity import bindings, task_dependencies
 
-    doc = markdown_document(data, path, root)
+    doc = markdown_document(data, path, root, resolution_records=resolution_records)
     records.anchors(doc, require_closed=True)
     from logbook_cli.document import h1_count
     if h1_count(doc) != 1 or any(stage.unknown_task_lines for stage in doc.stages):
@@ -89,7 +94,10 @@ def project_document(data, path, root, *, reserved_archive_ids=(), dependency_gr
     for key, (task, _, _) in known.items():
         if task.resolution_error or task.effective_state == "unknown":
             raise LbError(
-                "invalid readable task state at line " + str(task.line), EXIT_REFUSED
+                f"INVALID_RESOLUTION or invalid task state at line {task.line}. "
+                "Restore the verified original text or preserve the old line as "
+                "Historical disposition and resolve the current task again.",
+                EXIT_REFUSED,
             )
         resume = [a.value for a in task.annotations if a.kind is Field.RESUME]
         if resume and (
@@ -130,18 +138,37 @@ def artifact_refs(task):
     return list(dict.fromkeys(refs))
 
 
+def resolution_sources(run, key):
+    """Use the same retained evidence for status, document reads and sync."""
+    if not run:
+        return {}, {}
+    return (
+        run.get("legacy_history", {}).get(key, {}),
+        run.get("documents", {}).get(key, {}).get("legacy_metadata", {}),
+    )
+
+
+def markdown_with_history(data, path, root, run):
+    """Parse an existing snapshot using only this document's retained decisions."""
+    sources = resolution_sources(run, state.section(path, root))
+    doc = markdown_document(data, path, root, resolution_records=sources)
+    doc.legacy_history, doc.legacy_metadata = sources
+    return doc
+
+
 def sync_status(doc, value):
     projection = (
         (value or {}).get("documents", {}).get(state.section(doc.path, doc.root))
     )
+    if projection is None:
+        return "missing"
+    # Older writers could sync a disposition without checking its original basis.
+    if any(task.resolution_error for stage in doc.stages for task in stage.tasks):
+        return "stale"
     return (
-        "missing"
-        if projection is None
-        else (
-            "synced"
-            if projection.get("source_digest") == source_digest(doc.data)
-            else "stale"
-        )
+        "synced"
+        if projection.get("source_digest") == source_digest(doc.data)
+        else "stale"
     )
 
 
@@ -175,9 +202,9 @@ def event_context(run, document):
 def read_document(root, log, *, load_dependencies=True):
     base = root_path(str(root))
     path = safe_path(base, str(log), field="LOG")
-    doc = markdown_document(path.read_bytes(), path, base)
+    data = path.read_bytes()
     target, value = unified.locate(base, path)
-    doc.sync_status = sync_status(doc, value)
+    doc = markdown_with_history(data, path, base, value)
     if value:
         key = state.section(path, base)
         doc.unified_state_path = target
@@ -187,8 +214,6 @@ def read_document(root, log, *, load_dependencies=True):
             doc.task_dependency_graph = load(doc, target, value)
             if state.read_regular(base, path) != doc.data:
                 raise LbError("Logbook changed during dependency read; reread", EXIT_REFUSED)
-        doc.legacy_metadata = value["documents"].get(key, {}).get("legacy_metadata", {})
-        doc.legacy_history = value.get("legacy_history", {}).get(key, {})
         if key != value["identity"]["log_path"]:
             doc.run_events = value.get("run_events", {}).get(key, [])
             doc.run_event_context = event_context(value, key)
@@ -201,6 +226,7 @@ def read_document(root, log, *, load_dependencies=True):
         doc.metadata["document"] = {
             "identity": {"id": "identity", "uuid": value["identity"]["run_id"]}
         }
+    doc.sync_status = sync_status(doc, value)
     return doc
 
 
@@ -222,6 +248,7 @@ def sync_document(root, log, dry_run=False):
             base,
             reserved_archive_ids=imported_archive_ids(value),
             dependency_graph=graph,
+            resolution_records=resolution_sources(value, key),
         )
         prior = value["documents"].get(key, {})
         if "legacy_metadata" in prior:

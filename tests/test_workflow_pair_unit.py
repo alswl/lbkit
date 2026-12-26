@@ -110,7 +110,7 @@ class PairTests(unittest.TestCase):
             "- [ ] Human review: independent work\n"
             "    - 状态：🔀 可越过：later tasks read different files\n"
             "- [-] Human review: withdrawn\n"
-            "    - Resolution: human-cancelled: owner decision — withdrawn\n"
+            "    - Resolution: human-cancelled: owner decision — withdrawn [task-sha256:94bcbb0ca476083157611cfaea773918ecf993fbfc8fbd57e68920340b349080]\n"
             "- [ ] Human review: missing reason\n"
             "    - 状态：🔀 可越过：  "
         )

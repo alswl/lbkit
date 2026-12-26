@@ -71,10 +71,13 @@ def lookup(doc, identity):
     return item
 
 
-def snapshot(task, item, doc=None):
+def snapshot(task, item, doc=None, *, read_only=False):
     from logbook_cli.task_records import require_current
 
-    require_current(task, item)
+    require_current(
+        task, item,
+        allow_stale_resolution=read_only and bool(doc and doc.markdown_authority),
+    )
     submission = item.get("submission")
     return {
         **item,
@@ -108,9 +111,16 @@ def acceptance_issues(doc):
     by_line = {task.line: item for task, _, item in known.values()}
     for stage in doc.stages:
         for task in stage.tasks:
-            require_current(task, by_line.get(task.line, {}))
+            require_current(
+                task, by_line.get(task.line, {}),
+                allow_stale_resolution=doc.markdown_authority,
+            )
+            if task.resolution_error:
+                issues.append(
+                    f"line {task.line}: INVALID_RESOLUTION basis is missing, stale or conflicting"
+                )
     for identity, (task, _, item) in known.items():
-        view = snapshot(task, item, doc)
+        view = snapshot(task, item, doc, read_only=True)
         if not view["consistent"]:
             issues.append(identity + ": checkbox and lifecycle disagree")
         elif (

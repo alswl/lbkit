@@ -481,3 +481,17 @@ renderer uses an operator-approved local runtime selected by
 original presenter entry point and per-Stage fallback when changing shared
 presentation code. Verify the Stacks writer and catalog builder against the
 same lock and recheck workflow provenance before any continuation.
+
+### Disposition basis adoption
+
+New unified Markdown dispositions include their original task-text digest in
+the readable Resolution line. Keep the first spaced em dash as the separator
+between decision source and reason, and reserve `[task-sha256:` for the
+single trailing digest. Task migration leaves unified Resolution and Resume
+annotations in Markdown. Retained verified legacy records supply compatible
+bases for unchanged older dispositions without rewriting them. Align write-capable
+launchers before adoption. Older readers may interpret the basis as reason text
+and fail to enforce applicability. Retain legacy records and verify their original
+digest and readable decision before explicitly adopting a basis. Missing
+provenance requires a fresh decision.
+See the [disposition contract](../installable/lb-cli.md) for recovery.

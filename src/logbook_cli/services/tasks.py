@@ -443,7 +443,7 @@ def resolve(
     item = find_task(doc, stage, task)
     from logbook_cli.task_identity import bindings
 
-    if any(t.line == item.line for t, _, _ in bindings(doc).values()):
+    if not doc.markdown_authority and any(t.line == item.line for t, _, _ in bindings(doc).values()):
         raise LbError(
             "identified task: use lifecycle actions; structural identity changes require an explicit migration",
             EXIT_REFUSED,

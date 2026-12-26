@@ -107,8 +107,10 @@ Context exposes that section as `legacy_metadata` alongside any `legacy_history`
 Archived Task IDs remain reserved throughout the run. Migration refuses an archived ID
 also used by current work, an ambiguous replacement path, or a second Markdown
 archive for the same ID. Legacy Task basis, history and source disposition are
-retained under `legacy_history.task` by stable Task ID. They confer no current
-effect or permission. Markdown determines current Task state and dependencies.
+retained under `legacy_history.task` by stable Task ID. Original disposition
+bases support only the compatibility check described in the disposition contract.
+Other history confers no current effect or permission. Markdown determines
+current Task state and dependencies.
 A saved legacy disposition must match the readable Markdown Resolution and
 current Task text. Missing, stale or conflicting dispositions refuse migration.
 
@@ -806,7 +808,21 @@ For an explicitly authorized initial assignment, add `--assign-repo NAME` (witho
 
 Duplicate or existing replacement text, human/completed/skipped originals, human replacements and preflight gates are refused. If the original has repositories, replacements must collectively cover exactly those repositories and each must retain at least one; new repositories and loss of an existing repository are refused. An unassigned original may give each replacement at most one explicitly named repository. The caller verifies the human-approved scope, order, repositories and evidence applicability; `--decision` cannot authenticate consent. All candidate validation and CAS checks finish before any byte is written. Failed validation or stale tokens leave the original and replacements unchanged. Repeating a completed split is refused. Stage marker synchronization remains a separate current-token operation, as with `task add`.
 
-`task resolve LOG --stage STAGE --task TEXT --as human-cancelled|not-applicable --decision SOURCE --note REASON` (legacy requires `--expect-version TOKEN`) adds a task-bound disposition to an already `[-]` item, including a human-owned item. It never changes the checkbox. The visible `处置：` child contains readable disposition, decision and reason. The existing `lb/<name>.md.json` task record holds `task` (SHA-256 of exact task text), `as`, `decision`, and `note`; an unidentified item gains a short ID in the same transaction. Missing, conflicting, malformed or stale records do not close the task (`INVALID_RESOLUTION`). A changed task text invalidates the record; a mere `--as` option does not prove a human decision occurred.
+`task resolve LOG --stage STAGE --task TEXT --as human-cancelled|not-applicable --decision SOURCE --note REASON` (legacy requires `--expect-version TOKEN`) adds a task-bound disposition to an already `[-]` item, including a human-owned item. It never changes the checkbox. In a unified Run, the visible `处置：` / `Resolution:` child contains the disposition, decision, reason and a trailing `[task-sha256:HEX]` basis. It holds the SHA-256 of the exact task text at decision time. Both resolve dispositions and `task cancel` write this basis. An existing Task ID is retained. An unidentified item gains an ID. The basis moves with the task and is independent of stage location and document LF/CRLF formatting. Changing task text invalidates the disposition. Missing, conflicting, malformed or stale bases cannot close the task. Checks report `INVALID_RESOLUTION` and explicit `log sync-state` refuses invalid state. Document edits still return `sync_required`. State and context remain readable for stale dispositions, and report no closure from them. Reads never repair Markdown, the projection or history.
+
+Legacy sidecar dispositions retain their existing validation against the saved task digest and readable annotation. Existing self-contained JSON dispositions remain readable. A unified readable disposition without a saved Markdown basis cannot establish its original scope from current text or from a projection. Preserve its decision, reason, Task ID and execution history. A verified legacy record remains compatible during migration and when retained under `legacy_history` or `legacy_metadata` in a unified Run. It supplies the original basis only when its saved digest matches current task text and its disposition, decision and reason uniquely match the readable line. Conflicting retained records confer no closure. This compatibility check never changes Markdown or historical records. A current projection alone is insufficient evidence. An operator may explicitly adopt the verified original digest in Markdown to make the disposition self-contained. Do not calculate a historical basis from newly edited text. If original scope is unavailable, or the task has changed, rename the old child field to `Historical disposition:` and run `task resolve` on the current unresolved `[-]` task with a fresh decision and reason, then run `log sync-state`. This also provides recovery for a stale cancellation. Restoring verified original task text preserves a matching existing disposition. A mere `--as` option does not prove a human decision occurred.
+
+Each retained Task record must agree with its key when it carries an ID.
+Multiple retained dispositions must agree on the full record, including the
+actor and source of a cancellation. An invalid Resolution makes an existing
+projection `stale` even when an older CLI synced the same Markdown bytes.
+Task execution then requires a valid decision and an explicit `log sync-state`.
+
+The first space-delimited em dash separates the decision source from the reason.
+Both fields require nonblank text. A unified Run rejects a decision source
+that would shift this boundary, including a `--decision` or cancellation
+`--basis` containing ` — ` or ending in ` —`. The reason may contain further
+em dashes. The prefix `[task-sha256:` is reserved for the single trailing basis.
 
 Stages whose items are all accepted or explicitly dispositioned derive ✅. Context exposes each task's resolution; task queries retain the distinction between unresolved skips and dispositioned items. Summaries say “已收口（含取消/不适用项）” rather than claiming successful acceptance. All-skipped stages can close only with valid dispositions for every item. Existing unresolved skips retain their old non-pass behavior.
 
@@ -1057,13 +1073,17 @@ resume without a recorded prior state requires `--to pending|active`.
 Completion requires no Run, submission or fabricated start event. Human tasks
 remain protected. These actions preserve history and derive current state from
 Markdown plus validated disposition records, without a duplicate current status.
-Resume reads the prior state from the task record in `lb/`. Blocker remains in
+Resume reads the prior state from the Markdown Resume child in a unified Run
+or the task record in `lb/` for a legacy layout. Blocker remains in
 Markdown. Current Task dependencies come from the Run's authoritative graph.
 Cancellation and reopen preserve readable reasons and
 structured historical evidence. See [document and Task authority](document-state.md#read-and-edit).
 
-`task migrate LOG --expect-version TOKEN --dry-run --json` previews supported
-legacy mappings and inline Resolution/Resume conversion; omit `--dry-run` to apply with the same token. Consistent
+In legacy layouts, `task migrate LOG --expect-version TOKEN --dry-run --json`
+previews supported mappings and inline Resolution/Resume conversion. Omit
+`--dry-run` to apply with the same token. In unified Runs, omit the document
+token. Migration validates and preserves the authoritative Markdown Resolution
+and Resume annotations in place. Consistent
 accepted/submitted become Markdown-derived done/active, with prior evidence
 retained. Conflicts, ambiguous skipped states and unsupported ownership/parent
 mappings refuse apply; resolve those explicitly before retrying. Reads do not
