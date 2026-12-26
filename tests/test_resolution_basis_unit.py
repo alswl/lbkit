@@ -334,28 +334,36 @@ class ResolutionBasisTests(unittest.TestCase):
             "decision": "owner",
             "note": "reason",
         }
+        keys = ["work.md", "prompts/work.md", "thinking/work.md"]
         run = {
-            "identity": {"run_id": "example", "log_path": "work.md", "document_paths": ["work.md"]},
-            "documents": {"work.md": {"source_digest": source_digest(doc.data)}},
-            "legacy_history": {"work.md": {"task": {"stable": {"resolution": decision}}}},
+            "identity": {"run_id": "example", "log_path": keys[0], "document_paths": keys},
+            "documents": {key: {"source_digest": source_digest(doc.data)} for key in keys},
+            "legacy_history": {
+                key: {"task": {"stable": {"resolution": decision}}} for key in keys
+            },
         }
         with (
             tempfile.TemporaryDirectory() as root,
             patch.object(status.startup, "fingerprint", return_value=(True, doc.data)),
-            patch.object(status.startup, "instance_owner", return_value=None),
+            patch.object(status.startup, "instance_owner", return_value=(
+                tuple(Path(root).resolve() / key for key in keys[1:]), True, None,
+            )),
+            patch.object(status.execution, "find_legacy", return_value=(None, None)),
             patch.object(status.unified, "locate", return_value=(None, run)),
             patch.object(status.pairs, "instance_preview", return_value={
-                "selection": {}, "provenance": {"inputs": {}},
+                "selection": {}, "provenance": {"inputs": {}}, "startup_prompt": doc.text,
             }),
         ):
             def sync():
                 return status.instance_status(
                     root, "work.md", name="example", input_file="input.json"
-                )["sync"]["main"]
+                )["sync"]
 
-            self.assertEqual(sync(), "synced")
+            self.assertEqual(sync(), dict(main="synced", prompt="synced", thinking="synced"))
+            del run["legacy_history"][keys[2]]
+            self.assertEqual(sync(), dict(main="synced", prompt="synced", thinking="stale"))
             decision["task"] = "0" * 64
-            self.assertEqual(sync(), "stale")
+            self.assertEqual(sync(), dict(main="stale", prompt="stale", thinking="stale"))
 
     def test_legacy_sidecar_and_json_original_basis_remain_valid(self):
         import json

@@ -128,8 +128,16 @@ def resolution_sources(run, key):
         return {}, {}
     return (
         run.get("legacy_history", {}).get(key, {}),
-        run["documents"].get(key, {}).get("legacy_metadata", {}),
+        run.get("documents", {}).get(key, {}).get("legacy_metadata", {}),
     )
+
+
+def markdown_with_history(data, path, root, run):
+    """Parse an existing snapshot using only this document's retained decisions."""
+    sources = resolution_sources(run, state.section(path, root))
+    doc = markdown_document(data, path, root, resolution_records=sources)
+    doc.legacy_history, doc.legacy_metadata = sources
+    return doc
 
 
 def sync_status(doc, value):
@@ -175,8 +183,9 @@ def event_context(run, document):
 def read_document(root, log, *, load_dependencies=True):
     base = root_path(str(root))
     path = safe_path(base, str(log), field="LOG")
-    doc = markdown_document(path.read_bytes(), path, base)
+    data = path.read_bytes()
     target, value = unified.locate(base, path)
+    doc = markdown_with_history(data, path, base, value)
     if value:
         key = state.section(path, base)
         doc.unified_state_path = target
@@ -186,10 +195,6 @@ def read_document(root, log, *, load_dependencies=True):
             doc.task_dependency_graph = load(doc, target, value)
             if state.read_regular(base, path) != doc.data:
                 raise LbError("Logbook changed during dependency read; reread", EXIT_REFUSED)
-        doc.legacy_history, doc.legacy_metadata = resolution_sources(value, key)
-        from logbook_cli.task_records import hydrate_readable
-
-        hydrate_readable(doc, (doc.legacy_history, doc.legacy_metadata))
         if key != value["identity"]["log_path"]:
             doc.run_events = value.get("run_events", {}).get(key, [])
             doc.run_event_context = event_context(value, key)

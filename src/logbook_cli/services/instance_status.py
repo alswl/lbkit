@@ -119,9 +119,7 @@ def instance_status(root, log, *, name, input_file, receipt_file=None):
     missing = []
     rows = []
     if present:
-        doc = repository.markdown_document(
-            data, main, base, resolution_records=repository.resolution_sources(run, key)
-        )
+        doc = repository.markdown_with_history(data, main, base, run)
         rows = views.query_tasks(doc)
         missing = [r["locator"] for r in rows if r["identity_gap"]]
         sync["main"] = repository.sync_status(doc, run)
@@ -165,7 +163,7 @@ def instance_status(root, log, *, name, input_file, receipt_file=None):
                     else:
                         thinking = "missing"
                     continue
-                parsed = repository.markdown_document(raw, target, base)
+                parsed = repository.markdown_with_history(raw, target, base, run)
                 sync[role] = repository.sync_status(parsed, run)
                 if role == "prompt":
                     prompt = "matched" if raw == expected.encode() else "edited"
