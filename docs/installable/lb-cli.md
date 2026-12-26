@@ -1186,7 +1186,11 @@ answer confirmation; uncertain Answer delivery blocks obsolete closure. Action I
 and canonical content replay without writes; conflicting content refuses. New actions
 on resolved Events refuse. Caller cannot provide adapter provenance.
 
-Automatic submit input is question_id, revision and answer. Unknown intent and answer
+Automatic submit input is question_id, revision and answer. New automatic
+submissions require the saved Event to identify the same native question and
+revision. An anonymous Event cannot authorize an answer to a later question.
+Inspect the native UI or select the Event with the matching identity.
+Unknown intent and answer
 digest persist before sending; raw answer text is not stored. The current Herdr adapter
 supports explicitly configured local Claude Code AskUserQuestion hooks. Without
 that native callback it refuses with capability_unavailable, or identity_missing

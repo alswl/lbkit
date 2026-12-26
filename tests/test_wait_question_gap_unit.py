@@ -9,11 +9,47 @@ from unittest.mock import patch
 from herdr_fixtures import target
 
 from logbook_cli import wait_state
-from logbook_cli.services import agent_wait
+from logbook_cli.document import LbError
+from logbook_cli.services import agent_observation, agent_wait
 from logbook_cli.services.common import Result
 
 
 class WaitQuestionGapTests(TestCase):
+    def test_anonymous_event_cannot_send_an_answer_to_a_later_question(self):
+        old = {"binding": target()["binding"], "kind": "needs_input"}
+        current = dict(old, question={"id": "q2", "revision": "r2"})
+        value = {
+            "events": [
+                {"id": "first", "observation": old, "handling": "pending"},
+                {"id": "second", "observation": current, "handling": "pending"},
+            ],
+            "answers": [],
+        }
+        payload = {"question_id": "q2", "revision": "r2", "answer": "A"}
+
+        def probe(doc, token, change, *, dry_run):
+            self.assertTrue(dry_run)
+            change(value)
+
+        for preview in (True, False):
+            with (
+                self.subTest(preview=preview),
+                patch.object(agent_observation, "load"),
+                patch.object(agent_observation, "_input", return_value=payload),
+                patch.object(agent_observation, "_answer_context", return_value=value),
+                patch.object(agent_observation.observation, "action_lock"),
+                patch.object(agent_observation.observation, "_change", side_effect=probe),
+                patch.object(agent_wait.herdr, "inspect_question") as inspect,
+                patch.object(agent_wait.herdr, "submit_question") as send,
+            ):
+                with self.assertRaisesRegex(LbError, "identity_missing.*native UI"):
+                    agent_observation.answer_submit(
+                        ".", "work.md", "first", "op", "input.json", "token", preview, "adapter"
+                    )
+                inspect.assert_not_called()
+                send.assert_not_called()
+                self.assertEqual(value["answers"], [])
+
     def test_anonymous_sample_reports_only_affected_target_without_an_event(self):
         targets = [target(1), target(2)]
         known = {"id": "first", "revision": "r1"}
