@@ -35,7 +35,7 @@ class CaptainHandoffTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.base = Path(directory.name)
+        self.base = Path(directory.name).resolve()
         self.authority = {
             "run_id": "fixture-run",
             "binding_id": "mira",
