@@ -1,3 +1,4 @@
+import hashlib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +12,251 @@ from logbook_cli.document import LbError
 
 
 class MonitoringTests(unittest.TestCase):
+    def test_retired_terminal_bindings_cannot_be_rearmed(self):
+        cases = (
+            ("initial exited baseline", target(state="exited"), {}),
+            (
+                "reported exited",
+                target(state="working"),
+                {"state": "exited", "armed": False, "reported": "exited"},
+            ),
+            (
+                "reported identity changed",
+                target(state="working"),
+                {"state": "idle", "armed": False, "reported": "identity_changed"},
+            ),
+        )
+        path = Path("/repo/lb/work.json")
+        doc = SimpleNamespace(metadata={"document": {"identity": {"uuid": "a" * 32}}})
+        for label, saved, changes in cases:
+            cursor = wait_state.initial(saved) | changes
+            if label == "initial exited baseline":
+                self.assertEqual(cursor["state"], "exited")
+                self.assertIsNone(cursor["reported"])
+                self.assertFalse(cursor["armed"])
+            key = hashlib.sha256(observation.encode(saved["binding"])).hexdigest()
+            for active_other in (False, True):
+                other = target(number=2, state="idle") if active_other else None
+                with self.subTest(label=label, active_other=active_other):
+                    for explicit_baseline in (False, True):
+                        readd = {"binding": saved["binding"]}
+                        if explicit_baseline:
+                            readd["baseline"] = saved["baseline"]
+                        targets = [readd] if other is None else [other, readd]
+                        contexts = [wait_state.initial(item) for item in targets]
+                        for dry_run in (True, False):
+                            with self.subTest(
+                                explicit_baseline=explicit_baseline, dry_run=dry_run
+                            ):
+                                current = {
+                                    "format": "lb-observation",
+                                    "id": "a" * 32,
+                                    "revision": 5,
+                                    "targets": [] if other is None else [other],
+                                    "cursors": [] if other is None else [contexts[0]],
+                                    "retired": {
+                                        key: {"target": saved, "context": cursor}
+                                    },
+                                    "events": [],
+                                    "answers": [],
+                                }
+                                before = observation.encode(current)
+                                version = observation.version_token(path, before)
+                                with (
+                                    patch.object(
+                                        observation,
+                                        "_snapshot",
+                                        return_value=(current, version, before),
+                                    ),
+                                    patch.object(observation, "scope", return_value=path),
+                                    patch.object(observation, "_publish") as publish,
+                                    self.assertRaisesRegex(
+                                        LbError,
+                                        "terminal binding requires a new identity",
+                                    ),
+                                ):
+                                    observation._configure(
+                                        doc, targets, contexts, version, dry_run
+                                    )
+                                self.assertEqual(observation.encode(current), before)
+                                self.assertEqual(
+                                    observation.version_token(
+                                        path, observation.encode(current)
+                                    ),
+                                    version,
+                                )
+                                publish.assert_not_called()
+
+    def test_nonterminal_retired_bindings_and_new_identity_remain_usable(self):
+        cases = (
+            ("idle", target(state="idle"), {}),
+            ("working", target(state="working"), {}),
+            (
+                "temporarily unavailable",
+                target(state="working"),
+                {"state": "unknown", "armed": False, "reported": "observation_gap"},
+            ),
+        )
+        path = Path("/repo/lb/work.json")
+        doc = SimpleNamespace(metadata={"document": {"identity": {"uuid": "a" * 32}}})
+        for label, saved, changes in cases:
+            cursor = wait_state.initial(saved) | changes
+            key = hashlib.sha256(observation.encode(saved["binding"])).hexdigest()
+            for explicit_baseline in (False, True):
+                readd = {"binding": saved["binding"]}
+                if explicit_baseline:
+                    readd["baseline"] = saved["baseline"]
+                for dry_run in (True, False):
+                    with self.subTest(
+                        state=label,
+                        explicit_baseline=explicit_baseline,
+                        dry_run=dry_run,
+                    ):
+                        current = {
+                            "format": "lb-observation",
+                            "id": "a" * 32,
+                            "revision": 5,
+                            "targets": [],
+                            "cursors": [],
+                            "retired": {
+                                key: {"target": saved, "context": cursor}
+                            },
+                            "events": [],
+                            "answers": [],
+                        }
+                        before = observation.encode(current)
+                        version = observation.version_token(path, before)
+                        with (
+                            patch.object(
+                                observation,
+                                "_snapshot",
+                                return_value=(current, version, before),
+                            ),
+                            patch.object(observation, "scope", return_value=path),
+                            patch.object(observation, "_publish") as publish,
+                        ):
+                            result = observation._configure(
+                                doc,
+                                [readd],
+                                [wait_state.initial(readd)],
+                                version,
+                                dry_run,
+                            )
+                        self.assertEqual(result["observation"]["targets"], [saved])
+                        self.assertEqual(result["observation"]["cursors"], [cursor])
+                        if dry_run:
+                            publish.assert_not_called()
+                        else:
+                            publish.assert_called_once()
+
+        saved = target(state="working")
+        exited_cursor = wait_state.initial(saved) | {
+            "state": "exited",
+            "armed": False,
+            "reported": "exited",
+        }
+        key = hashlib.sha256(observation.encode(saved["binding"])).hexdigest()
+        new_binding = saved["binding"] | {"session_id": "example-native-new"}
+        new_identity = {"binding": new_binding, "baseline": saved["baseline"]}
+        for dry_run in (True, False):
+            with self.subTest(new_identity=True, dry_run=dry_run):
+                current = {
+                    "format": "lb-observation",
+                    "id": "a" * 32,
+                    "revision": 5,
+                    "targets": [],
+                    "cursors": [],
+                    "retired": {
+                        key: {"target": saved, "context": exited_cursor}
+                    },
+                    "events": [],
+                    "answers": [],
+                }
+                before = observation.encode(current)
+                version = observation.version_token(path, before)
+                with (
+                    patch.object(
+                        observation, "_snapshot", return_value=(current, version, before)
+                    ),
+                    patch.object(observation, "scope", return_value=path),
+                    patch.object(observation, "_publish") as publish,
+                ):
+                    result = observation._configure(
+                        doc,
+                        [new_identity],
+                        [wait_state.initial(new_identity)],
+                        version,
+                        dry_run,
+                    )
+                self.assertEqual(result["observation"]["targets"], [new_identity])
+                if dry_run:
+                    publish.assert_not_called()
+                else:
+                    publish.assert_called_once()
+
+    def test_removing_unreported_exited_baseline_preserves_terminal_cursor(self):
+        saved = target(state="exited")
+        cursor = wait_state.initial(saved)
+        current = {
+            "format": "lb-observation",
+            "id": "a" * 32,
+            "revision": 1,
+            "targets": [saved],
+            "cursors": [cursor],
+            "retired": {},
+            "events": [],
+            "answers": [],
+        }
+        doc = SimpleNamespace(metadata={"document": {"identity": {"uuid": "a" * 32}}})
+        path = Path("/repo/lb/work.json")
+        before = observation.encode(current)
+        version = observation.version_token(path, before)
+        with (
+            patch.object(observation, "_snapshot", return_value=(current, version, before)),
+            patch.object(observation, "scope", return_value=path),
+            patch.object(observation, "_publish") as publish,
+        ):
+            removed = observation._configure(doc, [], [], version, False)
+        publish.assert_called_once()
+        retired = removed["observation"]["retired"]
+        key = hashlib.sha256(observation.encode(saved["binding"])).hexdigest()
+        self.assertEqual(retired[key]["context"]["state"], "exited")
+        self.assertIsNone(retired[key]["context"]["reported"])
+
+        current = removed["observation"]
+        for explicit_baseline in (False, True):
+            readd = {"binding": saved["binding"]}
+            if explicit_baseline:
+                readd["baseline"] = saved["baseline"]
+            current_bytes = observation.encode(current)
+            current_version = observation.version_token(path, current_bytes)
+            with (
+                self.subTest(explicit_baseline=explicit_baseline),
+                patch.object(
+                    observation,
+                    "_snapshot",
+                    return_value=(current, current_version, current_bytes),
+                ),
+                patch.object(observation, "scope", return_value=path),
+                patch.object(observation, "_publish") as republish,
+                self.assertRaisesRegex(
+                    LbError, "terminal binding requires a new identity"
+                ),
+            ):
+                observation._configure(
+                    doc,
+                    [readd],
+                    [wait_state.initial(readd)],
+                    current_version,
+                    False,
+                )
+            self.assertEqual(observation.encode(current), current_bytes)
+            self.assertEqual(
+                observation.version_token(path, observation.encode(current)),
+                current_version,
+            )
+            republish.assert_not_called()
+
     def test_omitted_known_baseline_reuses_the_saved_target_and_cursor(self):
         saved = target(state="working")
         cursor = wait_state.initial(saved) | {

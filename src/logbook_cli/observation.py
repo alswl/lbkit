@@ -249,10 +249,11 @@ def _configure(doc, targets, contexts, expected, dry_run):
                     "invalid_transition: known binding baseline cannot reset",
                     EXIT_REFUSED,
                 )
-            if key not in active and known[key]["context"]["reported"] in {
-                "identity_changed",
-                "exited",
-            }:
+            context = known[key]["context"]
+            if key not in active and (
+                context["state"] == "exited"
+                or context["reported"] in {"identity_changed", "exited"}
+            ):
                 raise LbError(
                     "invalid_transition: terminal binding requires a new identity",
                     EXIT_REFUSED,

@@ -1176,9 +1176,12 @@ must exactly match the recorded value. Never invent or reset a baseline.
 `server=default` applies only to a running unnamed server.
 Configure retains unaffected and retired cursors
 and unresolved Events. Reordering is a no-op, known baselines cannot reset, and a
-terminal identity cannot be rearmed after retirement. Listener and affected binding
-action locks exclude unsafe target changes; unknown/submitted Answer delivery blocks
-removal. Stop the host-owned listener and verify actual exit before reconfiguration.
+terminal identity cannot be rearmed after retirement. An exited cursor remains
+terminal when retired even if its baseline has not yet produced an Event; re-adding
+that native identity is refused whether its baseline is omitted or matches the saved
+value. Listener and affected binding action locks exclude unsafe target changes;
+unknown/submitted Answer delivery blocks removal. Stop the host-owned listener and
+verify actual exit before reconfiguration.
 Saved PID/status is diagnostic, never ownership proof.
 
 One-shot wait returns reason, invocation_id, new_events, unresolved_events,
