@@ -3,8 +3,8 @@
 from datetime import datetime, timezone
 
 from logbook_cli import execution, lifecycle, task_identity, views
-from logbook_cli.commands.common import query_gap, query_scope
-from logbook_cli.document import EXIT_PATH, EXIT_USAGE, LbError
+from logbook_cli.document import LbError
+from logbook_cli.query_contract import QueryFailure, query_gap, query_scope
 from logbook_cli.services import preflight_plan, readiness
 from logbook_cli.services.common import query_route, query_snapshot, verify_query
 from logbook_cli.services.route_evidence import current_records
@@ -181,16 +181,16 @@ def rechecks(doc, task, key, checks, admission):
 
 def preflight_diff(root, log, *, task_id, actor, action):
     if not actor.strip():
-        raise LbError("actor required", EXIT_USAGE)
+        raise QueryFailure("invalid_input")
     snap = query_snapshot(root, log, with_execution=True, load_dependencies=True)
     doc, run = snap.doc, snap.run
     try:
         task, _, _ = task_identity.lookup(doc, task_id)
     except LbError as exc:
-        raise LbError("invalid_identity", EXIT_PATH) from exc
+        raise QueryFailure("invalid_identity") from exc
     route, evidence = query_route(snap)
     if not run or not route:
-        raise LbError("Current Run route required", 4)
+        raise QueryFailure("refused")
     admission = readiness.evaluate(doc, run, task_id, actor, action, live_checks=False)
     checks, history = comparison(
         doc, run, task, task_id, actor, action, route, evidence
@@ -213,8 +213,6 @@ def preflight_diff(root, log, *, task_id, actor, action):
         if v == "blocked"
     )
     verify_query(snap, (route, evidence))
-    lines = [f"{task_id} {action}: {admission['decision']} (offline)"]
-    lines.extend(f"{c['check_id']}: {c['status']} ({c['reason']})" for c in checks)
     return dict(
         scope=query_scope(doc, task_id=task_id, route_ref=route["route_ref"]),
         actor=actor,
@@ -230,5 +228,4 @@ def preflight_diff(root, log, *, task_id, actor, action):
             "checks": admission["checks"],
             "live": False,
         },
-        text="\n".join(lines),
     )

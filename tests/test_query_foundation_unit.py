@@ -1,15 +1,62 @@
+import ast
 import unittest
+from importlib.util import resolve_name
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from logbook_cli import unified, views
-from logbook_cli.commands import common
+from logbook_cli import query_contract, unified, views
 from logbook_cli.document import LbError, parse_text
 from logbook_cli.models import Field, TaskAnnotation
-from logbook_cli.services.common import QuerySnapshot, query_snapshot, query_step
+from logbook_cli.services.common import (
+    QuerySnapshot,
+    SnapshotChanged,
+    query_snapshot,
+    query_step,
+)
 
 BODY = b"# Example\n\n## Stage 01 Delivery\n\n- [/] Inspect @example\n  <!-- lb-task T1 -->\n"
+
+
+def imports_commands(tree, package):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            targets = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                module = resolve_name("." * node.level + module, package)
+            targets = [module] + [f"{module}.{alias.name}" for alias in node.names]
+        else:
+            continue
+        if any(
+            target == "logbook_cli.commands"
+            or target.startswith("logbook_cli.commands.")
+            for target in targets
+        ):
+            yield node.lineno
+
+
+class QueryLayerTests(unittest.TestCase):
+    def test_services_do_not_import_commands(self):
+        package_root = Path(query_contract.__file__).parent
+        violations = []
+        for path in sorted((package_root / "services").rglob("*.py")):
+            relative = path.relative_to(package_root)
+            package = ".".join(("logbook_cli", *relative.parts[:-1]))
+            lines = imports_commands(ast.parse(path.read_bytes()), package)
+            violations.extend(f"{relative}:{line}" for line in lines)
+        self.assertEqual(violations, [])
+
+    def test_import_check_includes_relative_and_local_imports(self):
+        tree = ast.parse(
+            "from .. import commands\n"
+            "def load():\n"
+            "    from ..commands import common\n"
+            "    import logbook_cli.commands.common\n"
+            "    from .common import Result\n"
+        )
+        self.assertEqual(list(imports_commands(tree, "logbook_cli.services")), [1, 3, 4])
 
 
 def document(data=BODY):
@@ -59,31 +106,37 @@ class QueryViewTests(unittest.TestCase):
 
     def test_scope_and_version_domains(self):
         doc = document()
-        self.assertEqual(common.query_scope(doc, task_id="T1")["run_id"], "run")
-        rules = common.write_requirements(doc)
+        self.assertEqual(query_contract.query_scope(doc, task_id="T1")["run_id"], "run")
+        rules = query_contract.write_requirements(doc)
         self.assertFalse(rules["document"]["expect_version"])
         self.assertTrue(rules["document"]["sync_required"])
-        self.assertNotEqual(rules["monitoring"]["source"], rules["execution"]["source"])
+        self.assertEqual(rules["execution"]["source"], "execution.version_token")
+        self.assertEqual(rules["monitoring"]["source"], "version_token")
+        self.assertEqual(rules["monitoring"]["context"], "agent monitoring context")
+        self.assertTrue(query_contract.supports_layout(doc, unified=True))
+        self.assertFalse(query_contract.supports_layout(doc, unified=False))
         doc.markdown_authority = False
-        self.assertIsNone(common.query_scope(doc)["run_id"])
-        self.assertTrue(common.write_requirements(doc)["document"]["expect_version"])
+        self.assertTrue(query_contract.supports_layout(doc, unified=None))
+        self.assertTrue(query_contract.supports_layout(doc, unified=False))
+        self.assertIsNone(query_contract.query_scope(doc)["run_id"])
+        rules = query_contract.write_requirements(doc)
+        self.assertTrue(rules["document"]["expect_version"])
+        self.assertEqual(rules["document"]["source"], "version_token")
+        self.assertFalse(rules["document"]["sync_required"])
+        self.assertEqual(rules["execution"]["source"], "execution.version_token")
+        self.assertEqual(rules["monitoring"]["source"], "version_token")
+        self.assertEqual(rules["monitoring"]["context"], "agent observation context")
 
-    def test_blocked_read_and_redacted_failure(self):
-        gap = common.query_gap("unknown_delivery", "op", retry_safe=True)
+    def test_blocked_report_and_unknown_delivery_gap(self):
+        gap = query_contract.query_gap("unknown_delivery", "op", retry_safe=True)
         self.assertFalse(gap["retry_safe"])
-        result = common.query_result(
-            scope={}, decision="blocked", sources=[], gaps=[gap], text="blocked"
+        result = query_contract.query_result(
+            scope={}, decision="blocked", sources=[], gaps=[gap]
         )
-        self.assertEqual(result.code, 0)
-        self.assertEqual(result.text, "blocked\n")
-        self.assertEqual(result.value["gaps"], [gap])
-        for code in (1, 2, 3, 4, 5):
-            failure = common.query_error(
-                LbError("private", code), unknown_delivery=True
-            )
-            self.assertEqual(failure.code, code)
-            self.assertNotIn("private", str(failure))
-            self.assertFalse(failure.value["gaps"][0]["retry_safe"])
+        self.assertEqual(result["decision"], "blocked")
+        self.assertEqual(result["gaps"], [gap])
+        failure = query_contract.query_failure_fields("unknown_delivery")
+        self.assertFalse(failure["gaps"][0]["retry_safe"])
 
 
 class SnapshotTests(unittest.TestCase):
@@ -137,7 +190,7 @@ class SnapshotTests(unittest.TestCase):
                 query_snapshot(str(self.root), "alias")
         self.locate.assert_not_called()
         self.run["identity"]["log_path"] = "other.md"
-        with self.assertRaises(LbError):
+        with self.assertRaises(query_contract.QueryFailure):
             self.read()
 
     def test_unclaimed_and_distinct_tokens(self):
@@ -153,27 +206,24 @@ class SnapshotTests(unittest.TestCase):
 
     def test_authority_change_has_distinct_diagnostic(self):
         self.doc.metadata["document"]["identity"]["uuid"] = "other"
-        with self.assertRaises(LbError) as caught:
+        with self.assertRaises(SnapshotChanged):
             self.read()
-        failure = common.query_error(caught.exception)
-        self.assertEqual(failure.value["error"], "inconsistent_snapshot")
-        self.assertEqual(failure.code, 4)
 
     def test_mixed_revisions_fail_closed(self):
         with patch(
             "logbook_cli.observation.read", side_effect=[(None, "a"), (None, "b")]
         ):
-            with self.assertRaisesRegex(LbError, "inconsistent"):
+            with self.assertRaises(SnapshotChanged):
                 self.read(with_monitoring=True)
         self.locate.side_effect = [
             self.locate.return_value,
             (self.doc.unified_state_path, self.run | {"execution": {}}),
         ]
-        with self.assertRaisesRegex(LbError, "inconsistent"):
+        with self.assertRaises(SnapshotChanged):
             self.read(with_execution=True)
         self.locate.side_effect = None
         self.path.write_bytes(BODY + b"\n")
-        with self.assertRaisesRegex(LbError, "inconsistent"):
+        with self.assertRaises(SnapshotChanged):
             self.read()
 
     def test_legacy_does_not_invent_run_ownership(self):

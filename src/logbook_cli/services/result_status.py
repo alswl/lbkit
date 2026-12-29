@@ -1,9 +1,9 @@
 """Resume a result from observable facts and an optional scoped failure."""
 
 from logbook_cli import repository, state, task_identity, views
-from logbook_cli.commands.common import query_gap, query_scope
-from logbook_cli.document import EXIT_PATH, EXIT_USAGE, LbError
+from logbook_cli.document import LbError
 from logbook_cli.models import Field
+from logbook_cli.query_contract import QueryFailure, query_gap, query_scope
 from logbook_cli.services import step_receipts, task_coordination
 from logbook_cli.services.common import query_snapshot, query_step
 
@@ -66,17 +66,16 @@ def steps_for(unified, saved, synced, registered, complete, blockers):
 
 def result_status(root, log, *, task_id, ref, receipt_file=None):
     if not ref.strip() or not ref.isprintable():
-        raise LbError("invalid reference", EXIT_USAGE)
+        raise QueryFailure("invalid_input")
     snap = query_snapshot(root, log, with_execution=True)
     doc = snap.doc
     try:
         task, _, item = task_identity.lookup(doc, task_id)
     except LbError as exc:
-        raise LbError(
+        raise QueryFailure(
             "missing_identity"
             if "unknown task ID" in exc.message
             else "invalid_identity",
-            EXIT_PATH,
         ) from exc
     scope = query_scope(doc, task_id=task_id)
     target = {k: scope[k] for k in ("log_path", "task_id", "run_id")} | {"ref": ref}
@@ -182,5 +181,4 @@ def result_status(root, log, *, task_id, ref, receipt_file=None):
         expected_binding=expected.get("binding_id"),
         steps=steps,
         remaining=pending,
-        text=f"{task_id}: {decision} / {task.effective_state} / prior failure: {prior['failure'] if prior else 'unknown'}",
     )

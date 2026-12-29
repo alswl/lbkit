@@ -178,8 +178,19 @@ def build(json: bool) -> None:
 def use(card, log_id, status, evidence, dry_run, expect_preview, json):
     """Preview or confirm one registered card use."""
     from logbook_cli.commands.common import finish
+    from logbook_cli.commands.query_output import query_error
+    from logbook_cli.commands.query_output import stack_use as present
+    from logbook_cli.query_contract import QueryFailure
     from logbook_cli.services import stack_use
 
     if dry_run == bool(expect_preview):
         raise click.UsageError("Choose --dry-run or --expect-preview TOKEN.")
-    finish(stack_use.use(resolve_root(None), card, log_id, status, evidence, dry_run, expect_preview), json)
+    try:
+        data = stack_use.use(
+            resolve_root(None), card, log_id, status, evidence, dry_run, expect_preview
+        )
+    except QueryFailure as exc:
+        result = query_error(exc)
+    else:
+        result = present(data)
+    finish(result, json)

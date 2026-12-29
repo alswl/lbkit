@@ -1,9 +1,9 @@
 """Offline briefing from one body and recorded execution evidence."""
 
 from logbook_cli import lifecycle, views
-from logbook_cli.commands.common import query_gap, query_scope
 from logbook_cli.document import LbError
 from logbook_cli.models import Field
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.repository import artifact_refs
 from logbook_cli.services.common import query_route, query_snapshot, verify_query
 from logbook_cli.services.readiness import unresolved_operation
@@ -146,24 +146,9 @@ def briefing(root, log):
     route, evidence = query_route(snapshot)
     data = summarize(snapshot, route, evidence)
     verify_query(snapshot, (route, evidence))
-    counts = data["counts"]
-    lines = [
-        f"{data['lifecycle']} / {counts['done']}/{counts['total']} / {snapshot.doc.sync_status}"
-    ]
-    for stage in data["stages"]:
-        lines.append(
-            f"{stage['stage']}: {stage['counts']['done']}/{stage['counts']['total']}"
-        )
-    lines.extend(
-        f"{b['task_id'] or b['locator']['line']} ({b['owner'] or 'unknown'}): {', '.join(b['reasons'])} {' '.join(b['clear_when'])}"
-        for b in data["blockers"]
-    )
-    if data["next"]:
-        lines.append(f"Next check: {data['next']['next_action']} (offline)")
     return dict(
         scope=query_scope(snapshot.doc, route_ref=route.get("route_ref")),
         decision="review",
         sources=views.query_sources(snapshot.doc),
-        text="\n".join(lines),
         **data,
     )

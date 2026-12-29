@@ -2,7 +2,10 @@
 
 import click
 
+from logbook_cli.commands import query_output
 from logbook_cli.commands.common import (
+    BASIS,
+    DOCUMENT_TOKEN,
     DRY_RUN,
     JSON,
     LOG,
@@ -11,6 +14,7 @@ from logbook_cli.commands.common import (
     finish,
     options,
     resolve_root,
+    route,
 )
 from logbook_cli.services import startup_prompt, workflow_pairs
 from logbook_cli.services import workflows as service
@@ -205,4 +209,24 @@ def instance_status(root, name, log, input_file, receipt_file, json):
     from logbook_cli.commands.common import run_query
     from logbook_cli.services.instance_status import instance_status as service
 
-    run_query(service, root, log, json, name=name, input_file=input_file, receipt_file=receipt_file)
+    run_query(
+        service, query_output.instance_status, root, log, json,
+        name=name, input_file=input_file, receipt_file=receipt_file,
+    )
+
+
+def register_status():
+    route(
+        workflow,
+        "set-status",
+        service.set_status,
+        click.argument("name"),
+        click.option(
+            "--status",
+            required=True,
+            type=click.Choice(["draft", "available", "deprecated", "retired"]),
+        ),
+        BASIS,
+        DOCUMENT_TOKEN,
+        DRY_RUN,
+    )

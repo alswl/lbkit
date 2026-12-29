@@ -1,8 +1,8 @@
 """Read-only checkpoints for create-once workflow instances."""
 
 from logbook_cli import execution, repository, state, unified, views
-from logbook_cli.commands.common import query_gap
-from logbook_cli.document import EXIT_REFUSED, LbError, root_path, safe_path
+from logbook_cli.document import LbError, root_path, safe_path
+from logbook_cli.query_contract import QueryFailure, query_gap
 from logbook_cli.services import startup_prompt as startup
 from logbook_cli.services import workflow_pairs as pairs
 from logbook_cli.services import workflow_publication as publication
@@ -208,7 +208,7 @@ def instance_status(root, log, *, name, input_file, receipt_file=None):
         )
         or pairs.instance_preview(root, name, input_file) != rendered
     ):
-        raise LbError("instance changed", EXIT_REFUSED)
+        raise QueryFailure("refused")
     if any(
         row["identity_gap"] in {"invalid_identity", "duplicate_identity"}
         for row in rows
@@ -243,6 +243,4 @@ def instance_status(root, log, *, name, input_file, receipt_file=None):
         missing_ids=missing,
         sync=sync,
         steps=steps,
-        text=f"{name} {paths['main']} receipt={receipt} bindings={bindings} "
-        + (" -> ".join(steps) or "complete"),
     )
