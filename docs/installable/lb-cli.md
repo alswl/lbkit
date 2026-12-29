@@ -1170,8 +1170,10 @@ applies to new-run `agent monitoring configure`:
 
 Replace the example identities with values observed on the selected server.
 `agent_id` is the native runtime Agent identity, not the Task assignee subject ID.
-Omit `baseline` unless its state and timestamp were actually observed; never invent
-or reset a baseline. `server=default` applies only to a running unnamed server.
+Omit `baseline` unless its state and timestamp were actually observed. On a known
+binding, omission reuses its recorded baseline and cursor; a supplied baseline
+must exactly match the recorded value. Never invent or reset a baseline.
+`server=default` applies only to a running unnamed server.
 Configure retains unaffected and retired cursors
 and unresolved Events. Reordering is a no-op, known baselines cannot reset, and a
 terminal identity cannot be rearmed after retirement. Listener and affected binding

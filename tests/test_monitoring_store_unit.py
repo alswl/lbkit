@@ -11,6 +11,79 @@ from logbook_cli.document import LbError
 
 
 class MonitoringTests(unittest.TestCase):
+    def test_omitted_known_baseline_reuses_the_saved_target_and_cursor(self):
+        saved = target(state="working")
+        cursor = wait_state.initial(saved) | {
+            "sequence": 3,
+            "reported": "needs_input",
+        }
+        current = {
+            "format": "lb-observation",
+            "id": "a" * 32,
+            "revision": 4,
+            "targets": [saved],
+            "cursors": [cursor],
+            "retired": {},
+            "events": [],
+            "answers": [],
+        }
+        omitted = {"binding": saved["binding"]}
+        added = target(number=2, state="idle")
+        targets = [omitted, added]
+        contexts = [wait_state.initial(item) for item in targets]
+        doc = SimpleNamespace(metadata={"document": {"identity": {"uuid": "a" * 32}}})
+        with (
+            patch.object(observation, "_snapshot", return_value=(current, "token", observation.encode(current))),
+            patch.object(observation, "scope", return_value=Path("/repo/lb/work.json")),
+            patch.object(observation, "_publish") as publish,
+        ):
+            for dry_run in (True, False):
+                with self.subTest(dry_run=dry_run):
+                    result = observation._configure(
+                        doc, targets, contexts, "token", dry_run
+                    )
+                    self.assertEqual(result["observation"]["targets"], [saved, added])
+                    self.assertEqual(
+                        result["observation"]["cursors"], [cursor, contexts[1]]
+                    )
+                    self.assertEqual(result["dry_run"], dry_run)
+            self.assertEqual(publish.call_count, 1)
+
+    def test_explicit_known_baseline_reset_and_conflict_are_refused(self):
+        saved = target(state="working")
+        cursor = wait_state.initial(saved)
+        current = {
+            "format": "lb-observation",
+            "id": "a" * 32,
+            "revision": 4,
+            "targets": [saved],
+            "cursors": [cursor],
+            "retired": {},
+            "events": [],
+            "answers": [],
+        }
+        doc = SimpleNamespace(metadata={"document": {"identity": {"uuid": "a" * 32}}})
+        for baseline in ({}, {"state": "idle", "observed_at": "2026-01-02T00:00:00Z"}):
+            with (
+                self.subTest(baseline=baseline),
+                patch.object(observation, "_snapshot", return_value=(current, "token", observation.encode(current))),
+                patch.object(observation, "scope", return_value=Path("/repo/lb/work.json")),
+                self.assertRaisesRegex(LbError, "known binding baseline cannot reset"),
+            ):
+                supplied = {"binding": saved["binding"], "baseline": baseline}
+                observation._configure(
+                    doc, [supplied], [wait_state.initial(supplied)], "token", True
+                )
+        matching = {"binding": saved["binding"], "baseline": saved["baseline"]}
+        with (
+            patch.object(observation, "_snapshot", return_value=(current, "token", observation.encode(current))),
+            patch.object(observation, "scope", return_value=Path("/repo/lb/work.json")),
+        ):
+            result = observation._configure(
+                doc, [matching], [wait_state.initial(matching)], "token", True
+            )
+        self.assertEqual(result["observation"]["targets"], [saved])
+
     def test_first_empty_configuration_is_complete(self):
         doc = SimpleNamespace(metadata={"document": {"identity": {"uuid": "a" * 32}}})
         with (

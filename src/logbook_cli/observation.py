@@ -241,7 +241,10 @@ def _configure(doc, targets, contexts, expected, dry_run):
     for item, cursor in zip(targets, contexts):
         key = hashlib.sha256(encode(item["binding"])).hexdigest()
         if key in known:
-            if item.get("baseline", {}) != known[key]["target"].get("baseline", {}):
+            if (
+                "baseline" in item
+                and item["baseline"] != known[key]["target"].get("baseline", {})
+            ):
                 raise LbError(
                     "invalid_transition: known binding baseline cannot reset",
                     EXIT_REFUSED,
