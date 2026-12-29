@@ -42,6 +42,30 @@ DECISION = click.option(
 )
 
 
+INPUT = click.option(
+    "--input-file",
+    required=True,
+    metavar="FILE",
+    help="JSON input file inside the repository root.",
+)
+BASIS = click.option(
+    "--basis",
+    required=True,
+    help="Evidence or explicit decision authorizing this transition.",
+)
+THINKING = click.option(
+    "--thinking",
+    required=True,
+    metavar="FILE",
+    help="Bound Thinking file; --expect-version refers to this file.",
+)
+DISPATCH_ID = click.argument("dispatch_id")
+
+
+EXECUTION_TOKEN = click.option(
+    "--expect-execution-version", "execution_token", required=True
+)
+
 def options(*decorators):
     def apply(function):
         for decorator in reversed(decorators):
@@ -275,3 +299,22 @@ def run_query(service, root, log, json, **options):
     else:
         result = query_result(**value)
     finish(result, json)
+
+
+def route(group, name, service, *parameters, **fixed):
+    """Adapt shared CLI options to a service without adding orchestration."""
+
+    def callback(root, json, **kwargs):
+        if group.name == "observation":
+            from logbook_cli.document import EXIT_REFUSED, LbError
+            from logbook_cli.services.common import load
+
+            if load(resolve_root(root), kwargs["log"]).markdown_authority:
+                raise LbError(
+                    "retired Observation interface; use agent monitoring", EXIT_REFUSED
+                )
+        result = service(root=resolve_root(root), **kwargs, **fixed)
+        finish(result if isinstance(result, Result) else Result(result), json)
+
+    callback.__name__ = name.replace("-", "_")
+    group.command(name)(options(ROOT, *parameters, JSON)(callback))
