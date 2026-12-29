@@ -1,6 +1,7 @@
 import fcntl
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,6 +21,23 @@ class EditTests(unittest.TestCase):
         write.assert_not_called()
         self.assertTrue(result["sync_required"])
         self.assertFalse(result["document_saved"])
+
+    def test_edit_refuses_a_changed_source_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            thinking = root / "thinking.md"
+            thinking.write_text("# Thinking\n")
+            log = root / "log.md"
+            source = markdown_document(b"# Work\n- [ ] Original\n", log, root)
+            log.write_text("# Work\n- [ ] Changed\n")
+            doc = markdown_document(thinking.read_bytes(), thinking, root)
+            with (
+                patch.object(unified, "writer", return_value=nullcontext()),
+                patch.object(unified, "locate", return_value=(None, None)),
+                self.assertRaisesRegex(LbError, "source Logbook changed during edit"),
+            ):
+                edit_document(doc, "# Updated\n", source_document=source)
+            self.assertEqual(thinking.read_text(), "# Thinking\n")
 
 
 class LegacyMarkdownWriterTests(unittest.TestCase):

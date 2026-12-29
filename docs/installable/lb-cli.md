@@ -1506,14 +1506,18 @@ and whose row has no ID, use its one-based position in the full, unfiltered
 scope, object, action, route reference and environment or preflight selectors
 from the old row. Record the current criteria digest from `lb log route`,
 verified skills and a source for the fresh observation. Both criteria digests
-must be distinct lowercase SHA-256 strings. The old row must still be active.
-Retain it exactly as recorded and use only one replacement reference on the
+must be lowercase SHA-256 strings. The writer checks that the old row is
+active, its criteria digest differs from the current Logbook Task, and the new
+digest matches. Keep each selector's presence, value and JSON type, including
+when a later observation uses `supersedes` on this replacement chain.
+Retain the old row exactly as recorded and use only one replacement reference on the
 new row. Apply with `record-readiness`, run `lb log sync-state THINKING`, and
 recheck readiness. Replacement stays within that observation's scope and leaves
 other blockers and authorization checks in force. A fresh ready row without
 the explicit reference leaves the legacy observation active. Align write-capable
 and readiness-checking launchers before using this field. Older readers keep the
-legacy observation active.
+legacy observation active. Later criteria changes leave the saved relationship
+readable and require fresh evidence for readiness.
 
 Observations can supply an `inputs` map from project-relative
 file keys (for example, `inputs/candidate.json`) to SHA-256 digests. Use keys

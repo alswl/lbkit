@@ -444,6 +444,142 @@ class RouteEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(LbError, "legacy replacement"):
             active_records("observations", [old, revised, {**revised, "id": "another"}])
 
+    def test_legacy_replacement_preserves_selector_presence_and_json_type(self):
+        old = {
+            "task_id": "A", "action": "takeover", "status": "ready",
+            "route_ref": "route", "criteria_digest": "0" * 64,
+        }
+        revised = {**old, "id": "new", "supersedes_legacy": 1, "criteria_digest": "1" * 64}
+        for field in ("machine", "candidate_ref", "scope", "object", "actor", "check_id", "subject_id"):
+            for first, second in (({}, {field: None}), ({field: None}, {}), ({field: True}, {field: 1})):
+                with self.subTest(field=field, first=first, second=second):
+                    with self.assertRaisesRegex(LbError, "legacy replacement"):
+                        active_records("observations", [old | first, revised | second])
+
+        later = {**old, "id": "next", "supersedes": revised["id"]}
+        with self.assertRaisesRegex(LbError, "same scope"):
+            active_records(
+                "observations", [old | {"machine": None}, revised | {"machine": None}, later]
+            )
+
+    def test_legacy_replacement_checks_actual_logbook_criteria_before_edit(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from logbook_cli.repository import markdown_document
+        from logbook_cli.services.route_evidence import update_evidence
+        from logbook_cli.task_identity import criteria, lookup
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            log = root / "log.md"
+            thinking = root / "thinking.md"
+            log_text = b"# Work\n\n## Stage 1\n\n- [ ] Task\n    <!-- lb-task A -->\n"
+            doc = markdown_document(log_text, log, root)
+            current = criteria(lookup(doc, "A")[0])
+            old = {
+                "task_id": "A", "action": "takeover", "status": "ready",
+                "route_ref": "route", "criteria_digest": current,
+                "expires_at": "2020-01-01T00:00:00Z", "source": "prior check",
+            }
+            previous = {
+                "run_ref": "run", "confirmations": [], "grants": [],
+                "observations": [old],
+            }
+            initial = replace_evidence("# Thinking\n", previous)
+            thinking.write_text(initial)
+            revised = {
+                "id": "new", "supersedes_legacy": 1, "criteria_digest": "1" * 64,
+                "status": "ready", "skills": [], "source": "new check",
+                "task_id": "A", "route_ref": "route", "action": "takeover",
+            }
+            later = {
+                **{key: value for key, value in revised.items() if key != "supersedes_legacy"},
+                "id": "later", "supersedes": "new", "criteria_digest": current,
+            }
+            run = {"identity": {
+                "run_id": "run", "log_path": "log.md",
+                "document_paths": ["log.md", "thinking.md"],
+            }}
+            proposed = {**previous, "observations": [old, revised, later]}
+            with (
+                patch("logbook_cli.unified.locate", return_value=(None, run)),
+                patch("logbook_cli.repository.sync_status", return_value="synced"),
+                patch("logbook_cli.repository.edit_document") as edit,
+            ):
+                for dry_run in (True, False):
+                    with self.subTest(dry_run=dry_run):
+                        with self.assertRaisesRegex(LbError, "current Task criteria") as error:
+                            update_evidence(doc, "thinking.md", proposed, dry_run)
+                        self.assertEqual(error.exception.code, EXIT_REFUSED)
+                edit.assert_not_called()
+            self.assertEqual(thinking.read_text(), initial)
+
+    def test_legacy_replacement_replay_survives_later_criteria_changes(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from logbook_cli.repository import markdown_document
+        from logbook_cli.services.route_evidence import update_evidence
+        from logbook_cli.task_identity import criteria, lookup
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            log = root / "log.md"
+            thinking = root / "thinking.md"
+            log_text = b"# Work\n\n## Stage 1\n\n- [ ] Task\n    <!-- lb-task A -->\n"
+            doc = markdown_document(log_text, log, root)
+            old = {
+                "task_id": "A", "action": "takeover", "status": "ready",
+                "route_ref": "route", "criteria_digest": "0" * 64, "source": "prior check",
+            }
+            previous = {
+                "run_ref": "run", "confirmations": [], "grants": [],
+                "observations": [old],
+            }
+            thinking.write_text(replace_evidence("# Thinking\n", previous))
+            revised = {
+                **old, "supersedes_legacy": 1, "criteria_digest": criteria(lookup(doc, "A")[0]),
+                "skills": [], "source": "new check",
+            }
+            run = {"identity": {
+                "run_id": "run", "log_path": "log.md",
+                "document_paths": ["log.md", "thinking.md"],
+            }}
+            with (
+                patch("logbook_cli.unified.locate", return_value=(None, run)),
+                patch("logbook_cli.repository.sync_status", return_value="synced"),
+                patch("logbook_cli.repository.edit_document") as edit,
+            ):
+                for invalid in (
+                    {**revised, "criteria_digest": "1" * 64},
+                    {**revised, "task_id": "missing"},
+                ):
+                    # Keep both rows in the same scope to isolate the lookup and digest checks.
+                    target = {**old, "task_id": invalid["task_id"]}
+                    history = {**previous, "observations": [target]}
+                    thinking.write_text(replace_evidence("# Thinking\n", history))
+                    with self.assertRaisesRegex(LbError, "current Task criteria|unknown task ID"):
+                        update_evidence(
+                            doc, "thinking.md", {**history, "observations": [target, invalid]}
+                        )
+                edit.assert_not_called()
+                thinking.write_text(replace_evidence("# Thinking\n", previous))
+                proposed = {**previous, "observations": [old, revised]}
+                update_evidence(doc, "thinking.md", proposed)
+                self.assertIs(edit.call_args.kwargs["source_document"], doc)
+                saved = edit.call_args.args[1]
+                thinking.write_text(saved)
+
+                changed_doc = markdown_document(log_text.replace(b"Task", b"Changed Task"), log, root)
+                update_evidence(changed_doc, "thinking.md", proposed)
+                self.assertIsNone(edit.call_args.kwargs["source_document"])
+                self.assertEqual(edit.call_args.args[1], saved)
+                history = parse_evidence(saved)["observations"]
+                self.assertEqual(active_records("observations", history), history[1:])
+
     def test_quoted_heading_inside_fence_is_ordinary_prose(self):
         text = "# Thinking\n\n```markdown\n## 路线确认与预检\n```\n"
         self.assertIsNone(parse_evidence(text))

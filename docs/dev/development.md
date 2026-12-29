@@ -316,6 +316,19 @@ Consumers with in-flight readiness observations recorded using invocation-root
 input keys must verify the current files and record project-relative evidence
 before their next first start. Preserve the previous records as history.
 
+Align readiness readers and writers before recording `supersedes_legacy` in a
+shared Run. When recording the replacement, the writer compares both digests
+against the current Logbook Task. The historical digest must be stale and the
+replacement digest must match. Keep all scope selectors, including their
+presence and JSON types, throughout the replacement chain. A later criteria
+change leaves the recorded relationship readable and subjects the active
+observation to the normal readiness checks.
+
+Older readers do not recognize `supersedes_legacy` and keep the original
+observation active. On rollback, retain the complete Thinking history and
+revalidate readiness with the launchers that will perform dispatch or takeover
+before resuming work.
+
 Route fingerprints include authorized directory contents and Stage goals in
 the applicable review scope. For an old fingerprint, recover the original
 reviewed text and authorization before recording a decision against the current

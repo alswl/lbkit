@@ -3,7 +3,7 @@
 import json
 import re
 
-from logbook_cli import state, unified
+from logbook_cli import state, task_identity, unified
 from logbook_cli.document import (
     EXIT_REFUSED,
     LbError,
@@ -22,6 +22,11 @@ JSON_BLOCK = re.compile(
 )
 FIELDS = {"run_ref", "confirmations", "observations", "grants"}
 CRITERIA_DIGEST = re.compile(r"[0-9a-f]{64}")
+OBSERVATION_SCOPE = ("scope", "task_id", "object", "action")
+LEGACY_OBSERVATION_SCOPE = (
+    *OBSERVATION_SCOPE, "route_ref", "machine", "actor", "candidate_ref",
+    "check_id", "subject_id",
+)
 
 
 def _validate_observation(row):
@@ -289,7 +294,20 @@ def update_evidence(doc, thinking, proposed, dry_run=False):
     first_new = len(previous["observations"]) if previous is not None else 0
     base = state.project(doc.path, doc.root)
     field = "observations.inputs"
-    for row in value["observations"][first_new:]:
+    observations = value["observations"]
+    source_document = None
+    for row in observations[first_new:]:
+        if "supersedes_legacy" in row:
+            old = observations[row["supersedes_legacy"] - 1]
+            task, _, _ = task_identity.lookup(doc, row["task_id"])
+            current = task_identity.criteria(task)
+            if old["criteria_digest"] == current or row["criteria_digest"] != current:
+                raise LbError(
+                    "legacy replacement requires a stale predecessor and a replacement "
+                    "matching the current Task criteria",
+                    EXIT_REFUSED,
+                )
+            source_document = doc
         inputs = row.get("inputs", {})
         if not isinstance(inputs, dict):
             raise LbError(
@@ -299,10 +317,16 @@ def update_evidence(doc, thinking, proposed, dry_run=False):
         for name in inputs:
             state.project_relative_path(base, name, field)
     changed = replace_evidence(target.text, value)
-    return edit_document(target, changed, dry_run)
+    return edit_document(target, changed, dry_run, source_document=source_document)
 
 
-def _legacy_predecessor(row, records, position, replaced, scope_keys):
+def _legacy_scope(row):
+    return unified.encode({
+        key: row[key] for key in LEGACY_OBSERVATION_SCOPE if key in row
+    })
+
+
+def _legacy_predecessor(row, records, position, replaced):
     reference = row["supersedes_legacy"]
     error = LbError(
         "legacy replacement requires an earlier active ID-less ready Task "
@@ -326,13 +350,7 @@ def _legacy_predecessor(row, records, position, replaced, scope_keys):
         or not row["task_id"].strip()
         or not isinstance(row.get("route_ref"), str)
         or not row["route_ref"].strip()
-        or any(
-            row.get(key) != old.get(key)
-            for key in (
-                *scope_keys, "route_ref", "machine", "actor", "candidate_ref",
-                "check_id", "subject_id",
-            )
-        )
+        or _legacy_scope(row) != _legacy_scope(old)
         or not all(
             isinstance(digest, str) and CRITERIA_DIGEST.fullmatch(digest)
             for digest in (old.get("criteria_digest"), row.get("criteria_digest"))
@@ -346,12 +364,13 @@ def _legacy_predecessor(row, records, position, replaced, scope_keys):
 def active_records(kind, records):
     scope_keys = {
         "confirmations": ("scope",),
-        "observations": ("scope", "task_id", "object", "action"),
+        "observations": OBSERVATION_SCOPE,
         "grants": ("scope", "task_id", "actor", "action"),
     }[kind]
     active = []
     by_id = {}
     replaced = set()
+    legacy_lineage = set()
     for position, row in enumerate(records, start=1):
         if kind == "observations":
             _validate_observation(row)
@@ -373,7 +392,8 @@ def active_records(kind, records):
                 )
             continue
         if kind == "observations" and "supersedes_legacy" in row:
-            replaced.add(_legacy_predecessor(row, records, position, replaced, scope_keys))
+            replaced.add(_legacy_predecessor(row, records, position, replaced))
+            legacy_lineage.add(position)
         elif "supersedes" in row:
             if (
                 identity is None
@@ -389,7 +409,15 @@ def active_records(kind, records):
                     "route evidence replacement must identify an active record in the same scope",
                     EXIT_REFUSED,
                 )
-            replaced.add(by_id[predecessor])
+            prior_position = by_id[predecessor]
+            if prior_position in legacy_lineage:
+                if _legacy_scope(row) != _legacy_scope(records[prior_position - 1]):
+                    raise LbError(
+                        "legacy observation successors must stay in the same scope",
+                        EXIT_REFUSED,
+                    )
+                legacy_lineage.add(position)
+            replaced.add(prior_position)
         if identity is not None:
             by_id[identity] = position
         active.append((position, row))
