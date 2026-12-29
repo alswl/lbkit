@@ -296,7 +296,9 @@ def require_synced(root, log, task_id):
     return doc, task
 
 
-def edit_document(doc, changed, dry_run=False, *, dependency_graph=None):
+def edit_document(
+    doc, changed, dry_run=False, *, dependency_graph=None, source_document=None
+):
     from logbook_cli.services import dependencies, dependency_transaction
 
     candidate = markdown_document(changed.encode(), doc.path, doc.root)
@@ -321,6 +323,14 @@ def edit_document(doc, changed, dry_run=False, *, dependency_graph=None):
             if state.read_regular(doc.root, doc.path) != doc.data:
                 raise LbError(
                     "document changed during edit; reread before applying semantic change",
+                    EXIT_REFUSED,
+                )
+            if (
+                source_document is not None
+                and state.read_regular(doc.root, source_document.path) != source_document.data
+            ):
+                raise LbError(
+                    "source Logbook changed during edit; reread before applying semantic change",
                     EXIT_REFUSED,
                 )
             is_log = current and state.section(doc.path, doc.root) == current["identity"]["log_path"]

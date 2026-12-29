@@ -16,6 +16,7 @@ def attribution(row):
         for k in (
             "id",
             "supersedes",
+            "supersedes_legacy",
             "task_id",
             "scope",
             "action",
