@@ -304,6 +304,48 @@ class FirstStartReadinessTests(unittest.TestCase):
                     )
                     self.assertEqual(gaps, [] if source == "valid" else [expected])
 
+    def test_legacy_ready_replacement_still_requires_current_evidence_and_authorization(self):
+        from logbook_cli.services.route_evidence import merge_evidence
+        from logbook_cli.task_identity import criteria
+
+        root = Path.cwd()
+        task = parse_text(
+            b"# Example\n\n## Stage 1\n\n- [ ] Verify result\n",
+            root / "log.md", root,
+        ).stages[0].tasks[0]
+        basis = {"route_ref": "route", "source": "verified fixture"}
+        old = {
+            **basis, "task_id": "A", "action": "takeover", "status": "ready",
+            "criteria_digest": "0" * 64, "skills": [],
+        }
+        current = {**old, "criteria_digest": criteria(task)}
+        grant = {**basis, "task_id": "A", "action": "takeover", "actor": "runner"}
+        previous = {
+            "run_ref": "run", "confirmations": [{**basis, "status": "confirmed"}],
+            "observations": [old], "grants": [{**grant, "status": "granted"}],
+        }
+        explicit = {**current, "supersedes_legacy": 1}
+        for observations, grants, expected in (
+            ([current], [], ["preflight"]),
+            ([explicit], [], []),
+            ([{**explicit, "criteria_digest": "1" * 64}], [], ["preflight"]),
+            ([explicit, {**current, "status": "blocked"}], [], ["preflight"]),
+            ([explicit, {**current, "action": "dispatch", "status": "blocked"}], [], []),
+            ([explicit], [{**grant, "status": "revoked"}], ["authorization"]),
+        ):
+            with self.subTest(observations=observations, grants=grants):
+                proposed = {
+                    **previous, "observations": [old, *observations],
+                    "grants": [*previous["grants"], *grants],
+                }
+                data = merge_evidence(previous, proposed, "run")
+                gaps = []
+                _evaluate_evidence(
+                    data, "route", "A", "runner", "takeover",
+                    lambda kind, *_: gaps.append(kind), task=task,
+                )
+                self.assertEqual(gaps, expected)
+
     def test_ready_and_blocked_observations_only_apply_to_their_action(self):
         basis = {"source": "observed evidence", "route_ref": "route"}
         ready = {**basis, "task_id": "A", "status": "ready"}

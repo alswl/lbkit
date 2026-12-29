@@ -2,7 +2,12 @@ import json
 import unittest
 
 from logbook_cli.document import EXIT_REFUSED, LbError
-from logbook_cli.services.route_evidence import parse_evidence, replace_evidence
+from logbook_cli.services.route_evidence import (
+    active_records,
+    merge_evidence,
+    parse_evidence,
+    replace_evidence,
+)
 
 
 class RouteEvidenceTests(unittest.TestCase):
@@ -111,7 +116,12 @@ class RouteEvidenceTests(unittest.TestCase):
         }
         for kind in ("confirmations", "observations", "grants"):
             valid = {**base, kind: [{"source": "verified fixture source"}]}
-            self.assertEqual(merge_evidence(None, valid, "run"), valid)
+            result = merge_evidence(None, valid, "run")
+            if kind == "observations":
+                self.assertIn("id", result[kind][0])
+                self.assertEqual(merge_evidence(result, valid, "run"), result)
+            else:
+                self.assertEqual(result, valid)
             for record in (
                 {"source": {"kind": "human_instruction", "ref": "fixture source"}},
                 {"source": " \t "},
@@ -307,7 +317,10 @@ class RouteEvidenceTests(unittest.TestCase):
                                 *previous["observations"], {**observation, "status": status},
                             ]}
                             update_evidence(doc, "project/thinking.md", proposed, dry_run=dry_run)
-                            self.assertEqual(parse_evidence(edit.call_args.args[1]), proposed)
+                            self.assertEqual(
+                                parse_evidence(edit.call_args.args[1]),
+                                merge_evidence(previous, proposed, "run"),
+                            )
                             self.assertIs(edit.call_args.args[2], dry_run)
                 edit.reset_mock()
                 for key in ("../candidate", str(project / "candidate"), "./candidate"):
@@ -365,6 +378,71 @@ class RouteEvidenceTests(unittest.TestCase):
         ):
             with self.subTest(row=row), self.assertRaises(LbError):
                 active_records("observations", [original, row])
+
+    def test_legacy_replacement_preserves_history_and_is_idempotent(self):
+        old = {
+            "task_id": "A", "action": "takeover", "status": "ready",
+            "route_ref": "route", "criteria_digest": "0" * 64,
+            "skills": [], "source": "previous check",
+        }
+        previous = {
+            "run_ref": "run", "confirmations": [], "grants": [],
+            "observations": [old],
+        }
+        revised = {
+            **old, "supersedes_legacy": 1, "criteria_digest": "1" * 64,
+            "source": "current check",
+        }
+        proposed = {**previous, "observations": [old, revised]}
+        saved = merge_evidence(previous, proposed, "run")
+        historical, current = saved["observations"]
+        self.assertEqual(historical, old)
+        self.assertNotIn("id", historical)
+        self.assertRegex(current["id"], r"^obs-[0-9a-f]{64}$")
+        self.assertEqual(current, {**revised, "id": current["id"]})
+        self.assertEqual(active_records("observations", saved["observations"]), [current])
+        self.assertEqual(merge_evidence(previous, proposed, "run"), saved)
+        self.assertEqual(merge_evidence(saved, proposed, "run"), saved)
+        self.assertEqual(
+            merge_evidence(saved, {**saved, "observations": [old, current, revised]}, "run"),
+            saved,
+        )
+        later = {**old, "id": "next", "supersedes": current["id"]}
+        self.assertEqual(active_records("observations", [old, current, later]), [later])
+        duplicate_update = {**proposed, "observations": [old, revised, revised, later]}
+        extended = merge_evidence(previous, duplicate_update, "run")
+        self.assertEqual(extended["observations"], [old, current, later])
+        self.assertEqual(merge_evidence(extended, duplicate_update, "run"), extended)
+        with self.assertRaisesRegex(LbError, "history changed"):
+            merge_evidence(
+                saved, {**saved, "observations": [{**old, "id": "retroactive"}, current]}, "run"
+            )
+
+    def test_legacy_replacement_rejects_invalid_references_and_scope(self):
+        old = {
+            "task_id": "A", "action": "takeover", "status": "ready",
+            "route_ref": "route", "criteria_digest": "0" * 64,
+        }
+        revised = {**old, "id": "new", "supersedes_legacy": 1, "criteria_digest": "1" * 64}
+        cases = [
+            ({**old, "status": "blocked"}, revised),
+            ({**old, "id": "old"}, revised),
+            ({**old, "machine": "local"}, revised),
+            (old, {**revised, "status": "blocked"}),
+            (old, {**revised, "action": "dispatch"}),
+            (old, {**revised, "task_id": "B"}),
+            (old, {**revised, "route_ref": "another route"}),
+            (old, {**revised, "criteria_digest": old["criteria_digest"]}),
+            (old, {**revised, "supersedes": "old"}),
+            *[(old, {**revised, "supersedes_legacy": ref}) for ref in (0, -1, 2, 3, True, "1")],
+        ]
+        for target, replacement in cases:
+            with self.subTest(target=target, replacement=replacement):
+                with self.assertRaisesRegex(LbError, "legacy replacement") as error:
+                    active_records("observations", [target, replacement])
+                self.assertEqual(error.exception.code, EXIT_REFUSED)
+        with self.assertRaisesRegex(LbError, "legacy replacement"):
+            active_records("observations", [old, revised, {**revised, "id": "another"}])
 
     def test_quoted_heading_inside_fence_is_ordinary_prose(self):
         text = "# Thinking\n\n```markdown\n## 路线确认与预检\n```\n"

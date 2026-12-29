@@ -1047,10 +1047,24 @@ submitted or unknown operation. Dry-run inspects live state but writes and sends
 nothing.
 
 On timeout or interruption the outcome stays unknown. Inspect the runtime and
-record `transport-resolution` with delivery evidence; an idle recipient is not
-proof of non-delivery. Observed non-delivery permits a new operation ID under the
-existing permission; observed delivery never permits a resend. If transport
-succeeds but the receipt cannot be saved, send exits 4 with the actual receipt and
+use `lb log execution context LOG --json` to identify the original operation
+and get the current execution token. If the runtime evidence proves a safe
+abort before submission, write a `transport-resolution` fact with a stable
+`id`, the original `operation_id`, `outcome: "not_submitted"`, and
+`source: {"kind": "runtime_observation", "ref": "…"}` citing that evidence.
+Submit it in the `facts` array with `lb log execution record LOG --input-file
+FILE --expect-version TOKEN --json`. Replay the identical fact with its
+original ID and a fresh token. The reconciliation records evidence without
+sending. It removes that operation's unknown-delivery hold. A new send for
+another Task still requires its own current authorization, binding and
+readiness. A retry of a proven unsubmitted send requires a new operation ID
+and valid permission.
+
+An idle recipient, missing acceptance or a timeout alone leaves delivery
+unknown. Record `submitted` only when submission is verified and handle
+acceptance and ownership as separate handoff observations. A submitted operation
+cannot be reclassified as `not_submitted` through transport resolution.
+If transport succeeds but the receipt cannot be saved, send exits 4 with the actual receipt and
 `record_saved: false`. There is no automatic retry or exactly-once guarantee.
 
 ### Records, presentation and limits
@@ -1282,12 +1296,28 @@ An omitted ID retains the evidence-based path. External preparation cannot be
 converted into adapter mode or bypass another pending attempt. Reconcile accepts a
 receipt with receipt_id, outcome (submitted/confirmed/not_submitted), answer_digest,
 matching question_id when present, and nonempty evidence. Supplied receipts remain
-caller-attributed; a native probe remains adapter-attributed. not_submitted additionally
-requires affirmative non_submission evidence and, for external execution,
-executor_terminated=true. Idle, timeout and lock possession are not evidence of
-non-submission. Confirmed receipt and Event resolution commit together. Replaying
-the same operation checks the saved Event's question ID even for older intents.
-A valid replay skips live question checks. A new ID cannot bypass uncertain delivery.
+caller-attributed. A native probe remains adapter-attributed.
+
+To withdraw an external preparation, stop the executor, verify that no answer
+was sent and prevent that executor from sending later. Use
+`lb agent answer reconcile LOG OPERATION --expect-version TOKEN --input-file RECEIPT --json`
+with the latest Observation token and the original operation ID. Set
+`outcome` to `not_submitted`, include `non_submission` as a nonempty,
+non-whitespace JSON string explaining the affirmative evidence of non-submission,
+and set `executor_terminated` to JSON `true` for external execution. Include
+references to the underlying evidence in `evidence`. An idle executor, timeout
+or lock possession alone cannot establish non-submission.
+
+The receipt is retained on the Answer. The question Event stays open unless
+resolved separately. A pending Answer can defer resolving even an unrelated
+settled Event on the same binding or removing that binding's listener target.
+After valid reconciliation, reread context and repeat the Event resolution or
+target change with the latest token and any other applicable checks. Replay
+the identical caller receipt with the same receipt ID and current token.
+Conflicting receipt contents are refused. A confirmed receipt and Event
+resolution commit together, with the saved question ID checked even for
+older intents. A valid replay skips live question checks. Uncertain delivery
+continues to block a new Answer ID.
 
 State is private consumer runtime data at `project/lb/observations/<document-id>.json`.
 The cooperating single-location transaction uses safe no-follow directory descriptors,
@@ -1462,8 +1492,30 @@ Before writing action-specific observations in a shared run, compare
 `--build-identity` from the actual launchers that can start work there. Older
 clients read action-specific observations as common evidence.
 
-Readiness evidence can include stable `id` and an explicit `supersedes` for a
-same-scope record. Observations can supply an `inputs` map from project-relative
+New observations receive a stable `id` from `record-readiness` when omitted.
+Supply your own ID or reread the saved evidence to cite the assigned ID in
+`supersedes` for a same-scope record. Preserve the full saved arrays when
+appending evidence. Replaying the same update preserves its assigned IDs
+without appending duplicate observations.
+
+To replace a legacy ready Task observation whose criteria digest is obsolete
+and whose row has no ID, use its one-based position in the full, unfiltered
+`observations` array from `lb log readiness … --json` as the integer
+`supersedes_legacy` on a new ready observation. For example,
+`"supersedes_legacy": 1` identifies the first saved observation. Copy the Task,
+scope, object, action, route reference and environment or preflight selectors
+from the old row. Record the current criteria digest from `lb log route`,
+verified skills and a source for the fresh observation. Both criteria digests
+must be distinct lowercase SHA-256 strings. The old row must still be active.
+Retain it exactly as recorded and use only one replacement reference on the
+new row. Apply with `record-readiness`, run `lb log sync-state THINKING`, and
+recheck readiness. Replacement stays within that observation's scope and leaves
+other blockers and authorization checks in force. A fresh ready row without
+the explicit reference leaves the legacy observation active. Align write-capable
+and readiness-checking launchers before using this field. Older readers keep the
+legacy observation active.
+
+Observations can supply an `inputs` map from project-relative
 file keys (for example, `inputs/candidate.json`) to SHA-256 digests. Use keys
 without absolute prefixes or parent traversal. `record-readiness` validates
 the map and key form of new observations and can save findings about missing
