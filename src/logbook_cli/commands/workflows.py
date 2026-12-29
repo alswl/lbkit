@@ -2,6 +2,7 @@
 
 import click
 
+from logbook_cli.commands import query_output
 from logbook_cli.commands.common import (
     BASIS,
     DOCUMENT_TOKEN,
@@ -208,7 +209,10 @@ def instance_status(root, name, log, input_file, receipt_file, json):
     from logbook_cli.commands.common import run_query
     from logbook_cli.services.instance_status import instance_status as service
 
-    run_query(service, root, log, json, name=name, input_file=input_file, receipt_file=receipt_file)
+    run_query(
+        service, query_output.instance_status, root, log, json,
+        name=name, input_file=input_file, receipt_file=receipt_file,
+    )
 
 
 def register_status():

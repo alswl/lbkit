@@ -2,7 +2,8 @@
 
 import click
 
-from logbook_cli.query_contract import query_error, query_gap, query_result
+from logbook_cli.commands.query_output import query_error
+from logbook_cli.query_contract import QueryFailure, query_gap
 from logbook_cli.render import render
 from logbook_cli.services.common import Result
 
@@ -65,6 +66,7 @@ DISPATCH_ID = click.argument("dispatch_id")
 EXECUTION_TOKEN = click.option(
     "--expect-execution-version", "execution_token", required=True
 )
+
 
 def options(*decorators):
     def apply(function):
@@ -287,17 +289,15 @@ def diagnostic_callback(callback):
     return wrapped
 
 
-def run_query(service, root, log, json, **options):
-    from logbook_cli.document import EXIT_REFUSED, LbError
+def run_query(service, present, root, log, json, **options):
+    from logbook_cli.document import LbError
 
     try:
-        value = service(resolve_root(root), log, **options)
-    except LbError as exc:
+        result = present(service(resolve_root(root), log, **options))
+    except (LbError, QueryFailure) as exc:
         result = query_error(exc)
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
-        result = query_error(LbError("read failed", EXIT_REFUSED))
-    else:
-        result = query_result(**value)
+        result = query_error(QueryFailure("refused"))
     finish(result, json)
 
 
@@ -305,14 +305,6 @@ def route(group, name, service, *parameters, **fixed):
     """Adapt shared CLI options to a service without adding orchestration."""
 
     def callback(root, json, **kwargs):
-        if group.name == "observation":
-            from logbook_cli.document import EXIT_REFUSED, LbError
-            from logbook_cli.services.common import load
-
-            if load(resolve_root(root), kwargs["log"]).markdown_authority:
-                raise LbError(
-                    "retired Observation interface; use agent monitoring", EXIT_REFUSED
-                )
         result = service(root=resolve_root(root), **kwargs, **fixed)
         finish(result if isinstance(result, Result) else Result(result), json)
 

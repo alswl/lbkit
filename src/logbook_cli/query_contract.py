@@ -1,7 +1,5 @@
 """Query envelopes and layout-specific write requirements."""
 
-from logbook_cli.services.common import Result, SnapshotChanged
-
 
 def query_scope(doc, *, task_id=None, route_ref=None):
     identity = doc.metadata.get("document", {}).get("identity", {})
@@ -11,6 +9,21 @@ def query_scope(doc, *, task_id=None, route_ref=None):
         "route_ref": route_ref,
         "task_id": task_id,
     }
+
+
+class QueryFailure(Exception):
+    """A semantic query failure with only safe response metadata."""
+
+    def __init__(self, reason, *, scope=None, effects=None):
+        super().__init__(reason)
+        self.reason = reason
+        self.scope = scope
+        self.effects = effects
+
+
+def supports_layout(doc, *, unified):
+    """Check the declared operation layout. None allows either layout."""
+    return unified is None or unified == doc.markdown_authority
 
 
 def write_requirements(doc):
@@ -52,47 +65,21 @@ def query_gap(
     }
 
 
-def query_result(*, scope, decision, sources, gaps, text, **fields):
-    """Opt-in envelope. Existing commands still finish their original Result."""
-    return Result(
-        {
-            **fields,
-            "scope": scope,
-            "decision": decision,
-            "sources": sources,
-            "gaps": gaps,
-        },
-        text=text.rstrip() + "\n",
-    )
+def query_result(*, scope, decision, sources, gaps, **fields):
+    """Assemble the structured query envelope in its public field order."""
+    return {
+        **fields,
+        "scope": scope,
+        "decision": decision,
+        "sources": sources,
+        "gaps": gaps,
+    }
 
 
-def query_error(error, *, scope=None, effects=None, unknown_delivery=False):
-    """Preserve exit status without echoing raw paths, messages or credentials."""
-    code = (
-        "unknown_delivery"
-        if unknown_delivery
-        else {
-            2: "invalid_input",
-            3: "missing_or_ambiguous",
-            4: "refused",
-            5: "denied",
-        }.get(error.code, "failed")
-    )
-    if not unknown_delivery and isinstance(error, SnapshotChanged):
-        code = "inconsistent_snapshot"
-    if error.code == 3 and error.message in {
-        "duplicate_identity",
-        "invalid_identity",
-        "missing_identity",
-    }:
-        code = error.message
-    return Result(
-        {
-            "scope": scope,
-            "error": code,
-            "effects": effects,
-            "gaps": [query_gap(code, scope)],
-        },
-        code=error.code,
-        text=f"{code}\n",
-    )
+def query_failure_fields(reason, *, scope=None, effects=None):
+    return {
+        "scope": scope,
+        "error": reason,
+        "effects": effects,
+        "gaps": [query_gap(reason, scope)],
+    }

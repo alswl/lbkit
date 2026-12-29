@@ -1,8 +1,8 @@
 """Read-only preparation. A seat observation is never a send permit."""
 
 from logbook_cli import execution, lifecycle, task_identity
-from logbook_cli.document import EXIT_PATH, LbError
-from logbook_cli.query_contract import query_gap, query_scope
+from logbook_cli.document import LbError
+from logbook_cli.query_contract import QueryFailure, query_gap, query_scope
 from logbook_cli.services import herdr_capacity, run_ownership, schedule, task_authority
 from logbook_cli.services import task_coordination as coordination
 from logbook_cli.services.common import query_route, query_snapshot, verify_query
@@ -45,7 +45,7 @@ def dispatch_check(root, log, *, task_id, live=False):
     try:
         task, _, _ = task_identity.lookup(doc, task_id)
     except LbError as exc:
-        raise LbError("invalid_identity", EXIT_PATH) from exc
+        raise QueryFailure("invalid_identity") from exc
     route, evidence = query_route(snapshot)
     records = (run or {}).get("execution", {})
     runtime = records.get("tasks", {}).get(task_id, {})
@@ -141,6 +141,7 @@ def dispatch_check(root, log, *, task_id, live=False):
         assignment_revision=runtime.get("assignment_revision"),
         coordinator_term=(run_ownership.view(records)["current"] or {}).get("term"),
         matching_seats=[dict(native, status=seat or "unverified")] if native else [],
+        seat=seat,
         capacity={k: v for k, v in capacity.items() if k != "occupied"},
         binding=(binding or {}).get("id"),
         launcher_checks=checks,
@@ -148,5 +149,4 @@ def dispatch_check(root, log, *, task_id, live=False):
             configured=monitored, listener=(monitor.get("listener") or {}).get("status")
         ),
         pending_operations=pending,
-        text=f"{task_id}: {seat or 'unverified'} | " + " -> ".join(steps + pending),
     )

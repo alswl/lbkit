@@ -146,24 +146,9 @@ def briefing(root, log):
     route, evidence = query_route(snapshot)
     data = summarize(snapshot, route, evidence)
     verify_query(snapshot, (route, evidence))
-    counts = data["counts"]
-    lines = [
-        f"{data['lifecycle']} / {counts['done']}/{counts['total']} / {snapshot.doc.sync_status}"
-    ]
-    for stage in data["stages"]:
-        lines.append(
-            f"{stage['stage']}: {stage['counts']['done']}/{stage['counts']['total']}"
-        )
-    lines.extend(
-        f"{b['task_id'] or b['locator']['line']} ({b['owner'] or 'unknown'}): {', '.join(b['reasons'])} {' '.join(b['clear_when'])}"
-        for b in data["blockers"]
-    )
-    if data["next"]:
-        lines.append(f"Next check: {data['next']['next_action']} (offline)")
     return dict(
         scope=query_scope(snapshot.doc, route_ref=route.get("route_ref")),
         decision="review",
         sources=views.query_sources(snapshot.doc),
-        text="\n".join(lines),
         **data,
     )

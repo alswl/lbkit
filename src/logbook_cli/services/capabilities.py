@@ -1,8 +1,13 @@
 """Layout support and provenance for one request, never a write authorization."""
 
 from logbook_cli import views
-from logbook_cli.document import EXIT_PATH, LbError
-from logbook_cli.query_contract import query_gap, query_scope, write_requirements
+from logbook_cli.query_contract import (
+    QueryFailure,
+    query_gap,
+    query_scope,
+    supports_layout,
+    write_requirements,
+)
 from logbook_cli.services.common import query_snapshot
 
 
@@ -18,7 +23,6 @@ def locate(doc, task_id, *, preview=False):
 
 
 def operations(doc):
-    unified = doc.markdown_authority
     rules = write_requirements(doc)
     rules["template"] = {
         "expect_version": True,
@@ -51,7 +55,7 @@ def operations(doc):
         ("monitoring", None, ("agent answer submit",)),
         ("template", None, ("workflow render",)),
     ):
-        supported = layout is None or layout == unified
+        supported = supports_layout(doc, unified=layout)
         requires_sync = layout is True and domain == "execution"
         reason = None
         if not supported:
@@ -76,19 +80,12 @@ def capabilities(root, log, *, task_id=None):
     if task_id is not None:
         locator, reason = locate(doc, task_id)
         if not locator:
-            raise LbError(reason, EXIT_PATH)
+            raise QueryFailure(reason)
     ops = operations(doc)
     if doc.markdown_authority and doc.sync_status != "synced":
         gaps.append(
             query_gap("sync_required", "projection", next_action="log sync-state")
         )
-    lines = [f"{layout} / {doc.sync_status}"]
-    if locator:
-        lines.append(f"{task_id} {locator['path']}:{locator['line']}")
-    lines.extend(
-        f"{name}: {op['reason'] or op['context'] or 'no token'}"
-        for name, op in ops.items()
-    )
     return dict(
         scope=query_scope(doc, task_id=task_id),
         decision="inspect",
@@ -98,5 +95,4 @@ def capabilities(root, log, *, task_id=None):
         projection=doc.sync_status,
         operations=ops,
         locator=locator,
-        text="\n".join(lines),
     )

@@ -6,7 +6,7 @@ import json
 import os
 
 from logbook_cli.document import LbError, root_path
-from logbook_cli.query_contract import query_error, query_gap, query_result
+from logbook_cli.query_contract import QueryFailure, query_gap
 from logbook_cli.services import stack_build, stacks
 
 
@@ -35,11 +35,11 @@ def use(root, card, log_id, status, evidence, dry_run, expected):
             or isinstance(exc, stacks.StackError)
             and exc.status == "missing"
         )
-        return query_error(
-            LbError("card unavailable", 3 if missing else 4),
+        raise QueryFailure(
+            "missing_or_ambiguous" if missing else "refused",
             scope=scope,
             effects=dict(saved=bool(updated), sync_required=True if updated else None),
-        )
+        ) from exc
 
 
 def prepare(snapshot, scope, status, evidence, dry_run, expected, updated):
@@ -87,7 +87,7 @@ def prepare(snapshot, scope, status, evidence, dry_run, expected, updated):
             with snapshot.directory(stacks.CARDS) as fd:
                 stack_build.publish(snapshot, fd, {path: content}, [path], updated)
     decision = "preview" if dry_run else "saved" if changed else "unchanged"
-    return query_result(
+    return dict(
         scope=scope,
         decision=decision,
         sources=[path, stacks.CATALOG],
@@ -99,5 +99,4 @@ def prepare(snapshot, scope, status, evidence, dry_run, expected, updated):
         sync_required=bool(stale),
         preview=preview,
         diff=diff,
-        text=f"{decision} {path} sync_required={bool(stale)}\n{diff}preview {preview}",
     )

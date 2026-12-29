@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from logbook_cli.document import (
-    EXIT_REFUSED,
     Document,
     LbError,
     parse,
@@ -16,6 +15,7 @@ from logbook_cli.document import (
     safe_path,
 )
 from logbook_cli.edit import require_valid_candidate
+from logbook_cli.query_contract import QueryFailure
 from logbook_cli.storage import write_bytes
 
 
@@ -276,9 +276,9 @@ class QuerySnapshot:
         return step
 
 
-class SnapshotChanged(LbError):
+class SnapshotChanged(QueryFailure):
     def __init__(self):
-        super().__init__("inconsistent snapshot; reread context", EXIT_REFUSED)
+        super().__init__("inconsistent_snapshot")
 
 
 def query_snapshot(
@@ -299,7 +299,7 @@ def query_snapshot(
     path = safe_path(base, log, field="LOG")
     target, run = unified.locate(base, path)
     if run and run["identity"]["log_path"] != state.section(path, base):
-        raise LbError("expected the primary Logbook", EXIT_REFUSED)
+        raise QueryFailure("refused")
     doc = (
         read_document(base, path, load_dependencies=load_dependencies)
         if run

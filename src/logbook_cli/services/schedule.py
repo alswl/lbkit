@@ -433,7 +433,7 @@ CLEAR = {
 
 
 def report(doc, route_ref, rows, capacity, proposed, dispatchable, selected):
-    gaps, lines = [], []
+    gaps = []
     for row in rows:
         key = row["id"]
         row["selected"] = key in selected
@@ -458,7 +458,6 @@ def report(doc, route_ref, rows, capacity, proposed, dispatchable, selected):
                     next_action="recheck",
                 )
             )
-        lines.append(f"{key or row['locator']['line']}: {', '.join(row['reasons'])}")
     machines = {
         r["machine"]: {k: v for k, v in r.items() if k != "occupied"}
         for r in capacity.values()
@@ -473,11 +472,4 @@ def report(doc, route_ref, rows, capacity, proposed, dispatchable, selected):
         dispatchable=dispatchable,
         selected=selected,
         capacity=list(machines.values()),
-        text="\n".join(
-            [
-                "Selected: " + (", ".join(selected) or "none"),
-                "Proposed: " + (", ".join(proposed) or "none"),
-                *lines,
-            ]
-        ),
     )

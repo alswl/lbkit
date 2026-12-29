@@ -14,6 +14,7 @@ from logbook_cli.commands.common import (
     DISPATCH_ID,
     DOCUMENT_TOKEN,
     DRY_RUN,
+    EXECUTION_TOKEN,
     INPUT,
     JSON,
     LOG,
@@ -107,9 +108,7 @@ def register_transport():
             (
                 click.option("--message-file", required=True, metavar="FILE"),
                 click.option("--operation-id", required=True),
-                click.option(
-                    "--expect-execution-version", "execution_token", required=True
-                ),
+                EXECUTION_TOKEN,
             )
             if action == "send"
             else ()

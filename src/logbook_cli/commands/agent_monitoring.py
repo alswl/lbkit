@@ -3,7 +3,10 @@
 import click
 
 from logbook_cli.commands.common import DRY_RUN, INPUT, LOG, ROOT, TOKEN, route
+from logbook_cli.document import EXIT_REFUSED, LbError
+from logbook_cli.query_contract import supports_layout
 from logbook_cli.services import agent_observation
+from logbook_cli.services.common import load
 
 
 @click.group("observation")
@@ -12,11 +15,22 @@ def observation_commands(root):
     """Configure and recover durable worker observation."""
 
 
-route(observation_commands, "context", agent_observation.context, LOG)
+def legacy_only(service):
+    def checked(*, root, log, **options):
+        if not supports_layout(load(root, log), unified=False):
+            raise LbError(
+                "retired Observation interface; use agent monitoring", EXIT_REFUSED
+            )
+        return service(root=root, log=log, **options)
+
+    return checked
+
+
+route(observation_commands, "context", legacy_only(agent_observation.context), LOG)
 route(
     observation_commands,
     "configure",
-    agent_observation.configure,
+    legacy_only(agent_observation.configure),
     LOG,
     INPUT,
     TOKEN,

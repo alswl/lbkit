@@ -2,6 +2,7 @@
 
 import click
 
+from logbook_cli.commands import query_output
 from logbook_cli.commands.common import (
     CONFIRMED,
     DECISION,
@@ -390,7 +391,10 @@ def selected_id(params):
 def result_status(root, log, task_id, ref, receipt_file, json):
     from logbook_cli.services.result_status import result_status as inspect_result
 
-    run_query(inspect_result, root, log, json, task_id=task_id, ref=ref, receipt_file=receipt_file)
+    run_query(
+        inspect_result, query_output.result_status, root, log, json,
+        task_id=task_id, ref=ref, receipt_file=receipt_file,
+    )
 
 
 @task.command("ownership", help="Explain execution responsibility and handoff evidence.")
@@ -398,7 +402,9 @@ def result_status(root, log, task_id, ref, receipt_file, json):
 def ownership(root, log, task_id, json):
     from logbook_cli.services.ownership import ownership as inspect_ownership
 
-    run_query(inspect_ownership, root, log, json, task_id=task_id)
+    run_query(
+        inspect_ownership, query_output.ownership, root, log, json, task_id=task_id
+    )
 
 
 @task.command("dispatch-check")
@@ -407,4 +413,6 @@ def dispatch_check(root, log, task_id, live, json):
     """Explain the next preparation step without allocating or sending."""
     from logbook_cli.services.dispatch_check import dispatch_check as service
 
-    run_query(service, root, log, json, task_id=task_id, live=live)
+    run_query(
+        service, query_output.dispatch_check, root, log, json, task_id=task_id, live=live
+    )

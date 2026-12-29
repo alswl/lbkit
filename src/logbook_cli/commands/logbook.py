@@ -1,7 +1,10 @@
 """Top-level logbook commands."""
 
+from functools import partial
+
 import click
 
+from logbook_cli.commands import query_output
 from logbook_cli.commands.common import (
     DOCUMENT_TOKEN as TOKEN,
 )
@@ -340,7 +343,7 @@ def takeover_start(
 def recovery(root, log, json, live):
     from logbook_cli.services.recovery import recover_view
 
-    run_query(recover_view, root, log, json, live=live)
+    run_query(recover_view, query_output.recovery, root, log, json, live=live)
 
 
 @click.command("schedule", help="Preview a route-ordered batch without reserving seats.")
@@ -349,7 +352,7 @@ def recovery(root, log, json, live):
 def schedule(root, log, json, resources, live):
     from logbook_cli.services.schedule import schedule_view
 
-    run_query(schedule_view, root, log, json, resources=resources, live=live)
+    run_query(schedule_view, query_output.schedule, root, log, json, resources=resources, live=live)
 
 
 @click.command("capabilities", help="Describe layout support and version requirements.")
@@ -357,7 +360,7 @@ def schedule(root, log, json, resources, live):
 def capabilities(root, log, json, task_id):
     from logbook_cli.services.capabilities import capabilities as inspect_layout
 
-    run_query(inspect_layout, root, log, json, task_id=task_id)
+    run_query(inspect_layout, query_output.capabilities, root, log, json, task_id=task_id)
 
 
 @click.command("briefing", help="Summarize current delivery and recorded blockers offline.")
@@ -365,7 +368,7 @@ def capabilities(root, log, json, task_id):
 def briefing(root, log, json):
     from logbook_cli.services.briefing import briefing as summarize
 
-    run_query(summarize, root, log, json)
+    run_query(summarize, query_output.briefing, root, log, json)
 
 
 @click.command("preflight-diff", help="Compare scoped preparation evidence offline.")
@@ -374,7 +377,10 @@ def briefing(root, log, json):
 def preflight_diff(root,log,task_id,actor,action,json):
     from logbook_cli.services.preflight_diff import preflight_diff as compare
 
-    run_query(compare,root,log,json,task_id=task_id,actor=actor,action=action)
+    run_query(
+        compare, query_output.preflight_diff, root, log, json,
+        task_id=task_id, actor=actor, action=action,
+    )
 
 
 @click.command("overview", help="Present a reviewed Activity mapping by Stage.")
@@ -382,6 +388,10 @@ def preflight_diff(root,log,task_id,actor,action,json):
          click.option("--format", "fmt", type=click.Choice(["json","mermaid","html","text"]), default="text"),
          click.option("--activity"), click.option("--width", type=click.IntRange(min=24), default=100))
 def overview(root, log, input_file, fmt, activity, width):
-    from logbook_cli.services.overview import overview as present
+    from logbook_cli.commands.overview import present
+    from logbook_cli.services.overview import overview as inspect
 
-    run_query(present, root, log, fmt=="json", input_file=input_file, fmt=fmt, activity=activity, width=width)
+    run_query(
+        inspect, partial(present, fmt=fmt, width=width), root, log, fmt == "json",
+        input_file=input_file, activity=activity,
+    )

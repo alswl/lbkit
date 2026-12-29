@@ -327,12 +327,4 @@ def recover_view(root, log, *, live=False):
         unassigned=unassigned,
         listener=listener,
         dispatch_blocked=any(g["code"] == "UNKNOWN_DELIVERY" for g in gaps),
-        text="\n".join(
-            [
-                f"{r['id'] or r['locator']['line']}: {r['next_action']} ({r['session_source']})"
-                for r in rows
-            ]
-            + [f"{g['object']}: {g['code']}" for g in gaps]
-        )
-        or "No tasks",
     )

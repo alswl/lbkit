@@ -1,8 +1,8 @@
 """Explain the current execution checkpoint without granting an operation."""
 
 from logbook_cli import execution, execution_facts, task_identity, views
-from logbook_cli.document import EXIT_PATH, LbError
-from logbook_cli.query_contract import query_gap, query_scope
+from logbook_cli.document import LbError
+from logbook_cli.query_contract import QueryFailure, query_gap, query_scope
 from logbook_cli.services import run_ownership, task_authority
 from logbook_cli.services.common import query_snapshot
 
@@ -49,7 +49,7 @@ def ownership(root, log, *, task_id):
     try:
         task, _, _ = task_identity.lookup(doc, task_id)
     except LbError as exc:
-        raise LbError("invalid_identity", EXIT_PATH) from exc
+        raise QueryFailure("invalid_identity") from exc
     records = snapshot.execution or {}
     scope = query_scope(doc, task_id=task_id)
     projected, handoff, decision = explain(records, task_id, scope["run_id"])
@@ -97,12 +97,6 @@ def ownership(root, log, *, task_id):
         gaps.append(
             query_gap("ownership_unverified", task_id, next_action="verify_ownership")
         )
-    lines = [
-        f"{task_id}: {decision} / responsibility: {role['executor'] or 'unknown'}",
-        "Permission: verify with task execution-check",
-    ]
-    if handoff["missing"]:
-        lines.append("Missing: " + ", ".join(handoff["missing"]))
     return dict(
         scope=scope,
         decision=decision,
@@ -118,5 +112,4 @@ def ownership(root, log, *, task_id):
         handoff_reported_complete=projected["handoff_reported_complete"],
         handoff=handoff,
         unresolved_operations=projected["unresolved_operations"],
-        text="\n".join(lines),
     )
