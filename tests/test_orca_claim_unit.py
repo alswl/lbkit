@@ -16,7 +16,7 @@ class OrcaClaimTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(directory.name).resolve()
         (self.root / "instructions").write_bytes(b"private instruction\r\n")
         self.session = "orca_session_id:original"
         self.challenge = "generated-challenge"

@@ -43,7 +43,8 @@ class OrcaBindingTest(unittest.TestCase):
                 orca.configured_executable()
 
     def test_folder_to_git_revalidates_explicit_instance_and_address(self):
-        with patch.object(orca, "request", side_effect=self.metadata):
+        with patch.dict(os.environ), patch.object(orca, "request", side_effect=self.metadata):
+            os.environ.pop("ORCA_CLI_COMMAND", None)
             binding = self.locate()
             self.worktree["kind"] = "git"
             self.assertEqual(orca.inspect(binding), binding)
@@ -52,7 +53,8 @@ class OrcaBindingTest(unittest.TestCase):
                 orca.inspect(binding)
 
     def test_changed_terminal_handle_refuses_existing_binding(self):
-        with patch.object(orca, "request", side_effect=self.metadata):
+        with patch.dict(os.environ), patch.object(orca, "request", side_effect=self.metadata):
+            os.environ.pop("ORCA_CLI_COMMAND", None)
             binding = self.locate()
             self.terminal["handle"] = "term_replacement"
             with self.assertRaisesRegex(LbError, "differs"):
