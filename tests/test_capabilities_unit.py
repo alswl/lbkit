@@ -36,6 +36,22 @@ class CapabilitiesTests(unittest.TestCase):
         self.assertTrue(operations(doc)["task record-result"]["available"])
         self.assertFalse(operations(doc)["task result-source"]["available"])
 
+    def test_advertised_version_sources_by_layout(self):
+        doc = self.doc()
+        for unified, monitoring_context in (
+            (True, "agent monitoring context"),
+            (False, "agent observation context"),
+        ):
+            with self.subTest(unified=unified):
+                doc.markdown_authority = unified
+                methods = operations(doc)
+                execution = methods["log execution record"]
+                self.assertEqual(execution["context"], "log context")
+                self.assertEqual(execution["source"], "execution.version_token")
+                monitoring = methods["agent answer submit"]
+                self.assertEqual(monitoring["context"], monitoring_context)
+                self.assertEqual(monitoring["source"], "version_token")
+
     def test_recovery_actions(self):
         for message, code in [
             ("version token differs", "version_conflict"),

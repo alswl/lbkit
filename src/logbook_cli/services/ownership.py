@@ -1,8 +1,8 @@
 """Explain the current execution checkpoint without granting an operation."""
 
 from logbook_cli import execution, execution_facts, task_identity, views
-from logbook_cli.commands.common import query_gap, query_scope
 from logbook_cli.document import EXIT_PATH, LbError
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.services import run_ownership, task_authority
 from logbook_cli.services.common import query_snapshot
 

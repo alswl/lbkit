@@ -1,8 +1,8 @@
 """Read-only checkpoints for create-once workflow instances."""
 
 from logbook_cli import execution, repository, state, unified, views
-from logbook_cli.commands.common import query_gap
 from logbook_cli.document import EXIT_REFUSED, LbError, root_path, safe_path
+from logbook_cli.query_contract import query_gap
 from logbook_cli.services import startup_prompt as startup
 from logbook_cli.services import workflow_pairs as pairs
 from logbook_cli.services import workflow_publication as publication

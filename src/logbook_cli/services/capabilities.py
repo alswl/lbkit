@@ -1,8 +1,8 @@
 """Layout support and provenance for one request, never a write authorization."""
 
 from logbook_cli import views
-from logbook_cli.commands.common import query_gap, query_scope, write_requirements
 from logbook_cli.document import EXIT_PATH, LbError
+from logbook_cli.query_contract import query_gap, query_scope, write_requirements
 from logbook_cli.services.common import query_snapshot
 
 
@@ -20,8 +20,6 @@ def locate(doc, task_id, *, preview=False):
 def operations(doc):
     unified = doc.markdown_authority
     rules = write_requirements(doc)
-    if unified:
-        rules["monitoring"]["context"] = "agent monitoring context"
     rules["template"] = {
         "expect_version": True,
         "source": "version_token",

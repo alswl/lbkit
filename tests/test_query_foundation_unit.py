@@ -1,15 +1,57 @@
+import ast
 import unittest
+from importlib.util import resolve_name
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from logbook_cli import unified, views
-from logbook_cli.commands import common
+from logbook_cli import query_contract, unified, views
 from logbook_cli.document import LbError, parse_text
 from logbook_cli.models import Field, TaskAnnotation
 from logbook_cli.services.common import QuerySnapshot, query_snapshot, query_step
 
 BODY = b"# Example\n\n## Stage 01 Delivery\n\n- [/] Inspect @example\n  <!-- lb-task T1 -->\n"
+
+
+def imports_commands(tree, package):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            targets = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                module = resolve_name("." * node.level + module, package)
+            targets = [module] + [f"{module}.{alias.name}" for alias in node.names]
+        else:
+            continue
+        if any(
+            target == "logbook_cli.commands"
+            or target.startswith("logbook_cli.commands.")
+            for target in targets
+        ):
+            yield node.lineno
+
+
+class QueryLayerTests(unittest.TestCase):
+    def test_services_do_not_import_commands(self):
+        package_root = Path(query_contract.__file__).parent
+        violations = []
+        for path in sorted((package_root / "services").rglob("*.py")):
+            relative = path.relative_to(package_root)
+            package = ".".join(("logbook_cli", *relative.parts[:-1]))
+            lines = imports_commands(ast.parse(path.read_bytes()), package)
+            violations.extend(f"{relative}:{line}" for line in lines)
+        self.assertEqual(violations, [])
+
+    def test_import_check_includes_relative_and_local_imports(self):
+        tree = ast.parse(
+            "from .. import commands\n"
+            "def load():\n"
+            "    from ..commands import common\n"
+            "    import logbook_cli.commands.common\n"
+            "    from .common import Result\n"
+        )
+        self.assertEqual(list(imports_commands(tree, "logbook_cli.services")), [1, 3, 4])
 
 
 def document(data=BODY):
@@ -59,26 +101,34 @@ class QueryViewTests(unittest.TestCase):
 
     def test_scope_and_version_domains(self):
         doc = document()
-        self.assertEqual(common.query_scope(doc, task_id="T1")["run_id"], "run")
-        rules = common.write_requirements(doc)
+        self.assertEqual(query_contract.query_scope(doc, task_id="T1")["run_id"], "run")
+        rules = query_contract.write_requirements(doc)
         self.assertFalse(rules["document"]["expect_version"])
         self.assertTrue(rules["document"]["sync_required"])
-        self.assertNotEqual(rules["monitoring"]["source"], rules["execution"]["source"])
+        self.assertEqual(rules["execution"]["source"], "execution.version_token")
+        self.assertEqual(rules["monitoring"]["source"], "version_token")
+        self.assertEqual(rules["monitoring"]["context"], "agent monitoring context")
         doc.markdown_authority = False
-        self.assertIsNone(common.query_scope(doc)["run_id"])
-        self.assertTrue(common.write_requirements(doc)["document"]["expect_version"])
+        self.assertIsNone(query_contract.query_scope(doc)["run_id"])
+        rules = query_contract.write_requirements(doc)
+        self.assertTrue(rules["document"]["expect_version"])
+        self.assertEqual(rules["document"]["source"], "version_token")
+        self.assertFalse(rules["document"]["sync_required"])
+        self.assertEqual(rules["execution"]["source"], "execution.version_token")
+        self.assertEqual(rules["monitoring"]["source"], "version_token")
+        self.assertEqual(rules["monitoring"]["context"], "agent observation context")
 
     def test_blocked_read_and_redacted_failure(self):
-        gap = common.query_gap("unknown_delivery", "op", retry_safe=True)
+        gap = query_contract.query_gap("unknown_delivery", "op", retry_safe=True)
         self.assertFalse(gap["retry_safe"])
-        result = common.query_result(
+        result = query_contract.query_result(
             scope={}, decision="blocked", sources=[], gaps=[gap], text="blocked"
         )
         self.assertEqual(result.code, 0)
         self.assertEqual(result.text, "blocked\n")
         self.assertEqual(result.value["gaps"], [gap])
         for code in (1, 2, 3, 4, 5):
-            failure = common.query_error(
+            failure = query_contract.query_error(
                 LbError("private", code), unknown_delivery=True
             )
             self.assertEqual(failure.code, code)
@@ -155,7 +205,7 @@ class SnapshotTests(unittest.TestCase):
         self.doc.metadata["document"]["identity"]["uuid"] = "other"
         with self.assertRaises(LbError) as caught:
             self.read()
-        failure = common.query_error(caught.exception)
+        failure = query_contract.query_error(caught.exception)
         self.assertEqual(failure.value["error"], "inconsistent_snapshot")
         self.assertEqual(failure.code, 4)
 

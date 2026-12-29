@@ -1,8 +1,8 @@
 """Read-only preparation. A seat observation is never a send permit."""
 
 from logbook_cli import execution, lifecycle, task_identity
-from logbook_cli.commands.common import query_gap, query_scope
 from logbook_cli.document import EXIT_PATH, LbError
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.services import herdr_capacity, run_ownership, schedule, task_authority
 from logbook_cli.services import task_coordination as coordination
 from logbook_cli.services.common import query_route, query_snapshot, verify_query

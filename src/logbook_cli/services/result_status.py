@@ -1,9 +1,9 @@
 """Resume a result from observable facts and an optional scoped failure."""
 
 from logbook_cli import repository, state, task_identity, views
-from logbook_cli.commands.common import query_gap, query_scope
 from logbook_cli.document import EXIT_PATH, EXIT_USAGE, LbError
 from logbook_cli.models import Field
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.services import step_receipts, task_coordination
 from logbook_cli.services.common import query_snapshot, query_step
 

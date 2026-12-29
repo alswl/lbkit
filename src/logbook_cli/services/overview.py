@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 from logbook_cli import overview_presenter as presenter
 from logbook_cli import state, views
-from logbook_cli.commands.common import query_gap, query_scope
 from logbook_cli.document import EXIT_PATH, LbError, safe_path
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.services.common import query_snapshot
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "skills/lb-overview/scripts"

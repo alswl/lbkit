@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from logbook_cli import execution, execution_facts, lifecycle, unified, views
-from logbook_cli.commands.common import query_gap, query_scope
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.services import readiness, task_coordination
 from logbook_cli.services.common import query_route, query_snapshot, verify_query
 from logbook_cli.services.route_evidence import active_records, current_records

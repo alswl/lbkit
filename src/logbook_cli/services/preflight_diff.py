@@ -3,8 +3,8 @@
 from datetime import datetime, timezone
 
 from logbook_cli import execution, lifecycle, task_identity, views
-from logbook_cli.commands.common import query_gap, query_scope
 from logbook_cli.document import EXIT_PATH, EXIT_USAGE, LbError
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.services import preflight_plan, readiness
 from logbook_cli.services.common import query_route, query_snapshot, verify_query
 from logbook_cli.services.route_evidence import current_records

@@ -3,9 +3,9 @@
 import re
 
 from logbook_cli import execution, lifecycle, task_authority, task_identity, views
-from logbook_cli.commands.common import query_gap, query_scope
 from logbook_cli.document import LbError
 from logbook_cli.models import Field
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.services import (
     dependencies,
     herdr_capacity,

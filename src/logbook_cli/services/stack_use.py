@@ -5,8 +5,8 @@ import hashlib
 import json
 import os
 
-from logbook_cli.commands.common import query_error, query_gap, query_result
 from logbook_cli.document import LbError, root_path
+from logbook_cli.query_contract import query_error, query_gap, query_result
 from logbook_cli.services import stack_build, stacks
 
 

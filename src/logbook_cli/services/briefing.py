@@ -1,9 +1,9 @@
 """Offline briefing from one body and recorded execution evidence."""
 
 from logbook_cli import lifecycle, views
-from logbook_cli.commands.common import query_gap, query_scope
 from logbook_cli.document import LbError
 from logbook_cli.models import Field
+from logbook_cli.query_contract import query_gap, query_scope
 from logbook_cli.repository import artifact_refs
 from logbook_cli.services.common import query_route, query_snapshot, verify_query
 from logbook_cli.services.readiness import unresolved_operation
