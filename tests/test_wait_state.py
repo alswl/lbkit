@@ -189,6 +189,23 @@ class WaitStateTest(unittest.TestCase):
         _, events = self.trace("working", ["exited"])
         self.assertEqual([e["kind"] for e in events], ["exited"])
 
+    def test_initial_exited_baseline_reports_exit_once_on_first_sample(self):
+        item = copy.deepcopy(self.target)
+        item["baseline"] = {
+            "state": "exited",
+            "observed_at": "2026-01-01T00:00:00Z",
+        }
+        context = self.reducer.initial(item)
+        self.assertEqual(context["state"], "exited")
+        self.assertFalse(context["armed"])
+        self.assertIsNone(context["reported"])
+        sample = {"binding": item["binding"], "state": "exited"}
+        context, events = self.reducer.observe(context, sample)
+        self.assertEqual([event["kind"] for event in events], ["exited"])
+        self.assertEqual(context["reported"], "exited")
+        _, repeated = self.reducer.observe(context, sample)
+        self.assertEqual(repeated, [])
+
     def test_changed_identity_cannot_complete_old_cycle(self):
         context = self.reducer.initial(self.target)
         changed = copy.deepcopy(self.target["binding"])

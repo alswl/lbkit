@@ -173,6 +173,24 @@ def read(doc):
     return value, token
 
 
+def _terminal_binding(target, cursor, events):
+    binding = target["binding"]
+    baseline = target.get("baseline", {})
+    if (
+        baseline.get("state") == "exited"
+        or cursor["state"] == "exited"
+        or cursor["reported"] in {"identity_changed", "exited"}
+    ):
+        return True
+    return any(
+        isinstance(row, dict)
+        and isinstance(row.get("observation"), dict)
+        and row["observation"].get("binding") == binding
+        and row["observation"].get("kind") in {"identity_changed", "exited"}
+        for row in events
+    )
+
+
 def writer(doc):
     project = (
         doc.root if getattr(doc, "markdown_authority", False)
@@ -241,15 +259,18 @@ def _configure(doc, targets, contexts, expected, dry_run):
     for item, cursor in zip(targets, contexts):
         key = hashlib.sha256(encode(item["binding"])).hexdigest()
         if key in known:
-            if item.get("baseline", {}) != known[key]["target"].get("baseline", {}):
+            if (
+                "baseline" in item
+                and item["baseline"] != known[key]["target"].get("baseline", {})
+            ):
                 raise LbError(
                     "invalid_transition: known binding baseline cannot reset",
                     EXIT_REFUSED,
                 )
-            if key not in active and known[key]["context"]["reported"] in {
-                "identity_changed",
-                "exited",
-            }:
+            context = known[key]["context"]
+            if key not in active and _terminal_binding(
+                known[key]["target"], context, value["events"]
+            ):
                 raise LbError(
                     "invalid_transition: terminal binding requires a new identity",
                     EXIT_REFUSED,
