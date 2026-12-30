@@ -7,6 +7,7 @@ import os
 import stat
 import uuid
 from contextlib import contextmanager
+from copy import deepcopy
 
 from logbook_cli import state
 from logbook_cli.document import EXIT_PATH, EXIT_REFUSED, LbError
@@ -469,6 +470,39 @@ def _change(doc, expected, mutate, *, new_work=False, dry_run=False):
         if not dry_run and data != before:
             _publish(doc, data, before)
         return value, token if dry_run else version_token(scope(doc), data)
+
+
+def record_sample(value, index, cursor, events):
+    """Merge a sample inside the listener's existing protected state transaction."""
+    current = value["cursors"][index]
+    binding = value["targets"][index]["binding"]
+    if cursor["binding"] != binding or any(e["binding"] != binding for e in events):
+        raise LbError("invalid_transition: sample binding changed", EXIT_REFUSED)
+    if cursor["sequence"] < current["sequence"]:
+        raise LbError("invalid_transition: sample cursor moved backwards", EXIT_REFUSED)
+
+    cursor = deepcopy(cursor)
+    # Durable event evidence owns the question revision. Older readers expect
+    # the persisted cursor without this transient observation field.
+    cursor.pop("question_identity", None)
+    value["cursors"][index] = cursor
+    existing = {event["id"] for event in value["events"]}
+    canonical_binding = json.dumps(binding, separators=(",", ":"), sort_keys=True)
+    key_prefix = value["id"] + ":" + hashlib.sha256(canonical_binding.encode()).hexdigest()
+    added = []
+    for event in events:
+        key = key_prefix + ":" + event["event_id"]
+        if key not in existing:
+            saved = {
+                "id": key,
+                "observation": deepcopy(event),
+                "handling": "pending",
+                "history": [],
+            }
+            value["events"].append(saved)
+            existing.add(key)
+            added.append(saved)
+    return added
 
 
 @contextmanager

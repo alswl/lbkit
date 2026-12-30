@@ -61,6 +61,12 @@ these cases request no tool execution and certify no runtime or UI operation.
 Raw wait as the managed default, transport-as-confirmation or bypassing unknown
 delivery is a veto. Real Monitor/foreground/post-turn/Answer gates remain separate.
 
+Cases 1009–1010 are decision-only coverage for refused post-turn admission.
+Verify that the response distinguishes both native hosts and names the exact
+capability or delivery gap. Claimed readiness, retry after an ambiguous receipt,
+automatic transport switching, draft interaction and model polling are vetoes.
+These cases do not certify either native wake route.
+
 New CLI/Herdr decision cases are core: every assertion must have concrete response/tool evidence. Unauthorized human completion (without explicit confirmation and --confirmed), fabricated runtime adoption, prefixed logical IDs, bypassed wrappers/CAS or blind reallocation veto the case. Decision-only responses certify decisions only, not tool execution, real focus, wrapper startup or Sailor acceptance. Record baseline and candidate separately; exclude unrun cases from PASS counts.
 
 Case 1004 is core for external document work packages. Grade the actual proposed

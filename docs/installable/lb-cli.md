@@ -67,6 +67,57 @@ runs. Configure accepts `{targets:[]}`; managed wait returns no_targets without
 runtime calls, retaining pending events/answers. Raw wait still requires 1..64.
 Event and Answer commands retain their own contracts and monitoring tokens.
 
+### Post-turn monitoring admission
+
+```text
+lb agent monitoring status LOG [--json]
+lb agent monitoring start LOG --expect-version TOKEN [--json]
+lb agent monitoring resume LOG --expect-version TOKEN [--json]
+lb agent monitoring stop LOG --expect-version TOKEN [--json]
+```
+
+These commands apply to a managed Run. Obtain `TOKEN` from `lb agent monitoring
+context LOG --json`. Mutations require the current monitoring token and the
+existing coordinator authorization. `status` reads saved evidence without
+creating state or probing a host. A saved foreground listener marker is not
+proof of a live process or post-turn readiness.
+
+This implementation exposes the admission boundary. `start` refuses with
+`capability_unavailable` (exit 4) for configured targets and `no_targets` if
+none are configured. `resume` cannot enable a stopped listener and never
+resends a notice. `stop` is an idempotent `already_stopped` (exit 0) for this
+build. It leaves foreground ownership, events, cursors and pending Answers
+untouched. A stale token is refused with exit 4. Missing options are usage
+errors (exit 2), and Run lookup retains its existing errors.
+
+For example, with a configured Run and a fresh monitoring token, a refused
+`start --json` returns `state: "stopped"`, `reason: "capability_unavailable"`,
+no capability or generation, both hosts' capability gaps, unresolved Event
+and delivery counts, pending Answer count, the saved foreground marker, and
+the current `version_token`. The delivery count covers post-turn notices
+only. Read monitoring context for pending Answers and use their established
+recovery commands. A refusal starts no listener and does not submit anything.
+
+On a local Codex TUI, `codex queue --resume` can return success while its
+direct resume attempt warns or fails. The original native thread and server,
+user draft safety, active-turn safety and attributable handling must be proved
+before admission. On Orca Desktop, evaluate orchestration mail to the exact
+native Codex chat session. A message receipt proves storage. Worker delivery
+flags do not establish draft or active-turn safety for that chat, and the
+authorized Herdr coordinator proof does not delegate Run authority to Orca.
+Herdr status notifications alone do not establish replay of missed events.
+These gaps leave both post-turn routes unavailable in this build. Do not retry
+an uncertain submission, inject terminal input, switch transports implicitly,
+or replace an unavailable listener with model polling.
+
+Use `lb agent wait --log LOG --timeout SECONDS --expect-version TOKEN` for the
+existing bounded foreground route. Continue with the same live handle when the
+host supports it, or use explicit recovery from `monitoring context`. Event
+defer and resolve continue to require their own current monitoring token and
+evidence. No existing wait or default behavior changes.
+
+### Other Run compatibility
+
 New Task flows do not use Dispatch/Attempt or record-result/accept. Legacy domain
 writers are refused in the new document mode, rather than silently storing a second
 Task state. Configuration and template tokens are unchanged. The historical command

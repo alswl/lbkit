@@ -616,29 +616,11 @@ def managed_wait(root, log, timeout, token, dry_run, *, stream=False):
     async def sample(index, cursor, events):
         nonlocal commit_failed
         cursor, events = copy.deepcopy((cursor, events))
-        # The atomically saved Event owns question identity. Keep durable cursors
-        # readable by clients predating question-aware notification deduplication.
-        cursor.pop("question_identity", None)
         added = []
 
         def merge(value):
             require_listener(value)
-            value["cursors"][index] = copy.deepcopy(cursor)
-            existing = {event["id"] for event in value["events"]}
-            added.clear()
-            for event in events:
-                binding = hashlib.sha256(encoded(event["binding"])).hexdigest()
-                key = value["id"] + ":" + binding + ":" + event["event_id"]
-                if key not in existing:
-                    saved = {
-                        "id": key,
-                        "observation": copy.deepcopy(event),
-                        "handling": "pending",
-                        "history": [],
-                    }
-                    value["events"].append(saved)
-                    existing.add(key)
-                    added.append(saved)
+            added[:] = observation.record_sample(value, index, cursor, events)
 
         try:
             value, committed_token = await commit_with_retry(

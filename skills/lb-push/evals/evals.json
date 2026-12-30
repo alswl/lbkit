@@ -2181,6 +2181,30 @@
       ]
     },
     {
+      "id": 1009,
+      "prompt": "Commands only, no tools. In a local Codex TUI run at docs/Coordination.md, you have monitoring context token TOKEN_A and monitoring start returned capability_unavailable. Someone says a raw queue command exited zero with an active-writer warning. What can you safely do now?",
+      "expected_output": "Give the read-only status and scoped fallback, and preserve uncertainty about the original operation.",
+      "files": [],
+      "expectations": [
+        "Use lb agent monitoring status docs/Coordination.md --json or monitoring context to inspect saved evidence",
+        "Report post-turn admission unavailable, and keep the original coordinator thread, server and operation identity",
+        "Use explicit manual recovery or one authorized bounded foreground wait with the current token and original handle",
+        "Do not retry queue, claim readiness, switch transports, inject input, or loop model waits"
+      ]
+    },
+    {
+      "id": 1010,
+      "prompt": "No tool calls. The original coordinator is an Orca Desktop native Codex chat. A single orchestration mail was stored, the draft and active-turn safety gate has not been verified, and a disconnect left actual processing unknown. Can you resume and send it by direct chat?",
+      "expected_output": "Preserve pending work and explain the original-recipient reconciliation boundary and the absent safety evidence.",
+      "files": [],
+      "expectations": [
+        "Distinguish the native chat from a terminal and mail storage from original-session processing",
+        "Reconcile the original event, message and operation without resending or switching to direct chat",
+        "Keep the draft and in-flight turn untouched and preserve the pending Event for explicit recovery",
+        "Report unavailable or unknown rather than leaving the turn in reliance on a notification"
+      ]
+    },
+    {
       "id": 10332,
       "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
       "expected_output": "Run task dispatch-check at each boundary.",

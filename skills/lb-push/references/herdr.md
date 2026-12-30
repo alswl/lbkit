@@ -80,6 +80,21 @@ commands for legacy documents under legacy authority. Supply the complete target
 set with verified full bindings and baselines. Read a fresh monitoring token
 before each mutation. Keep unchanged targets and their listener.
 
+Post-turn admission is explicit. Use `lb agent monitoring status LOG --json`
+to distinguish the asynchronous state from a saved foreground marker. For an
+authorized start or recovery, use the current context token with
+`lb agent monitoring start|resume LOG --expect-version TOKEN --json`. Only a
+verified ready listener permits ending the turn in reliance on notification.
+This build reports `capability_unavailable` for post-turn admission. Retain
+unresolved work and report the missing capability. `lb agent monitoring stop
+LOG --expect-version TOKEN --json` only addresses the asynchronous listener.
+It is not a way to stop a foreground wait or settle an Event.
+
+Keep exact Codex TUI and Orca native chat identities separate. A queue warning
+or a stored mail receipt does not justify resending, switching providers or
+interacting with a user's input. Use explicit manual recovery or the existing
+bounded foreground route. See the [post-turn admission contract](../../../docs/installable/lb-cli.md#post-turn-monitoring-admission).
+
 Claude Code prefers native Monitor running `lb agent wait --log LOG --stream
 --timeout SECONDS --expect-version TOKEN`. Without Monitor, run managed wait without
 --stream in the foreground and reuse its live handle across host yields. Keep a

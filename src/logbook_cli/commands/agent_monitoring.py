@@ -5,7 +5,7 @@ import click
 from logbook_cli.commands.common import DRY_RUN, INPUT, LOG, ROOT, TOKEN, route
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.query_contract import supports_layout
-from logbook_cli.services import agent_observation
+from logbook_cli.services import agent_observation, async_monitoring
 from logbook_cli.services.common import load
 
 
@@ -92,8 +92,11 @@ route(
 
 @click.group("monitoring")
 def monitoring():
-    """Configure internal monitoring targets and inspect pending work."""
+    """Configure monitoring, inspect pending work and manage post-turn admission."""
 
 
 route(monitoring, "context", agent_observation.context, LOG)
 route(monitoring, "configure", agent_observation.configure, LOG, INPUT, TOKEN, DRY_RUN)
+route(monitoring, "status", async_monitoring.status, LOG)
+for action in ("start", "resume", "stop"):
+    route(monitoring, action, async_monitoring.lifecycle, LOG, TOKEN, action=action)
