@@ -175,8 +175,16 @@ def read_codex_journal(path, session, cwd, *, expected=None, after=None, message
         if not meta:
             continue
         kind = payload.get("type")
-        if item.get("type") == "event_msg" and kind == "task_started":
+        if item.get("type") == "event_msg" and kind in {"task_started", "turn_started"}:
             turn = {"id": payload.get("turn_id"), "inputs": set()}
+            attribution = payload.get("turn_attribution")
+            if (
+                isinstance(attribution, dict)
+                and attribution.get("turn_id") == turn["id"]
+            ):
+                turn["trigger"] = attribution.get("turn_trigger")
+                if isinstance(client_id := attribution.get("client_turn_id"), str):
+                    turn["client_id_sha256"] = input_digest(client_id)
         elif item.get("type") == "event_msg" and kind in {
             "task_complete",
             "turn_aborted",

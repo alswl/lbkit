@@ -34,7 +34,7 @@ RECEIPT_KINDS = {
 WORK_COUNTERS = (
     "subscription_startup_frames",
     "subscription_live_frames",
-    "herdr_rpc_queries",
+    "inbox_herdr_probe_attempts",
     "startup_observations",
     "event_observations",
     "owner_checks",
@@ -145,7 +145,15 @@ def finish_lifecycle(value, holder, *, gap, state, reason):
             raise
         saved = value.get("saturated_exit")
         if saved and saved["generation"] != holder["generation"]:
-            raise
+            if not observation.compact_gap_reconciled(value):
+                raise
+            value["saturated_exit_history"] = [
+                *value.get("saturated_exit_history", []),
+                {
+                    "exit": saved,
+                    "reconciliation": value.pop("saturated_exit_reconciliation"),
+                },
+            ]
         deadline = holder["deadline_at"]
         positions = {}
         for target in value["targets"]:
@@ -431,7 +439,7 @@ class Inbox:
         )
 
     async def probe(self, *args):
-        self.count("herdr_rpc_queries")
+        self.count("inbox_herdr_probe_attempts")
         return await herdr.invoke_bounded(
             "local",
             *args,
@@ -566,7 +574,7 @@ class Inbox:
                     fact = row["observation"]
                     if (
                         fact.get("source") == "herdr_subscription"
-                        and fact.get("event_id", "").startswith("herdr-gap:")
+                        and fact.get("event_id") == f"herdr-gap:{interrupted}"
                         and fact["binding"] in active
                         and "gap_end" not in row
                     ):

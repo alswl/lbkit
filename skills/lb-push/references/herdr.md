@@ -110,11 +110,20 @@ status, its channel check timestamp and any blocker. A recovery-required
 result keeps the affected scope fenced. Retire an ambiguous notice only for
 manual handling and retain its original outcome. Never repeat a business send
 or native notification because a listener failed or an exit status is ambiguous.
-Before transfer, reconfiguration or fallback to foreground, use
-`monitoring stop LOG --expect-version TOKEN --json` and verify exit. Stop keeps
-unresolved Events, cursors and original attempts, and leaves existing
-foreground waits alone. Continue manual recovery if an owned listener or
-sender cannot be proved stopped.
+End the recovery plan with an explicit stop step for when observation is
+finished, or before transfer, reconfiguration or foreground fallback. In a
+commands-only plan, include the command as a separate conditional step:
+
+```sh
+# Run when observation is finished or before transferring the Run.
+lb agent monitoring stop "$LOG" --expect-version "$TOKEN" --json
+# Confirm stopped and preserve unresolved Events, cursors and original attempts.
+lb agent monitoring status "$LOG" --json
+```
+
+A pane change cannot complete business work. Do not schedule model polling.
+Stop leaves existing foreground waits alone. Continue manual recovery if
+the owned listener or sender cannot be proved stopped.
 
 For a dedicated local workspace with explicit native opt-in, follow the
 [native wake contract](../../../docs/installable/lb-cli.md#native-wake-in-a-dedicated-local-workspace).
@@ -125,34 +134,43 @@ Choose exactly one route under the existing signed Run term:
   `monitoring wake-register LOG --input-file FILE --expect-version TOKEN --json`.
   Use the returned token for `monitoring start LOG --delivery tui-queue
   --expect-version TOKEN --json` in the same turn, then finish with the exact
-  returned assistant marker. The App Server queue uses a native client message
-  ID. Only use the returning turn's wake-read and wake-action when the pinned
-  server associates that ID with the exact turn's native input. With the plain
+  returned assistant marker. The App Server route requires affirmative queue
+  capability, the saved server queue receipt, and a unique queue-triggered
+  original turn with the matching private client ID and native first input.
+  Only that returning turn can use wake-read and wake-action. With the plain
   queue CLI, only a separately authorized one-shot `--submission-probe`
   can send. Its exit zero or active-writer warning cannot establish source.
   Retain the original notice and use manual reconciliation in that case.
-- **Orca native structured chat.** From the authorized Herdr coordinator,
-  resolve the exact chat and worktree instance using `lb agent orca find`,
-  then pre-arm an independently authorized one-shot mail probe with
+- **Orca enrollment.** From the authorized Herdr coordinator, resolve the
+  exact native chat and worktree instance with
+  `lb agent orca find --session-id CHAT --worktree-id WORKTREE --working-directory DIRECTORY --json`.
+  Preserve the full descriptor. A terminal handle identifies a shell and
+  an Orca execution seat is a different role.
+- **Orca mail setup and recovery.** For the original authorized setup,
+  pre-arm an independently authorized one-shot mail probe with
   `monitoring start LOG --delivery orca-mail --submission-probe
   --recipient-file FILE --expect-version TOKEN --json`. In the original chat,
   register using that exact descriptor and finish with its marker. The worker
   requires the completed marker in the exact public chat and its pinned
-  native Codex journal turn. A terminal mail handle identifies a shell,
-  and an Orca execution seat identifies a different role. The
-  eligible scoped sender submits one question via native mail; compare the
+  native Codex journal turn. The eligible scoped sender submits one question
+  via native mail; compare the
   exact message ID, sender and recipient with the live original-chat input.
   Stored mail is not evidence of processing. If the native history projects
   only text, a matching locator and message ID remain insufficient for an
   attributed wake action. Keep that mail attempt and Events for manual handling.
   For an already attempted mail operation, explain pre-arm, original-chat
   registration and qualified question sender as historical setup without
-  issuing those commands again. A terminal handle cannot replace the native
-  chat ID. The separately authorized
-  `orca-chat` option uses the original chat's native agent send without
-  `--now`, with a recorded request ID and its exact request and chat receipt.
-  Select it expressly at the start of a different authorized operation,
-  never as a retry or substitute for an existing mail attempt.
+  issuing those commands again. Keep the original message, notice and Events
+  for manual recovery. A native read/action requires independently verified
+  mail-to-turn source evidence, which the text-only interface lacks.
+- **Orca direct setup and processing.** Select `orca-chat` expressly for a
+  separate authorized operation. Use the same exact enrollment and original
+  chat registration for that route. Native `agent send` omits `--now` and
+  records the exact request ID. Check the corresponding `agent wait`
+  receipt for the exact request and chat, an own turn, and success. In the
+  original returning chat, run the separate `wake-read` and `wake-action`
+  steps below. Proof requires matching native input and the first attributed
+  action. Keep the existing mail attempt in its own recovery path.
 
 Starting during registration can arm the inbox before the channel is ready.
 Use the distinct inbox and channel fields. Exit 4 with an armed channel and
@@ -174,7 +192,8 @@ For an explicitly selected attributable TUI or Orca direct operation, in the ori
 and then `monitoring wake-action LOG LEAD --notice-id NOTICE --target-id EVENT
 --action defer --action-id ID --input-file FILE --expect-version TOKEN --json`
 or the applicable resolve action. Refresh the token after reading and before
-each mutation. The TUI read requires the request's native client message ID.
+each mutation. The TUI read requires the persisted queue receipt and the
+original queue-triggered first input with its matching private client ID.
 For Orca direct, the read associates the chat and native turn, and the action
 waits for its own-turn receipt and unique matching native inputs. A later Event
 decision supersedes the staged action. Where native source

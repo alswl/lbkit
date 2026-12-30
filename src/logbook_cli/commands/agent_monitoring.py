@@ -145,6 +145,15 @@ route(
 
 
 route(monitoring, "wake-register", monitoring_wake.register, LOG, INPUT, TOKEN)
+route(
+    monitoring,
+    "reconcile-capacity",
+    async_monitoring.reconcile_capacity,
+    LOG,
+    INPUT,
+    TOKEN,
+    click.option("--generation", type=click.IntRange(min=1), required=True),
+)
 NOTICE = click.option("--notice-id", required=True)
 route(
     monitoring,

@@ -11,6 +11,7 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.services import orca_peer
@@ -25,6 +26,18 @@ def refuse():
 
 class QueueNotAttempted(LbError):
     """The socket or idle gate failed before the queue RPC."""
+
+
+class QueueUnavailable(QueueNotAttempted):
+    def __init__(self):
+        super().__init__("codex_queue_api_unavailable", EXIT_REFUSED)
+
+
+class RPCError(LbError):
+    def __init__(self, response):
+        super().__init__("Codex App Server rejected its RPC", EXIT_REFUSED)
+        self.code = response.get("code")
+        self.native_message = response.get("message", "")
 
 
 def socket_record(path, home):
@@ -147,6 +160,8 @@ class Connection:
             if isinstance(response, dict) and response.get("id") == self.sequence:
                 if isinstance(response.get("result"), dict):
                     return response["result"]
+                if isinstance(response.get("error"), dict):
+                    raise RPCError(response["error"])
                 raise refuse()
         raise refuse()
 
@@ -221,8 +236,38 @@ def matches_input(value, message):
     )
 
 
-def enqueue(binary, recipient, message, notice_id):
+def check_queue(connection, recipient):
+    """Negotiate support without submitting input to any real thread."""
+    session = recipient["identity"]["session_id"]
+    try:
+        queue = connection.rpc("thread/queue/list", {"threadId": session, "limit": 1})
+        if queue.get("data") != [] or queue.get("nextCursor") is not None:
+            raise LbError("Dedicated Codex queue must be empty", EXIT_REFUSED)
+        try:
+            # In the pinned protocol the add handler parses ThreadId before
+            # thread lookup or enqueue. A non-UUID can never select a thread.
+            connection.rpc(
+                "thread/queue/add",
+                {
+                    "threadId": "lbkit-invalid-thread-id",
+                    "input": [],
+                    "clientUserMessageId": "lbkit-capability-check",
+                },
+            )
+        except RPCError as error:
+            if error.code == -32600 and str(error.native_message).startswith(
+                "invalid thread id:"
+            ):
+                return
+            raise QueueUnavailable() from error
+    except RPCError as error:
+        raise QueueUnavailable() from error
+    raise QueueUnavailable()
+
+
+def enqueue(binary, recipient, message):
     attempted = False
+    client_id = uuid4().hex
     try:
         with app_server(recipient, binary) as (connection, _):
             session = thread(connection, recipient, "idle")
@@ -231,7 +276,7 @@ def enqueue(binary, recipient, message, notice_id):
                 "thread/queue/add",
                 {
                     "threadId": session,
-                    "clientUserMessageId": notice_id,
+                    "clientUserMessageId": client_id,
                     "input": user_input(message),
                 },
             ).get("queuedSubmission")
@@ -239,15 +284,24 @@ def enqueue(binary, recipient, message, notice_id):
                 not isinstance(result, dict)
                 or not isinstance(result.get("id"), str)
                 or not result["id"]
-                or result.get("clientUserMessageId") != notice_id
+                or result.get("clientUserMessageId") != client_id
                 or not matches_input(result.get("input"), message)
             ):
                 raise refuse()
             return {
                 "state": "submitted",
                 "queue_id": result["id"],
-                "client_id": notice_id,
+                "client_id_sha256": hashlib.sha256(client_id.encode()).hexdigest(),
             }
+    except RPCError as error:
+        if not attempted:
+            raise QueueNotAttempted(error.message, EXIT_REFUSED) from error
+        if error.code == -32601 or (
+            error.code == -32600
+            and error.native_message == "user message queue is unavailable"
+        ):
+            raise QueueUnavailable() from error
+        raise
     except LbError as error:
         if not attempted:
             raise QueueNotAttempted(error.message, EXIT_REFUSED) from error
@@ -292,10 +346,13 @@ def verify_registration(connection, recipient, active_turn):
         raise refuse()
 
 
-def verify_input(binary, recipient, turn, notice_id, message):
+def verify_input(binary, recipient, turn, client_id_sha256, message):
     with app_server(recipient, binary) as (connection, _):
         item = first_item(connection, recipient, turn)
-        if item.get("clientId") != notice_id or not matches_input(
-            item.get("content"), message
+        client_id = item.get("clientId")
+        if (
+            not isinstance(client_id, str)
+            or hashlib.sha256(client_id.encode()).hexdigest() != client_id_sha256
+            or not matches_input(item.get("content"), message)
         ):
             raise refuse()

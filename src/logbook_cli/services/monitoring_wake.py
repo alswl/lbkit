@@ -118,6 +118,7 @@ def register(root, log, input_file, token):
             recipient["app_server"] = codex_queue.socket_record(socket_path, home)
             with codex_queue.app_server(recipient, exe["path"]) as (connection, server):
                 codex_queue.verify_registration(connection, recipient, active)
+                codex_queue.check_queue(connection, recipient)
             recipient["app_server"]["peer"] = server
     else:
         recipient = payload["orca_binding"]
@@ -391,6 +392,7 @@ def ready(registration, doc, targets, *, opening=False):
         if recipient.get("app_server"):
             with codex_queue.app_server(recipient, path) as (connection, _):
                 codex_queue.thread(connection, recipient, "idle")
+                codex_queue.check_queue(connection, recipient)
         return path, last["id"]
     exclusive_orca(path, recipient)
     snapshot = orca.transcript(recipient, path)
@@ -510,7 +512,7 @@ def recovery_targets(value):
 
 
 def eligible_events(value):
-    if value.get("saturated_exit", {}).get("gap"):
+    if observation.compact_gap_pending(value):
         return []
     targets = [target["binding"] for target in value["targets"]]
     gaps = recovery_targets(value)
@@ -747,17 +749,19 @@ def send(doc, generation, *, fence=None, recheck=False, count=lambda _: None):
         notice_id, message = planned[0]
         recipient = lease["recipient"]
 
-        def not_submitted(current):
+        def not_submitted(
+            current, reason="pre_send_gate_closed", phase="revoked_before_call"
+        ):
             for event in current["events"]:
                 record = event.get("notification", {})
                 if record.get("id") == notice_id and record["state"] == "unknown":
                     record.update(
                         state="not_submitted",
-                        phase="revoked_before_call",
-                        reason="pre_send_gate_closed",
+                        phase=phase,
+                        reason=reason,
                     )
             active = async_monitoring.owned(current, generation)
-            active["wake_blocked"] = "pre_send_gate_closed"
+            active["wake_blocked"] = reason
             active["wake"]["checked_at"] = utc().isoformat()
 
         try:
@@ -785,7 +789,7 @@ def send(doc, generation, *, fence=None, recheck=False, count=lambda _: None):
                 if (
                     active["state"] != "ready"
                     or not batch
-                    or current.get("saturated_exit", {}).get("gap")
+                    or observation.compact_gap_pending(current)
                     or any(
                         row["handling"] != "pending"
                         or row["observation"]["binding"] in gaps
@@ -849,11 +853,19 @@ def send(doc, generation, *, fence=None, recheck=False, count=lambda _: None):
             }[lease["channel"]]
             count("native_submissions")
             if lease["channel"] == "tui-queue" and recipient.get("app_server"):
-                outcome = codex_queue.enqueue(path, recipient, message, notice_id)
+                outcome = codex_queue.enqueue(path, recipient, message)
             else:
                 outcome = transport(path, recipient, message)
-        except codex_queue.QueueNotAttempted:
-            observation._change(doc, None, not_submitted, guard=guard)
+        except codex_queue.QueueNotAttempted as error:
+            rejected = isinstance(error, codex_queue.QueueUnavailable)
+            reason = error.message if rejected else "pre_send_gate_closed"
+            phase = "provider_rejected" if rejected else "revoked_before_call"
+            observation._change(
+                doc,
+                None,
+                lambda current: not_submitted(current, reason, phase),
+                guard=guard,
+            )
             return
         except (OSError, subprocess.SubprocessError, LbError, ValueError, KeyError):
             return  # Durable unknown, no retry on lost or ambiguous outcome.
@@ -1045,6 +1057,16 @@ def read_notice(doc, lease, record):
 def read_tui_queue(path, lease, record, message):
     if record.get("phase") != "admitted":
         deny("original Codex queue submission was never admitted")
+    transport = record.get("transport", {})
+    client_digest = transport.get("client_id_sha256")
+    if (
+        transport.get("state") != "submitted"
+        or not isinstance(transport.get("queue_id"), str)
+        or not transport["queue_id"]
+        or not isinstance(client_digest, str)
+        or len(client_digest) != 64
+    ):
+        deny("original Codex queue receipt is unavailable")
     matches = adapter.bound_journal(
         lease["native_journal"], after=record["baseline"], message=message
     )
@@ -1053,13 +1075,12 @@ def read_tui_queue(path, lease, record, message):
         or not matches[0]["id"]
         or matches[0].get("completed") is not None
         or matches[0].get("first_input") != adapter.input_digest(message)
+        or matches[0].get("trigger") != "queue"
+        or matches[0].get("client_id_sha256") != client_digest
     ):
         deny("original queue notice has no unique active Codex turn")
     turn = matches[0]["id"]
-    transport = record.get("transport", {})
-    if transport.get("client_id", record["id"]) != record["id"]:
-        deny("original queue client message ID changed")
-    codex_queue.verify_input(path, lease["recipient"], turn, record["id"], message)
+    codex_queue.verify_input(path, lease["recipient"], turn, client_digest, message)
     return turn
 
 

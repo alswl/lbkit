@@ -193,7 +193,7 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
     inbox_state = "unreachable" if running is False else holder.get("state", "stopped")
     blockers = recovery_blockers(value)
     sender_pending = stop_blockers(value)
-    compact_gap = value.get("saturated_exit", {}).get("gap")
+    compact_gap = observation.compact_gap_pending(value)
     if state == "ready" and (blockers or sender_pending or compact_gap):
         state, reason = (
             "recovery_required",
@@ -255,8 +255,15 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
         gaps["native_tui_queue"] = ["no_active_isolated_lease"]
     elif not (registration or {}).get("recipient", {}).get("app_server"):
         gaps["native_tui_queue"] = ["queue_to_turn_provenance"]
+    else:
+        gaps["native_tui_queue"] = [
+            "automatic_queue_item_to_turn_id",
+            "atomic_input_gate",
+        ]
     if notification not in {"orca-mail", "orca-chat"}:
         gaps["native_orca_chat"] = ["no_active_isolated_lease"]
+    elif notification == "orca-mail":
+        gaps["native_orca_chat"] = ["mail_to_turn_provenance"]
     return Result(
         {
             "state": state,
@@ -274,6 +281,10 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
             "submission_probe": bool(grant.get("submission_probe")),
             "submission_probe_consumed": bool(grant.get("probe_consumed")),
             "saturated_exit": value.get("saturated_exit"),
+            "saturated_exit_sha256": unified.digest(value["saturated_exit"])
+            if value.get("saturated_exit")
+            else None,
+            "saturated_exit_reconciliation": value.get("saturated_exit_reconciliation"),
             "unconfirmed_receipt_count": sum(
                 event["handling"] != "resolved"
                 and event.get("attribution") in {"pending", "disputed"}
@@ -413,10 +424,17 @@ def start_child(
             value, version, reason="local_server_scope_required", code=EXIT_REFUSED
         )
     generation = old.get("generation", 0) + 1
+    previous = value.get(
+        "last_subscribed_generation", old.get("recovery_from") or old.get("generation")
+    )
+    interrupted = None
+    if resume:
+        if type(previous) is int and old["epoch"] <= previous <= old["generation"]:
+            interrupted = previous
     record = {
         "generation": generation,
         "epoch": old["epoch"] if resume else generation,
-        "recovery_from": old["generation"] if resume else None,
+        "recovery_from": interrupted,
         "revision": value["revision"],
         "state": "starting",
         "reason": "listener_starting",
@@ -433,14 +451,14 @@ def start_child(
         record["wake"] = wake
 
     def adopt(current):
-        previous = current.setdefault(
-            "last_subscribed_generation",
-            old["generation"] if resume and old["established"] else None,
-        )
-        if resume and old["established"] and previous == old["generation"]:
-            from logbook_cli.services.monitoring_inbox import mark_gap
+        if not resume:
+            current["last_subscribed_generation"] = None
+        else:
+            current.setdefault("last_subscribed_generation", interrupted)
+            if old["established"] and interrupted == old["generation"]:
+                from logbook_cli.services.monitoring_inbox import mark_gap
 
-            mark_gap(current, old["generation"])
+                mark_gap(current, interrupted)
         current["inbox"] = record
 
     try:
@@ -604,6 +622,84 @@ def stop(doc, value, version, authority):
         version,
         code=0 if empty else EXIT_REFUSED,
     )
+
+
+def reconcile_capacity(root, log, generation, input_file, token):
+    """Acknowledge the original compact gap without removing its evidence."""
+    from logbook_cli.services.agent_observation import _input, validate_event_action
+
+    doc = load(root, log, load_dependencies=False)
+    run_ownership.require_document_coordinator(doc)
+    run = run_scope(doc)
+    run_ownership.require_coordinator(run)
+    authority = scope(run)
+    if authority["coordinator"] is None:
+        raise LbError(
+            "compact gap reconciliation requires a signed Run coordinator", EXIT_REFUSED
+        )
+    payload = _input(doc, input_file)
+    if not isinstance(payload, dict) or set(payload) != {
+        "exit_sha256",
+        "assessment",
+        "evidence",
+    }:
+        raise LbError(
+            "capacity reconciliation requires exit_sha256, assessment and evidence",
+            EXIT_USAGE,
+        )
+    validate_event_action(
+        {key: payload[key] for key in ("assessment", "evidence")}, "capacity", "resolve"
+    )
+    if (
+        not isinstance(payload["exit_sha256"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", payload["exit_sha256"])
+        or not payload["evidence"]
+        or len(observation.encode(payload)) > 4096
+    ):
+        raise LbError(
+            "capacity reconciliation requires bounded evidence and an exact digest",
+            EXIT_USAGE,
+        )
+
+    def reconcile(value):
+        compact = value.get("saturated_exit", {})
+        if (
+            value.get("inbox", {}).get("state") != "stopped"
+            or compact.get("generation") != generation
+            or not compact.get("gap")
+            or unified.digest(compact) != payload["exit_sha256"]
+        ):
+            raise LbError(
+                "stop the inbox and match the original compact gap", EXIT_REFUSED
+            )
+        previous = value.get("saturated_exit_reconciliation")
+        if previous is not None:
+            if any(previous.get(k) != v for k, v in payload.items()):
+                raise LbError(
+                    "compact gap reconciliation already recorded", EXIT_REFUSED
+                )
+            return
+        value["saturated_exit_reconciliation"] = payload | {
+            "generation": generation,
+            "scope": authority,
+            "at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    def guard(current):
+        require_scope(current, authority)
+        run_ownership.require_coordinator(current)
+
+    with run_ownership.transport_fence(doc, changing_owner=True):
+        with observation.listener_lock(doc) as lock_fd:
+            if lock_fd is None:
+                raise LbError(
+                    "compact gap requires a verified released listener lock",
+                    EXIT_REFUSED,
+                )
+            value, version = observation._change(
+                doc, token, reconcile, guard=guard, terminal=True
+            )
+    return report(value, version, reason="legacy_capacity_reconciled")
 
 
 def lifecycle(

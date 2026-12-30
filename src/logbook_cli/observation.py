@@ -316,6 +316,23 @@ def encode(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True) + "\n").encode()
 
 
+def compact_gap_reconciled(value):
+    from logbook_cli import unified
+
+    compact = value.get("saturated_exit", {})
+    reconciliation = value.get("saturated_exit_reconciliation", {})
+    return bool(compact.get("gap")) and (
+        reconciliation.get("generation") == compact.get("generation")
+        and reconciliation.get("exit_sha256") == unified.digest(compact)
+    )
+
+
+def compact_gap_pending(value):
+    return bool(
+        value.get("saturated_exit", {}).get("gap")
+    ) and not compact_gap_reconciled(value)
+
+
 def admit(value, *, new_work=True, terminal=False):
     """Account for actual bytes and every outstanding completion before a write.
 
@@ -351,8 +368,10 @@ def admit(value, *, new_work=True, terminal=False):
         terminal
         and not new_work
         and holder.get("state") == "stopped"
-        and value.get("saturated_exit", {}).get("generation")
-        == holder.get("generation")
+        and (
+            value.get("saturated_exit", {}).get("generation") == holder.get("generation")
+            or compact_gap_reconciled(value)
+        )
         and len(events) <= EVENT_LIMIT
         and len(answers) <= ANSWER_LIMIT
         and history <= HISTORY_LIMIT

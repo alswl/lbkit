@@ -116,13 +116,16 @@ class NativeTransportTests(unittest.TestCase):
                 }
             },
         ]
-        with patch.object(
-            codex_queue, "app_server", return_value=nullcontext((connection, {}))
+        with (
+            patch.object(
+                codex_queue, "app_server", return_value=nullcontext((connection, {}))
+            ),
+            patch.object(
+                codex_queue, "uuid4", return_value=SimpleNamespace(hex="notice")
+            ),
         ):
             self.assertEqual(
-                codex_queue.enqueue("codex", recipient, "locator", "notice")[
-                    "queue_id"
-                ],
+                codex_queue.enqueue("codex", recipient, "locator")["queue_id"],
                 "native-queue",
             )
             self.assertEqual(
@@ -133,18 +136,82 @@ class NativeTransportTests(unittest.TestCase):
             item = {"type": "userMessage", "content": content, "clientId": "copied"}
             result = {"data": [{"turnId": "turn", "item": item}]}
             connection.rpc.side_effect = [native_thread, result, native_thread, result]
+            digest = transport.input_digest("notice")
             with self.assertRaises(LbError):
-                codex_queue.verify_input(
-                    "codex", recipient, "turn", "notice", "locator"
-                )
+                codex_queue.verify_input("codex", recipient, "turn", digest, "locator")
             item["clientId"] = "notice"
-            codex_queue.verify_input("codex", recipient, "turn", "notice", "locator")
+            codex_queue.verify_input("codex", recipient, "turn", digest, "locator")
             connection.rpc.side_effect = [native_thread, result]
             codex_queue.verify_registration(
                 connection,
                 recipient,
                 {"id": "turn", "first_input": transport.input_digest("locator")},
             )
+
+    def test_queue_reads_without_add_fail_capability_check(self):
+        connection = Mock()
+        recipient = {"identity": {"session_id": "original"}}
+        empty = {"data": [], "nextCursor": None}
+        absent = codex_queue.RPCError({"code": -32601, "message": "Method not found"})
+        invalid_id = codex_queue.RPCError(
+            {"code": -32600, "message": "invalid thread id: invalid UUID"}
+        )
+        connection.rpc.side_effect = [empty, absent, empty, invalid_id]
+        with self.assertRaises(codex_queue.QueueUnavailable):
+            codex_queue.check_queue(connection, recipient)
+        codex_queue.check_queue(connection, recipient)
+        self.assertEqual(connection.rpc.call_args.args[1]["input"], [])
+        self.assertNotEqual(connection.rpc.call_args.args[1]["threadId"], "original")
+
+    def test_queue_rejection_proves_no_submission_but_lost_reply_does_not(self):
+        connection = Mock()
+        with (
+            patch.object(
+                codex_queue, "app_server", return_value=nullcontext((connection, {}))
+            ),
+            patch.object(codex_queue, "thread", return_value="original"),
+        ):
+            for code, message in (
+                (-32601, "Method not found"),
+                (-32600, "user message queue is unavailable"),
+            ):
+                connection.rpc.side_effect = codex_queue.RPCError(
+                    {"code": code, "message": message}
+                )
+                with self.assertRaises(codex_queue.QueueUnavailable):
+                    codex_queue.enqueue("codex", {}, "locator")
+            connection.rpc.side_effect = TimeoutError("reply lost")
+            with self.assertRaises(TimeoutError):
+                codex_queue.enqueue("codex", {}, "locator")
+
+    def test_lost_queue_receipt_or_non_queue_turn_cannot_handle_locator(self):
+        locator = "locator"
+        turn = {"id": "turn", "first_input": transport.input_digest(locator)}
+        lease = LEASE | {"native_journal": {}}
+        record = {"baseline": "old-turn", "phase": "admitted"}
+        with (
+            patch.object(transport, "bound_journal", return_value=[turn]),
+            patch.object(codex_queue, "verify_input") as verify,
+        ):
+            with self.assertRaisesRegex(LbError, "receipt"):
+                wake.read_tui_queue("codex", lease, record, locator)
+            record["transport"] = {
+                "state": "submitted",
+                "queue_id": "durable-admission",
+                "client_id_sha256": "a" * 64,
+            }
+            with self.assertRaisesRegex(LbError, "unique active"):
+                wake.read_tui_queue("codex", lease, record, locator)
+            turn["trigger"] = "queue"
+            turn["client_id_sha256"] = "b" * 64
+            with self.assertRaisesRegex(LbError, "unique active"):
+                wake.read_tui_queue("codex", lease, record, locator)
+            verify.assert_not_called()
+            turn["client_id_sha256"] = "a" * 64
+            self.assertEqual(
+                wake.read_tui_queue("codex", lease, record, locator), "turn"
+            )
+            verify.assert_called_once()
 
     def test_orca_public_tool_rows_do_not_count_as_messages(self):
         session = "orca_session_id:exact-chat"

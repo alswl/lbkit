@@ -142,7 +142,9 @@ write state or contact a host.
 Use two snapshots of the same generation around the quiet window, taking
 the first after registration and baseline work. Separate startup frames
 from live subscription frames, and distinguish live frames from the owner
-checks, target observations and Herdr RPCs they trigger. Journal, receipt
+checks and target observations they trigger. `inbox_herdr_probe_attempts`
+counts the inbox's own Herdr probe calls, including failed attempts. Native
+gate topology and identity calls are outside that counter. Journal, receipt
 and control signals can coalesce into one recheck. Native gate checks,
 submission attempts and direct wait checks have separate counters.
 Measure a positive control in a separate interval with an authorized
@@ -254,7 +256,26 @@ If an older worker filled all Event slots before capacity was reserved,
 verified stop or first signed claim can record a compact `saturated_exit`.
 It retains the previous generation, target and position identity, and any
 deadline evidence without deleting Events. Treat a compact gap as unresolved
-and keep native offers fenced. Retain the record for manual recovery.
+and keep native offers fenced. With the inbox stopped and its lock verified
+released, the current signed coordinator can record a disposition:
+
+```sh
+lb agent monitoring status "$LOG" --json
+lb agent monitoring reconcile-capacity "$LOG" --generation "$EXIT_GENERATION" --input-file "$CAPACITY_DECISION" --expect-version "$TOKEN" --json
+```
+
+Use the generation and `saturated_exit_sha256` from status. The decision
+file contains `exit_sha256`, a nonempty `assessment`, and nonempty
+`evidence` references for the original loss boundary and manual disposition.
+It is limited to 4 KiB. A changed gap, live listener, stale token or changed
+authorization refuses the write. Repeating the same evidence with a current
+token is idempotent. The disposition keeps the original gap and all Events.
+It creates no new Event slots. At the hard limit, stop and recover old work
+in place using the saved evidence. If further monitoring is needed, create
+a separately authorized successor Run, link the old Run and disposition,
+sign its own coordinator and bind its own inputs. Carry forward only work
+whose ownership and original operation disposition are verified. Keep
+unknown deliveries with the original Run for reconciliation.
 For an older listener whose endpoint is already gone, use the signed
 coordinator's current status token to retry stop. If the original kernel lock
 is still held and there is no reachable control endpoint, retain stopping and
@@ -399,10 +420,17 @@ it cannot establish Orca publication by itself. Neither route loops host or
 model queries.
 
 - `tui-queue` with a registered socket submits to the pinned App Server
-  with `thread/queue/add`. The notice ID is the native client message ID.
-  A returning turn must match the native journal and the exact first user
-  item from `thread/items/list`, including its client ID. An accepted queue
-  item is submission evidence. A copy of the locator cannot establish origin.
+  with `thread/queue/add`. Readiness checks scoped queue listing and the
+  add method using an invalid thread ID that cannot select a session.
+  The operation saves the accepted server queue ID and a digest of a fresh
+  private client ID. In the dedicated workspace, a returning turn must match
+  the pinned native journal's queue trigger and exact first user item from
+  `thread/items/list`, including the matching client ID. The public item
+  API does not expose a server queue ID to turn mapping for automatic
+  dequeue. Both client ID and trigger can be set by other clients; this
+  route requires exclusive control of the daemon and workspace. Keep a
+  missing receipt or source proof unresolved. A confirmed method rejection
+  can establish `not_submitted`; a lost reply cannot.
   Without a socket, the plain `queue --thread UUID --resume --message LOCATOR`
   route is submission-only. Exit zero with an active-writer warning still
   leaves its delivery unresolved.
@@ -410,9 +438,12 @@ model queries.
   worktree instance and submits one `orchestration send --type question` to
   the canonical native chat session. The stored message ID must be
   corroborated by the exact sender and recipient in Orca's native inbox.
-  The public chat transcript projects message text without the mail source
-  and does not prove a message-to-turn relationship. Even matching ID and
-  locator text leave mail processing unresolved on that interface.
+  On Orca Desktop 1.4.322, the original agent's `orchestration check`
+  consumes eligible unread mail, while `check --peek` and `inbox` only
+  inspect it. Do not consume mail to obtain verification. The mailbox read
+  flag and request status do not identify a native chat turn. The public
+  transcript projects message text without the mail source. Even matching
+  ID and locator text leave mail processing unresolved on that interface.
   `channel_state: "submission_only"` exposes that limit before relying on
   this route for unattended handling. Preserve
   the original notice and use authorized manual reconciliation. Evaluate an
@@ -454,8 +485,11 @@ lb agent monitoring wake-read "$LOG" "$LEAD" --notice-id "$NOTICE" --expect-vers
 lb agent monitoring wake-action "$LOG" "$LEAD" --notice-id "$NOTICE" --target-id "$EVENT" --action defer --action-id "$ACTION" --input-file "$DECISION" --expect-version "$TOKEN" --json
 ```
 
-Refresh the token after the read. The TUI requires the exact server-side
-input ID before allowing its action. Orca direct associates the original caller
+Refresh the token after the read. The TUI requires the saved server queue
+receipt, original native queue turn and matching server-side first input
+before allowing its action. If the original turn starts before the receipt is
+saved, the read refuses until the receipt is available. The same active
+turn can read again with a current token without resending. Orca direct associates the original caller
 and its active Codex turn with the batch, pending request attribution.
 Run `wake-action` for each handled Event, using the normal defer or resolve
 input shape. For Orca direct, a `pending_action` is staged until the exact request-to-turn

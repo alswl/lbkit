@@ -149,6 +149,11 @@ class InboxLifecycleTests(unittest.TestCase):
         self.assertEqual(self.value["inbox"]["epoch"], 4)
         self.assertEqual(self.value["inbox"]["generation"], 5)
         spawn.assert_called_once_with(self.doc, 5, 7)
+        with patch.object(async_monitoring, "spawn", return_value=False):
+            self.run_action("resume")
+        self.assertEqual(self.value["inbox"]["generation"], 6)
+        self.assertEqual(self.value["inbox"]["recovery_from"], 4)
+        self.assertEqual(self.value["last_subscribed_generation"], 4)
 
     def test_existing_lock_refuses_start_and_stale_generation_refuses_producer(self):
         self.lock_busy = True
@@ -204,6 +209,43 @@ class InboxLifecycleTests(unittest.TestCase):
         self.assertEqual(result.value["state"], "stopped")
         self.assertEqual(result.value["saturated_exit"]["generation"], 4)
         self.assertEqual(self.value["events"], old)
+
+        decision = {
+            "exit_sha256": result.value["saturated_exit_sha256"],
+            "assessment": "Original positions reviewed",
+            "evidence": ["operation-receipt"],
+        }
+        authority = AUTHORITY | {"coordinator": {"term": 2}}
+        with (
+            patch.object(async_monitoring, "scope", return_value=authority),
+            patch.object(
+                async_monitoring.run_ownership, "require_coordinator"
+            ) as signed,
+            patch(
+                "logbook_cli.services.agent_observation._input", return_value=decision
+            ),
+        ):
+            reconcile = async_monitoring.reconcile_capacity
+            with self.assertRaisesRegex(LbError, "version_conflict"):
+                reconcile(".", "Run.md", 4, "decision", "stale")
+            with self.assertRaisesRegex(LbError, "match the original compact gap"):
+                reconcile(".", "Run.md", 3, "decision", self.version)
+            recovered = reconcile(".", "Run.md", 4, "decision", self.version)
+            self.assertEqual(recovered.value["reason"], "legacy_capacity_reconciled")
+            checkpoint = deepcopy(self.value["saturated_exit_reconciliation"])
+            reconcile(".", "Run.md", 4, "decision", self.version)
+            self.assertEqual(self.value["saturated_exit_reconciliation"], checkpoint)
+            self.assertEqual(
+                self.value["saturated_exit"], result.value["saturated_exit"]
+            )
+            self.assertEqual(self.value["events"], old)
+            self.assertFalse(observation.compact_gap_pending(self.value))
+            signed.assert_called_with(self.run)
+
+        with patch.object(observation, "EVENT_LIMIT", 1):
+            observation.admit(self.value, new_work=False, terminal=True)
+            with self.assertRaisesRegex(LbError, "capacity_exceeded"):
+                observation.admit(self.value, new_work=True)
 
     def test_stop_after_process_loss_marks_gap_and_never_signals_by_pid(self):
         self.value["inbox"] = holder()
@@ -704,7 +746,7 @@ class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
         gap = value["events"][0]
         self.assertEqual(gap["gap_start"]["position"]["state_change_seq"], 4)
         self.assertIsNone(gap["gap_end"]["position"])
-        self.assertIsNone(value["events"][1]["gap_end"]["position"])
+        self.assertNotIn("gap_end", value["events"][1])
 
     async def test_repeated_backward_position_creates_independent_gap(self):
         value = state() | {"inbox": holder()}
