@@ -121,13 +121,34 @@ inbox and leaves the channel pending. Finish the original registration turn
 without repeating start. An exit-zero native start or resume requires
 `channel_state: "ready"` after live verification of the exact completed
 registration turn, authorized placement and current native gate.
-`channel_checked_at` is the last gate check. Live native `resume` returns 4
-with `native_recheck_requested` when it has only signaled the worker. Read
+`channel_checked_at` is the last gate check. Live native `resume` or a repeated
+native `start` returns 4 with `recheck_pending` and `native_recheck_requested`
+when it has only signaled the worker. Read
 status again for that channel check and its timestamp. A successful check is a
 point-in-time observation; the worker checks again before offering work.
 A foreground marker alone does not prove a live process. Unknown or
 submitted native notices remain counted while processing is unverified.
 Pending Answers retain their own records and recovery.
+
+#### Measure live monitoring work
+
+Run `lb agent monitoring status LOG --measure --json` to take a content-free
+snapshot of one ready worker. The response contains only the measurement
+schema, generation, monotonic time, whether the worker schedules periodic
+samples, and cumulative counters. A lost worker or changed generation
+invalidates the comparison. The measurement read does not trigger a recheck,
+write state or contact a host.
+
+Use two snapshots of the same generation around the quiet window, taking
+the first after registration and baseline work. Separate startup frames
+from live subscription frames, and distinguish live frames from the owner
+checks, target observations and Herdr RPCs they trigger. Journal, receipt
+and control signals can coalesce into one recheck. Native gate checks,
+submission attempts and direct wait checks have separate counters.
+Measure a positive control in a separate interval with an authorized
+target event and a bound receipt. Record model usage, host background
+activity and host-internal work inside a request independently. The in-process
+counters do not measure those surfaces. This measurement adds no timer.
 
 #### Produce a durable receipt
 
@@ -194,7 +215,8 @@ Native positions cannot fill in what happened while disconnected. Herdr protocol
 no replay position in the subscription frame. A reconnect retains a durable
 `observation_gap` per target even when the snapshot matches. Each gap records
 the last position when continuity was lost or recovery began and the first
-verified post-resubscription position when available. Null means the new
+verified post-resubscription position when available, including when an
+intermediate subscription attempt failed. Null means the new
 generation did not observe a position. A later independent position rollback
 creates a separate gap, even if a prior rollback has already been resolved.
 Each established generation reserves space for its lifecycle evidence. The listener can
@@ -228,6 +250,11 @@ a timed-out creation had no effect. No historical PID
 or replacement terminal handle is used for signaling. A notice already
 accepted by a host can still arrive. Stop cannot withdraw that operation.
 Events, cursors and unresolved work remain available.
+If an older worker filled all Event slots before capacity was reserved,
+verified stop or first signed claim can record a compact `saturated_exit`.
+It retains the previous generation, target and position identity, and any
+deadline evidence without deleting Events. Treat a compact gap as unresolved
+and keep native offers fenced. Retain the record for manual recovery.
 For an older listener whose endpoint is already gone, use the signed
 coordinator's current status token to retry stop. If the original kernel lock
 is still held and there is no reachable control endpoint, retain stopping and
@@ -287,15 +314,27 @@ Run root with the following keys:
 {
   "channel": "tui-queue",
   "expires_at": "2026-01-01T01:00:00Z",
-  "basis": "Dedicated workspace for the verified run, with no user input"
+  "basis": "Dedicated workspace for the verified run, with no user input",
+  "codex_socket": "/example/private-codex/ambience.sock"
 }
 ```
 
 Set an actual future instant no more than four hours away. The Codex process
 directory must match the native journal metadata exactly. The Logbook and
 registering tool may be in a descendant; the queued resume still uses the
-original native directory. Start the original TUI in the dedicated workspace
-or its enclosing project directory. In the original
+original native directory. For attributable delivery, use a dedicated local
+Codex App Server and a TUI already connected to its Unix socket. Use the exact
+native binary for both. The canonical socket must be inside the dedicated
+`CODEX_HOME` with a private home and private socket directory. In a dedicated
+acceptance fixture, use `codex app-server --listen "unix://$SOCKET"` and
+connect the original TUI with `codex --remote "unix://$SOCKET"` under that
+same home. The worker
+does not start a server or take over the TUI connection. The original thread
+must be loaded in that server and point to the registered Codex journal.
+Use a Codex build whose experimental protocol supports the exact queue and
+thread item requests. See the
+[Codex queue contract test](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/tests/suite/v2/thread_queue.rs#L3013).
+In the original
 native Codex TUI turn, run `wake-register`, use its fresh token to start the
 listener **in the same turn**, then end the turn with its exact returned
 `final_assistant_marker` as the final assistant reply.
@@ -359,12 +398,14 @@ hints for both native routes. Each hint causes an exact eligibility check;
 it cannot establish Orca publication by itself. Neither route loops host or
 model queries.
 
-- `tui-queue` calls the pinned native Codex binary with `queue --thread UUID
-  --resume --message LOCATOR` in the registered local home and work directory.
-  A completed command or active-writer warning leaves delivery unknown.
-  The CLI exposes `submission_only` because the installed queue interface
-  and ordinary Codex user journal record lack a queue-to-turn identifier.
-  Reconcile manually even if the locator appears in the original TUI.
+- `tui-queue` with a registered socket submits to the pinned App Server
+  with `thread/queue/add`. The notice ID is the native client message ID.
+  A returning turn must match the native journal and the exact first user
+  item from `thread/items/list`, including its client ID. An accepted queue
+  item is submission evidence. A copy of the locator cannot establish origin.
+  Without a socket, the plain `queue --thread UUID --resume --message LOCATOR`
+  route is submission-only. Exit zero with an active-writer warning still
+  leaves its delivery unresolved.
 - `orca-mail` uses a verified dedicated sender shell in the exact Orca
   worktree instance and submits one `orchestration send --type question` to
   the canonical native chat session. The stored message ID must be
@@ -379,9 +420,18 @@ model queries.
 - `orca-chat` is a separate explicit route, independent of mail. It uses native `agent send` without `--now`, records its request
   ID from the native accepted receipt. The worker checks that request through
   bounded, event-triggered `agent wait` calls. Exact request and chat, own turn,
-  success, and one matching typed native input after the saved journal
-  baseline are required to attribute a staged action. Shared turns,
+  success, and unique matching public-chat and typed native inputs after the
+  saved baselines are required to attribute a staged action. If a later
+  decision changed the Event, retain the staged action as a conflict.
+  Shared turns,
   duplicated locators, replaced evidence and unknown requests stay unresolved.
+
+Submission-only routes keep work in the inbox by default. An independently
+authorized `start --submission-probe` permits one native submission attempt
+for CLI-only TUI or Orca mail. It binds the same original recipient and uses
+the same busy, draft and continuity gates. The allowance is consumed at
+admission and is not renewed by resume. It does not enable native processing
+attribution or switch channels.
 
 Only locator data enters a notification. Each pending batch has a persisted
 one-shot intent and identity before submission. Extra events can be offered
@@ -396,7 +446,7 @@ explicit `monitoring resume` from the Herdr coordinator requests a recheck.
 The worker uses neither a host-wide idle watcher nor a timer for idle queries.
 
 The native message contains the Run ID, lead Event ID and notice ID. In the
-original Orca direct turn, the coordinator uses its prearranged Run path and a
+original attributable TUI or Orca direct turn, the coordinator uses its prearranged Run path and a
 fresh token:
 
 ```sh
@@ -404,10 +454,11 @@ lb agent monitoring wake-read "$LOG" "$LEAD" --notice-id "$NOTICE" --expect-vers
 lb agent monitoring wake-action "$LOG" "$LEAD" --notice-id "$NOTICE" --target-id "$EVENT" --action defer --action-id "$ACTION" --input-file "$DECISION" --expect-version "$TOKEN" --json
 ```
 
-Refresh the token after the read. The read associates the original caller
+Refresh the token after the read. The TUI requires the exact server-side
+input ID before allowing its action. Orca direct associates the original caller
 and its active Codex turn with the batch, pending request attribution.
 Run `wake-action` for each handled Event, using the normal defer or resolve
-input shape. A `pending_action` is staged until the exact request-to-turn
+input shape. For Orca direct, a `pending_action` is staged until the exact request-to-turn
 evidence is verified. Only then is the actual transition saved together with
 the original action time. For acceptance, independently time the source
 event and first attributable action on the same machine's monotonic clock.

@@ -12,7 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from logbook_cli import observation, unified
-from logbook_cli.adapters import herdr, orca
+from logbook_cli.adapters import codex_queue, herdr, orca
 from logbook_cli.adapters import monitoring_wake as adapter
 from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError
 from logbook_cli.services import (
@@ -56,6 +56,10 @@ def register(root, log, input_file, token):
         raise LbError("invalid native wake registration", EXIT_USAGE)
     channel = payload.get("channel")
     keys = {"channel", "expires_at", "basis"}
+    if channel == "tui-queue" and "codex_socket" in payload:
+        keys.add("codex_socket")
+        if not isinstance(payload["codex_socket"], str) or not payload["codex_socket"]:
+            raise LbError("invalid Codex App Server socket descriptor", EXIT_USAGE)
     if channel in ("orca-mail", "orca-chat"):
         keys |= {"orca_binding"}
     if (
@@ -109,6 +113,12 @@ def register(root, log, input_file, token):
         if active is None or not active["id"]:
             deny("registration must originate during a native TUI turn")
         baseline = active["id"]
+        if socket_path := payload.get("codex_socket"):
+            recipient["journal_path"] = native_journal["path"]
+            recipient["app_server"] = codex_queue.socket_record(socket_path, home)
+            with codex_queue.app_server(recipient, exe["path"]) as (connection, server):
+                codex_queue.verify_registration(connection, recipient, active)
+            recipient["app_server"]["peer"] = server
     else:
         recipient = payload["orca_binding"]
         try:
@@ -378,6 +388,9 @@ def ready(registration, doc, targets, *, opening=False):
             or last["final"] != marker(registration)
         ):
             deny("original TUI registration turn did not complete with the marker")
+        if recipient.get("app_server"):
+            with codex_queue.app_server(recipient, path) as (connection, _):
+                codex_queue.thread(connection, recipient, "idle")
         return path, last["id"]
     exclusive_orca(path, recipient)
     snapshot = orca.transcript(recipient, path)
@@ -497,6 +510,8 @@ def recovery_targets(value):
 
 
 def eligible_events(value):
+    if value.get("saturated_exit", {}).get("gap"):
+        return []
     targets = [target["binding"] for target in value["targets"]]
     gaps = recovery_targets(value)
     return [
@@ -593,6 +608,12 @@ def check_channel(doc, holder, targets):
     return lease, path, baseline
 
 
+def attributable_route(lease):
+    return lease["channel"] == "orca-chat" or (
+        lease["channel"] == "tui-queue" and bool(lease["recipient"].get("app_server"))
+    )
+
+
 def reconcile_senders(doc, value, version, guard):
     grant = value["inbox"].get("wake", {})
     lease = grant.get("registration")
@@ -625,7 +646,9 @@ def reconcile_senders(doc, value, version, guard):
     return observation._change(doc, version, save, guard=guard)
 
 
-def send(doc, generation, *, fence=None, recheck=False):
+def send(doc, generation, *, fence=None, recheck=False, count=lambda _: None):
+    if fence and fence[1].is_set():
+        return
     value, _ = async_monitoring.snapshot(doc)
     holder = async_monitoring.owned(value, generation)
     if holder["state"] != "ready" or not holder.get("wake"):
@@ -647,6 +670,7 @@ def send(doc, generation, *, fence=None, recheck=False):
     if pending_direct and not (fence and fence[1].is_set()):
         lease = holder["wake"].get("registration")
         if lease and lease["channel"] == "orca-chat":
+            count("direct_wait_checks")
             return reconcile_direct(doc, holder, lease, pending_direct)
     if holder["wake"].get("verified") and not eligible_events(value):
         # TUI owner hints and explicit recovery can refresh a blocked channel.
@@ -658,6 +682,7 @@ def send(doc, generation, *, fence=None, recheck=False):
 
     # Probes do not admit a send. Stop can fence the generation during them.
     try:
+        count("native_gate_checks")
         lease, path, baseline = check_channel(doc, holder, value["targets"])
     except (LbError, OSError, ValueError, KeyError) as error:
         reason = (
@@ -700,7 +725,12 @@ def send(doc, generation, *, fence=None, recheck=False):
                 registration=lease, verified=True, checked_at=utc().isoformat()
             )
             active["wake"].pop("candidates", None)
-            if async_monitoring.stop_blockers(current):
+            trial = active["wake"].get("submission_probe") and not active["wake"].get(
+                "probe_consumed"
+            )
+            if async_monitoring.stop_blockers(current) or not (
+                attributable_route(lease) or trial
+            ):
                 return
             if result := propose(current, generation, baseline, permitted):
                 planned.append(result)
@@ -734,13 +764,19 @@ def send(doc, generation, *, fence=None, recheck=False):
             latest, _ = async_monitoring.snapshot(doc)
             if async_monitoring.owned(latest, generation)["state"] != "ready":
                 deny("native wake listener stopped before submission")
+            count("native_gate_checks")
             path, current_baseline = ready(lease, doc, latest["targets"])
             if current_baseline != baseline:
                 deny("native turn changed before submission")
 
-            def admit_invocation(current):
+            def check_invocation(current):
                 active = async_monitoring.owned(current, generation)
                 gaps = recovery_targets(current)
+                invalid = [
+                    cursor["binding"]
+                    for cursor in current.get("cursors", ())
+                    if cursor.get("reported") in {"identity_changed", "exited"}
+                ]
                 batch = [
                     row
                     for row in current["events"]
@@ -749,15 +785,35 @@ def send(doc, generation, *, fence=None, recheck=False):
                 if (
                     active["state"] != "ready"
                     or not batch
+                    or current.get("saturated_exit", {}).get("gap")
                     or any(
                         row["handling"] != "pending"
                         or row["observation"]["binding"] in gaps
+                        or row["observation"]["binding"] in invalid
                         for row in batch
                     )
                 ):
                     deny("native invocation was fenced before submission")
+                return active, batch
+
+            def gap_revision(current, batch):
+                bindings = [row["observation"]["binding"] for row in batch]
+                return [
+                    row["id"]
+                    for row in current["events"]
+                    if row["observation"]["kind"] == "observation_gap"
+                    and row["observation"]["binding"] in bindings
+                ]
+
+            admission_revision = []
+
+            def admit_invocation(current):
+                active, batch = check_invocation(current)
+                admission_revision[:] = gap_revision(current, batch)
                 for row in batch:
                     row["notification"]["phase"] = "admitted"
+                if not attributable_route(lease):
+                    active["wake"]["probe_consumed"] = True
 
             observation._change(doc, None, admit_invocation, guard=admit)
             # Neither storage nor a host probe holds the admission gate. If
@@ -765,6 +821,10 @@ def send(doc, generation, *, fence=None, recheck=False):
             with fence[0] if fence else nullcontext():
                 if fence and fence[1].is_set():
                     deny("listener revoked before native submission")
+                current, _ = async_monitoring.snapshot(doc)
+                _, batch = check_invocation(current)
+                if gap_revision(current, batch) != admission_revision:
+                    deny("target continuity changed before native submission")
             # Stop takes the exclusive side after this shared fence releases.
         except (OSError, ValueError, KeyError, LbError):
             observation._change(doc, None, not_submitted, guard=guard)
@@ -787,7 +847,14 @@ def send(doc, generation, *, fence=None, recheck=False):
                     path, target, body, notice_id, save_sender
                 ),
             }[lease["channel"]]
-            outcome = transport(path, recipient, message)
+            count("native_submissions")
+            if lease["channel"] == "tui-queue" and recipient.get("app_server"):
+                outcome = codex_queue.enqueue(path, recipient, message, notice_id)
+            else:
+                outcome = transport(path, recipient, message)
+        except codex_queue.QueueNotAttempted:
+            observation._change(doc, None, not_submitted, guard=guard)
+            return
         except (OSError, subprocess.SubprocessError, LbError, ValueError, KeyError):
             return  # Durable unknown, no retry on lost or ambiguous outcome.
 
@@ -827,6 +894,18 @@ def reconcile_direct(doc, holder, lease, lead):
     ):
         return False
     message = location(lease, lead["id"], record["id"])
+    snapshot = orca.transcript(lease["recipient"], path)
+    if snapshot.get("source") != "chat":
+        return False
+    offset = orca_claim.continuation_offset(snapshot, record["baseline"])
+    if (
+        sum(
+            row.get("role") == "user" and row.get("text") == message
+            for row in snapshot["entries"][offset:]
+        )
+        != 1
+    ):
+        return False
     matches = adapter.bound_journal(
         lease["native_journal"],
         after=record["baseline"]["native_turn"],
@@ -871,6 +950,10 @@ def reconcile_direct(doc, holder, lease, lead):
                 }
                 pending = notification.get("pending_action")
                 if pending:
+                    if pending.get("processing_revision") != processing_revision(saved):
+                        notification["transport_conflict"] = True
+                        notification["action_conflict"] = "event_changed_after_staging"
+                        continue
                     try:
                         apply_action(
                             current,
@@ -902,6 +985,8 @@ def read_notice(doc, lease, record):
     recipient = lease["recipient"]
     message = location(lease, record["lead"], record["id"])
     if lease["channel"] == "tui-queue":
+        if recipient.get("app_server"):
+            return read_tui_queue(path, lease, record, message)
         active, _ = adapter.codex_journal(
             recipient["identity"]["session_id"], recipient["cwd"], recipient["home"]
         )
@@ -922,7 +1007,11 @@ def read_notice(doc, lease, record):
     if (
         not inputs
         or snapshot["state"] != "working"
-        or message not in inputs[-1]["text"].splitlines()
+        or (
+            inputs[-1]["text"] != message
+            if lease["channel"] == "orca-chat"
+            else message not in inputs[-1]["text"].splitlines()
+        )
     ):
         deny("the original native chat turn has no matching notice input")
     if lease["channel"] == "orca-mail":
@@ -953,6 +1042,27 @@ def read_notice(doc, lease, record):
     return matches[0]["id"]
 
 
+def read_tui_queue(path, lease, record, message):
+    if record.get("phase") != "admitted":
+        deny("original Codex queue submission was never admitted")
+    matches = adapter.bound_journal(
+        lease["native_journal"], after=record["baseline"], message=message
+    )
+    if (
+        len(matches) != 1
+        or not matches[0]["id"]
+        or matches[0].get("completed") is not None
+        or matches[0].get("first_input") != adapter.input_digest(message)
+    ):
+        deny("original queue notice has no unique active Codex turn")
+    turn = matches[0]["id"]
+    transport = record.get("transport", {})
+    if transport.get("client_id", record["id"]) != record["id"]:
+        deny("original queue client message ID changed")
+    codex_queue.verify_input(path, lease["recipient"], turn, record["id"], message)
+    return turn
+
+
 def apply_action(current, row, note, action_id, action, payload, at, monotonic_ns):
     previous = next(
         (saved for saved in row["history"] if saved["id"] == action_id), None
@@ -967,6 +1077,10 @@ def apply_action(current, row, note, action_id, action, payload, at, monotonic_n
         {"id": action_id, "at": at or entry["at"], "monotonic_ns": monotonic_ns},
     )
     note["state"] = "handled"
+
+
+def processing_revision(row):
+    return unified.digest([row["handling"], row.get("conclusion"), row["history"]])
 
 
 def consume(
@@ -1052,6 +1166,7 @@ def consume(
                         note["pending_action"] = pending | {
                             "at": utc().isoformat(),
                             "monotonic_ns": time.monotonic_ns(),
+                            "processing_revision": processing_revision(row),
                         }
                 else:
                     apply_action(

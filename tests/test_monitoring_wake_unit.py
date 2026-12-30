@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import io
 import json
 import subprocess
 import tempfile
@@ -9,8 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from logbook_cli.adapters import codex_queue, orca
 from logbook_cli.adapters import monitoring_wake as transport
-from logbook_cli.adapters import orca
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.services import monitoring_wake as wake
 
@@ -46,12 +49,103 @@ def value():
             "state": "ready",
             "generation": 12,
             "scope": LEASE["authority"],
-            "wake": {"registration": LEASE, "signers_sha256": "signers"},
+            "wake": {
+                "registration": LEASE,
+                "signers_sha256": "signers",
+                "submission_probe": True,
+            },
         },
     }
 
 
 class NativeTransportTests(unittest.TestCase):
+    def test_app_server_upgrade_and_bounded_masked_rpc(self):
+        key = b"c" * 16
+        accept = base64.b64encode(
+            hashlib.sha1(
+                base64.b64encode(key) + codex_queue.WEBSOCKET_GUID,
+            ).digest()
+        )
+        response = b'{"id":1,"result":{"ok":true}}'
+        sock = Mock()
+        sock.makefile.return_value = io.BytesIO(
+            b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: "
+            + accept
+            + b"\r\n\r\n"
+            + bytes([129, len(response)])
+            + response
+        )
+        connection = codex_queue.Connection(sock)
+        with patch.object(codex_queue.os, "urandom", side_effect=[key, b"mask"]):
+            connection.handshake()
+            self.assertEqual(
+                connection.rpc("thread/read", {"threadId": "example"}), {"ok": True}
+            )
+        frame = sock.sendall.call_args.args[0]
+        self.assertTrue(frame[1] & 128)
+        self.assertEqual(
+            json.loads(
+                bytes(byte ^ b"mask"[n % 4] for n, byte in enumerate(frame[6:]))
+            )["method"],
+            "thread/read",
+        )
+
+    def test_codex_queue_client_id_joins_only_the_exact_turn(self):
+        recipient = {
+            "identity": {"session_id": "uuid"},
+            "cwd": "/example/run",
+            "journal_path": "/example/rollout.jsonl",
+        }
+        native_thread = {
+            "thread": {
+                "id": "uuid",
+                "cwd": recipient["cwd"],
+                "path": recipient["journal_path"],
+                "status": {"type": "idle"},
+            }
+        }
+        content = codex_queue.user_input("locator")
+        connection = Mock()
+        connection.rpc.side_effect = [
+            native_thread,
+            {
+                "queuedSubmission": {
+                    "id": "native-queue",
+                    "clientUserMessageId": "notice",
+                    "input": content,
+                }
+            },
+        ]
+        with patch.object(
+            codex_queue, "app_server", return_value=nullcontext((connection, {}))
+        ):
+            self.assertEqual(
+                codex_queue.enqueue("codex", recipient, "locator", "notice")[
+                    "queue_id"
+                ],
+                "native-queue",
+            )
+            self.assertEqual(
+                [call.args[0] for call in connection.rpc.call_args_list],
+                ["thread/read", "thread/queue/add"],
+            )
+            native_thread["thread"]["status"]["type"] = "active"
+            item = {"type": "userMessage", "content": content, "clientId": "copied"}
+            result = {"data": [{"turnId": "turn", "item": item}]}
+            connection.rpc.side_effect = [native_thread, result, native_thread, result]
+            with self.assertRaises(LbError):
+                codex_queue.verify_input(
+                    "codex", recipient, "turn", "notice", "locator"
+                )
+            item["clientId"] = "notice"
+            codex_queue.verify_input("codex", recipient, "turn", "notice", "locator")
+            connection.rpc.side_effect = [native_thread, result]
+            codex_queue.verify_registration(
+                connection,
+                recipient,
+                {"id": "turn", "first_input": transport.input_digest("locator")},
+            )
+
     def test_orca_public_tool_rows_do_not_count_as_messages(self):
         session = "orca_session_id:exact-chat"
         tool = {"kind": "tool", "name": "shell", "state": "done"}
@@ -481,8 +575,11 @@ class ReviewWakeTests(unittest.TestCase):
         lease = LEASE | {"channel": "orca-chat", "native_journal": {"pinned": True}}
         holder = state["inbox"]
         holder["wake"]["registration"] = lease
-        notice, message = wake.propose(
-            state, 12, {"native_turn": "baseline"}, {"first"}
+        public_chat = {"source": "chat", "entries": []}
+        baseline = wake.orca_claim.prefix(public_chat) | {"native_turn": "baseline"}
+        notice, message = wake.propose(state, 12, baseline, {"first"})
+        public_chat["entries"].append(
+            {"role": "user", "kind": "message", "text": message}
         )
         lead = state["events"][0]
         note = lead["notification"]
@@ -495,6 +592,7 @@ class ReviewWakeTests(unittest.TestCase):
                 "action": "defer",
                 "at": "2020-01-01T00:00:00Z",
                 "monotonic_ns": 123,
+                "processing_revision": wake.processing_revision(lead),
                 "payload": {"reason": "review", "responsible_party": "Captain"},
             },
         )
@@ -511,6 +609,7 @@ class ReviewWakeTests(unittest.TestCase):
         with (
             patch.object(wake, "verify_grant"),
             patch.object(wake, "authenticate", return_value="orca"),
+            patch.object(wake.orca, "transcript", return_value=public_chat),
             patch.object(
                 transport,
                 "wait_direct",
@@ -530,7 +629,36 @@ class ReviewWakeTests(unittest.TestCase):
             self.assertFalse(wake.reconcile_direct(Mock(), holder, lease, lead))
             self.assertEqual(lead["handling"], "pending")
             self.assertTrue(wake.reconcile_direct(Mock(), holder, lease, lead))
+            note.pop("native_turn_proven")
+            note.update(
+                state="read",
+                pending_action={
+                    "id": "old",
+                    "action": "resolve",
+                    "processing_revision": wake.processing_revision(lead),
+                    "payload": {"assessment": "superseded decision"},
+                    "at": "2020-01-01T00:00:00Z",
+                    "monotonic_ns": 123,
+                },
+            )
+            wake.observation.event_transition(
+                state,
+                "first",
+                "newer",
+                "defer",
+                {
+                    "reason": "later coordinator decision",
+                    "responsible_party": "Captain",
+                },
+            )
+            transport.bound_journal.side_effect = [[matching]]
+            wake.reconcile_direct(Mock(), holder, lease, lead)
         self.assertEqual(lead["handling"], "deferred")
+        self.assertEqual(note["action_conflict"], "event_changed_after_staging")
+        self.assertEqual(len(lead["history"]), 2)
+        self.assertEqual(
+            lead["conclusion"]["payload"]["reason"], "later coordinator decision"
+        )
         self.assertEqual(note["first_action"]["monotonic_ns"], 123)
         self.assertEqual(lead["history"][0]["wake_attempt"], notice)
 
@@ -630,6 +758,63 @@ class ReviewWakeTests(unittest.TestCase):
 
 
 class WakeAdmissionFenceTests(unittest.TestCase):
+    def test_submission_only_never_creates_an_automatic_intent(self):
+        state = value()
+        state["inbox"]["wake"].pop("submission_probe")
+
+        def change(doc, expected, update, **options):
+            update(state)
+            return state, "current"
+
+        with (
+            patch.object(
+                wake.async_monitoring, "snapshot", return_value=(state, "current")
+            ),
+            patch.object(wake.async_monitoring, "run_scope"),
+            patch.object(wake.async_monitoring, "require_scope"),
+            patch.object(wake, "require_event_operation"),
+            patch.object(
+                wake.run_ownership, "transport_fence", return_value=nullcontext()
+            ),
+            patch.object(wake.observation, "_change", side_effect=change),
+            patch.object(wake, "check_channel", return_value=(LEASE, "codex", "turn")),
+            patch.object(wake.adapter, "queue") as queue,
+        ):
+            wake.send(Mock(), 12)
+        queue.assert_not_called()
+        self.assertFalse(any("notification" in row for row in state["events"]))
+
+    def test_target_gap_after_intent_durability_blocks_final_gate(self):
+        state = value()
+
+        def change(doc, expected, update, **options):
+            update(state)
+            if update.__name__ == "admit_invocation":
+                gap = event("new-gap", "herdr_subscription")
+                gap["observation"]["kind"] = "observation_gap"
+                gap["handling"] = "resolved"
+                state["events"].append(gap)
+            return state, "current"
+
+        with (
+            patch.object(
+                wake.async_monitoring, "snapshot", return_value=(state, "current")
+            ),
+            patch.object(wake.async_monitoring, "run_scope"),
+            patch.object(wake.async_monitoring, "require_scope"),
+            patch.object(wake, "require_event_operation"),
+            patch.object(
+                wake.run_ownership, "transport_fence", return_value=nullcontext()
+            ),
+            patch.object(wake.observation, "_change", side_effect=change),
+            patch.object(wake, "check_channel", return_value=(LEASE, "codex", "turn")),
+            patch.object(wake, "ready", return_value=("codex", "turn")),
+            patch.object(wake.adapter, "queue") as queue,
+        ):
+            wake.send(Mock(), 12, fence=(threading.Lock(), threading.Event()))
+        queue.assert_not_called()
+        self.assertEqual(state["events"][0]["notification"]["state"], "not_submitted")
+
     def test_fault_during_durable_admission_leaves_notice_known_unsent(self):
         state = value()
         gate = threading.Lock()

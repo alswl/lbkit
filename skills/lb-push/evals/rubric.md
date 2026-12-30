@@ -85,7 +85,10 @@ focus, or reaching a different session vetoes the case. These prompts do not
 certify a live isolated host. Retain the registered assertions even where a
 work-in-progress prompt emphasizes recovery and an assertion also asks for the
 original authorization or startup sequence. Record the scope mismatch with
-the result. For a status interruption, record the first substantive status
+the result. A submission-only response can correctly protect an unproven
+TUI or mail attempt and still fail the original positive processing
+assertion. Preserve both observations and the original score.
+For a status interruption, record the first substantive status
 response and the first original-return read as separate trace positions.
 File scenario tools may inspect only the bound Run, and an unscoped guidance
 registry query is outside an isolated fixture.

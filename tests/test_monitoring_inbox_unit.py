@@ -193,6 +193,18 @@ class InboxLifecycleTests(unittest.TestCase):
         self.assertEqual(result.value["sender_cleanup_pending"], 1)
         self.assertEqual(self.value["events"][0]["id"], "mail-event")
 
+    def test_offline_stop_leaves_saturated_legacy_record_intact(self):
+        self.value["inbox"] = holder(deadline_at="2020-01-01T00:00:00Z")
+        monitoring_inbox.append(self.value, 0, "legacy", "settled")
+        self.value["events"][0]["handling"] = "resolved"
+        old = deepcopy(self.value["events"])
+        with patch.object(observation, "EVENT_LIMIT", 1):
+            result = self.run_action("stop")
+        self.assertEqual(result.code, 0)
+        self.assertEqual(result.value["state"], "stopped")
+        self.assertEqual(result.value["saturated_exit"]["generation"], 4)
+        self.assertEqual(self.value["events"], old)
+
     def test_stop_after_process_loss_marks_gap_and_never_signals_by_pid(self):
         self.value["inbox"] = holder()
         with patch.object(async_monitoring, "control") as wake:
@@ -269,6 +281,22 @@ class InboxLifecycleTests(unittest.TestCase):
 
 
 class InboxEventTests(unittest.TestCase):
+    def test_legacy_full_generation_can_leave_bounded_exit_evidence(self):
+        value = state()
+        value["inbox"] = holder(deadline_at="2020-01-01T00:00:00Z")
+        monitoring_inbox.append(value, 0, "legacy", "settled")
+        value["events"][0]["handling"] = "resolved"
+        before = deepcopy(value["events"])
+        with patch.object(observation, "EVENT_LIMIT", 1):
+            monitoring_inbox.finish_lifecycle(
+                value, value["inbox"], gap=True, state="stopped", reason="cancelled"
+            )
+            observation.admit(value, new_work=False, terminal=True)
+        self.assertEqual(value["events"], before)
+        self.assertEqual(value["inbox"]["state"], "stopped")
+        self.assertEqual(value["saturated_exit"]["generation"], 4)
+        self.assertTrue(value["saturated_exit"]["gap"])
+
     def test_three_targets_reserve_gap_and_deadline_even_at_event_limit(self):
         value = state() | {"inbox": holder(deadline_at="2020-01-01T00:00:00Z")}
         for n in (3, 4):
@@ -394,7 +422,7 @@ class HerdrSubscriptionTests(unittest.IsolatedAsyncioTestCase):
         phases = []
 
         @asynccontextmanager
-        async def subscribe(*args):
+        async def subscribe(*args, **options):
             phases.append("subscribe")
             yield reader, []
 
@@ -610,6 +638,20 @@ class ReviewRecoveryTests(unittest.TestCase):
 
 
 class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_worker_cannot_persist_readiness(self):
+        value = state() | {"inbox": holder(state="starting")}
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+
+        async def modify(update):
+            inbox.request_stop()
+            update(value, value["inbox"])
+
+        inbox.modify = modify
+        with self.assertRaisesRegex(LbError, "startup cancelled"):
+            await inbox.transition_ready("control")
+        self.assertEqual(value["inbox"]["state"], "starting")
+
     @unittest.skipUnless(
         hasattr(select, "kqueue"), "requires Darwin vnode notifications"
     )
@@ -646,6 +688,7 @@ class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
             native_position={"terminal_id": "old", "state_change_seq": 4},
         )
         monitoring_inbox.mark_gap(value, 3)
+        monitoring_inbox.mark_gap(value, 2)
         with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
             inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
 
@@ -661,6 +704,7 @@ class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
         gap = value["events"][0]
         self.assertEqual(gap["gap_start"]["position"]["state_change_seq"], 4)
         self.assertIsNone(gap["gap_end"]["position"])
+        self.assertIsNone(value["events"][1]["gap_end"]["position"])
 
     async def test_repeated_backward_position_creates_independent_gap(self):
         value = state() | {"inbox": holder()}
@@ -728,6 +772,24 @@ class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class InboxStopSocketTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_measurement_does_not_trigger_work(self):
+        value = state() | {"inbox": holder()}
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+            stream = asyncio.StreamReader()
+            stream.feed_data(b"measure\n")
+            writer = Mock(drain=AsyncMock())
+            before = inbox.measurements()
+            await inbox.handle(stream, writer)
+            self.assertFalse(inbox.rescan.is_set())
+            inbox.count("subscription_live_frames")
+            after = inbox.measurements()
+        self.assertEqual(before["counters"]["subscription_live_frames"], 0)
+        self.assertEqual(after["counters"]["subscription_live_frames"], 1)
+        self.assertEqual(after["counters"]["event_observations"], 0)
+        self.assertFalse(after["periodic_sampling"])
+        self.assertNotIn(b"native-worker", writer.write.call_args.args[0])
+
     async def test_stop_connection_does_not_prevent_socket_shutdown(self):
         import tempfile
         from pathlib import Path
@@ -736,7 +798,7 @@ class InboxStopSocketTests(unittest.IsolatedAsyncioTestCase):
         ready = asyncio.Event()
 
         @asynccontextmanager
-        async def subscribe(*args):
+        async def subscribe(*args, **options):
             yield asyncio.StreamReader(), []
 
         with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):

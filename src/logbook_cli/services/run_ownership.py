@@ -291,19 +291,18 @@ def change(
         if verify_host is not None:
             verify_host()
         if abandoned:
-            from datetime import datetime, timezone
-
             from logbook_cli import observation
-            from logbook_cli.services.monitoring_inbox import mark_gap, record_due
+            from logbook_cli.services.monitoring_inbox import finish_lifecycle
 
             observation.normalize_source_positions(monitoring)
-            if inbox["established"]:
-                mark_gap(monitoring, inbox["generation"])
-                record_due(monitoring, inbox, datetime.now(timezone.utc))
-            inbox.update(
-                state="stopped", reason="reconciled_before_claim", endpoint=None
+            finish_lifecycle(
+                monitoring,
+                inbox,
+                gap=inbox["established"],
+                state="stopped",
+                reason="reconciled_before_claim",
             )
-            observation.admit(monitoring, new_work=False)
+            observation.admit(monitoring, new_work=False, terminal=True)
         execution["coordinator_history"] = [
             *history,
             event | {"signature_sha256": signature},

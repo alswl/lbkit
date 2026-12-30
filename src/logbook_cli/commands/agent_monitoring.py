@@ -102,7 +102,15 @@ def monitoring():
 
 route(monitoring, "context", agent_observation.context, LOG)
 route(monitoring, "configure", agent_observation.configure, LOG, INPUT, TOKEN, DRY_RUN)
-route(monitoring, "status", async_monitoring.status, LOG)
+route(
+    monitoring,
+    "status",
+    async_monitoring.status,
+    LOG,
+    click.option(
+        "--measure", is_flag=True, help="Read content-free live worker counters."
+    ),
+)
 route(
     monitoring,
     "start",
@@ -116,6 +124,11 @@ route(
     ),
     click.option("--deadline-at", help="Optional absolute deadline with time zone."),
     click.option("--recipient-file", help="Authorized local Orca chat descriptor."),
+    click.option(
+        "--submission-probe",
+        is_flag=True,
+        help="Allow one submission without processing proof.",
+    ),
     action="start",
 )
 for action in ("resume", "stop"):

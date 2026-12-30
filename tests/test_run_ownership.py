@@ -133,6 +133,50 @@ class RunOwnershipTests(unittest.TestCase):
         self.assertEqual(self.run["monitoring"]["inbox"]["reason"], "reconciled_before_claim")
         self.assertEqual(self.run["monitoring"]["inbox"]["generation"], 5)
 
+    def test_first_claim_retires_released_full_legacy_inbox_without_removing_events(
+        self,
+    ):
+        from logbook_cli import observation, wait_state
+
+        targets = [{"binding": {"pane_id": f"worker-{n}"}} for n in range(3)]
+        old_event = {
+            "id": "original",
+            "handling": "resolved",
+            "observation": {
+                "event_id": "original",
+                "binding": targets[0]["binding"],
+                "kind": "settled",
+            },
+        }
+        self.run["monitoring"] = {
+            "id": "old-observation",
+            "events": [old_event],
+            "targets": targets,
+            "cursors": [wait_state.initial(target) for target in targets],
+            "answers": [],
+            "inbox": {
+                "state": "ready",
+                "reason": "listener_ready",
+                "scope": {"coordinator": None, "run_id": "example"},
+                "generation": 5,
+                "revision": 1,
+                "epoch": 5,
+                "endpoint": "/example/control",
+                "established": True,
+                "deadline_at": "2020-01-01T00:00:00Z",
+            },
+        }
+        with (
+            patch.object(observation, "listener_lock", return_value=nullcontext(7)),
+            patch.object(observation, "EVENT_LIMIT", 1),
+        ):
+            self.change()
+        monitoring = self.run["monitoring"]
+        self.assertEqual(monitoring["events"], [old_event])
+        self.assertEqual(monitoring["inbox"]["state"], "stopped")
+        self.assertEqual(monitoring["saturated_exit"]["due_at"], "2020-01-01T00:00:00Z")
+        self.assertEqual(len(monitoring["saturated_exit"]["positions"]), 3)
+
     def test_native_host_fence_is_rechecked_after_signature_verification(self):
         from unittest.mock import Mock
 

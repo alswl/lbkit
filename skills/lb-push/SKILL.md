@@ -89,9 +89,11 @@ binding and monitoring.
 A durable inbox and every native wake route require explicit opt-in. Begin a
 monitoring explanation with the observed inbox and channel status. If explaining
 the lifecycle of an already enabled inbox, give the first-enable command as
-setup only, then show the applicable recovery and stop commands. An Orca
-structured chat ID identifies the original conversation. A terminal handle
-identifies a shell or mail sender and cannot substitute for that chat. Use the
+setup only, then show saved-context inspection, gap and attempt reconciliation
+before resume, and stop with unresolved Events preserved. An Orca structured
+chat ID identifies the original conversation. State that a terminal handle
+identifies a shell or mail sender and cannot substitute for that chat whenever
+recovering mail or comparing mail and direct chat. Use the
 [Herdr waiting procedure](references/herdr.md#wait-and-continue) to distinguish
 inbox readiness from native channel eligibility. On a refused, busy, unsafe
 or ambiguous route, report the exact reason and keep the original coordinator,
@@ -271,8 +273,9 @@ an executor returned or the user asked for status.
    owner or in-flight work; a checked Task must not hide those obligations.
 8. Continue with the next authorized action until the endpoint, explicit pause,
    real blocker or human gate. For an intervening status question, first read the
-   minimum saved status and report it to the user. Identify assumptions and
-   pending validation. Then open the original return, reconcile it, and take the
+   minimum saved status and give the user the concrete current state and pending
+   work **before opening the raw return or its attachments**. An announcement of
+   the checks you will run does not give status. Then open the original return, reconcile it, and take the
    next already-authorized action in the same turn. A pause ends advancement,
    with any in-flight responsibility reported separately. Reuse an already-cleared gate while its scope and evidence
    still apply. Resolve any new gate before its affected

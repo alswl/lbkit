@@ -47,10 +47,11 @@ def pane_hint(value, panes):
     return data["pane_id"]
 
 
-async def acknowledge(reader, request_id, panes):
+async def acknowledge(reader, request_id, panes, count=lambda _: None):
     buffered = []
     for _ in range(129):
         response = await frame(reader)
+        count("subscription_startup_frames")
         if "id" in response:
             if response["id"] != request_id:
                 raise SubscriptionError("subscription_ack_mismatch")
@@ -68,7 +69,7 @@ async def acknowledge(reader, request_id, panes):
 
 
 @asynccontextmanager
-async def subscribe(path, panes):
+async def subscribe(path, panes, *, count=lambda _: None):
     request_id = "lb-monitoring"
     try:
         async with asyncio.timeout(5):
@@ -90,7 +91,7 @@ async def subscribe(path, panes):
             async with asyncio.timeout(5):
                 writer.write(json.dumps(request).encode() + b"\n")
                 await writer.drain()
-                buffered = await acknowledge(reader, request_id, panes)
+                buffered = await acknowledge(reader, request_id, panes, count)
         except SubscriptionError as exc:
             if exc.reason == "subscription_lost":
                 raise SubscriptionError("subscription_ack_eof") from exc

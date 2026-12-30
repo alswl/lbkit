@@ -1,5 +1,6 @@
 """Admission and lifecycle for a detached local monitoring inbox."""
 
+import json
 import os
 import re
 import select
@@ -122,9 +123,13 @@ def owned(value, generation):
 
 
 def control(holder, command, timeout=CONTROL_TIMEOUT):
+    return control_reply(holder, command, timeout, limit=32) == b"ok\n"
+
+
+def control_reply(holder, command, timeout, *, limit):
     endpoint = holder.get("endpoint")
     if not endpoint:
-        return False
+        return None
     path = Path(endpoint)
     try:
         directory = path.parent.lstat()
@@ -138,15 +143,15 @@ def control(holder, command, timeout=CONTROL_TIMEOUT):
             or not stat.S_ISSOCK(info.st_mode)
             or info.st_uid != os.getuid()
         ):
-            return False
+            return None
         with socket.socket(socket.AF_UNIX) as channel:
             channel.settimeout(timeout)
             channel.connect(str(path))
             channel.sendall(command + b"\n")
             with channel.makefile("rb") as response:
-                return response.readline(32) == b"ok\n"
+                return response.readline(limit)
     except OSError:
-        return False
+        return None
 
 
 def recovery_blockers(value):
@@ -188,13 +193,16 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
     inbox_state = "unreachable" if running is False else holder.get("state", "stopped")
     blockers = recovery_blockers(value)
     sender_pending = stop_blockers(value)
-    if state == "ready" and (blockers or sender_pending):
+    compact_gap = value.get("saturated_exit", {}).get("gap")
+    if state == "ready" and (blockers or sender_pending or compact_gap):
         state, reason = (
             "recovery_required",
             reason
             or (
                 "sender_cleanup_unverified"
                 if sender_pending
+                else "legacy_capacity_reconciliation_required"
+                if compact_gap
                 else "original_evidence_unresolved"
             ),
         )
@@ -219,12 +227,16 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
         channel_state = "armed"
         if inbox_state != "ready":
             channel_state = "inactive"
-        elif blockers or sender_pending:
+        elif blockers or sender_pending or compact_gap:
             channel_state = "recovery_required"
         elif grant.get("verified") and not blocked:
             submission_gap = {
                 "orca-mail": "orca_mail_turn_provenance_unavailable",
-                "tui-queue": "codex_queue_turn_provenance_unavailable",
+                "tui-queue": None
+                if (grant.get("registration") or {})
+                .get("recipient", {})
+                .get("app_server")
+                else "codex_queue_turn_provenance_unavailable",
             }.get(notification)
             channel_state = "submission_only" if submission_gap else "ready"
             blocked = submission_gap
@@ -236,11 +248,13 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
             reason = blocked or "native_channel_armed"
     if require_ready and state == "armed" and not code:
         code = EXIT_REFUSED
+    if reason == "native_recheck_requested" and state in {"ready", "armed"}:
+        state = channel_state = "recheck_pending"
     gaps = {"herdr_subscription": ["native_replay"]}
-    if notification == "tui-queue":
-        gaps["native_tui_queue"] = ["queue_to_turn_provenance"]
-    else:
+    if notification != "tui-queue":
         gaps["native_tui_queue"] = ["no_active_isolated_lease"]
+    elif not (registration or {}).get("recipient", {}).get("app_server"):
+        gaps["native_tui_queue"] = ["queue_to_turn_provenance"]
     if notification not in {"orca-mail", "orca-chat"}:
         gaps["native_orca_chat"] = ["no_active_isolated_lease"]
     return Result(
@@ -257,6 +271,9 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
             "recovery_event_ids": [event["id"] for event in blockers],
             "sender_cleanup_pending": len(sender_pending),
             "channel_checked_at": grant.get("checked_at"),
+            "submission_probe": bool(grant.get("submission_probe")),
+            "submission_probe_consumed": bool(grant.get("probe_consumed")),
+            "saturated_exit": value.get("saturated_exit"),
             "unconfirmed_receipt_count": sum(
                 event["handling"] != "resolved"
                 and event.get("attribution") in {"pending", "disputed"}
@@ -285,12 +302,49 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
     )
 
 
-def status(root, log):
+def status(root, log, measure=False):
     doc = load(root, log, load_dependencies=False)
     value, version = snapshot(doc)
     holder = value.get("inbox", {})
     if holder.get("state") == "ready" and holder["scope"] != scope(run_scope(doc)):
+        if measure:
+            return Result({"reason": "measurement_unavailable"}, EXIT_REFUSED)
         return report(value, version, reason="coordinator_changed", running=False)
+    if measure:
+        from logbook_cli.services.monitoring_inbox import WORK_COUNTERS
+
+        raw = (
+            control_reply(holder, b"measure", 0.5, limit=4096)
+            if holder.get("state") == "ready"
+            else None
+        )
+        try:
+            evidence = json.loads(raw) if raw else None
+            if (
+                not isinstance(evidence, dict)
+                or set(evidence)
+                != {
+                    "schema",
+                    "generation",
+                    "monotonic_ns",
+                    "periodic_sampling",
+                    "counters",
+                }
+                or evidence.get("generation") != holder.get("generation")
+                or evidence.get("schema") != 1
+                or type(evidence.get("monotonic_ns")) is not int
+                or evidence.get("periodic_sampling") is not False
+                or not isinstance(evidence.get("counters"), dict)
+                or set(evidence["counters"]) != set(WORK_COUNTERS)
+                or any(
+                    type(count) is not int or count < 0
+                    for count in evidence["counters"].values()
+                )
+            ):
+                raise ValueError
+        except ValueError:
+            return Result({"reason": "measurement_unavailable"}, EXIT_REFUSED)
+        return Result({"measurements": evidence})
     running = (
         control(holder, b"status", timeout=0.5)
         if holder.get("state") == "ready"
@@ -379,7 +433,11 @@ def start_child(
         record["wake"] = wake
 
     def adopt(current):
-        if resume and old["established"]:
+        previous = current.setdefault(
+            "last_subscribed_generation",
+            old["generation"] if resume and old["established"] else None,
+        )
+        if resume and old["established"] and previous == old["generation"]:
             from logbook_cli.services.monitoring_inbox import mark_gap
 
             mark_gap(current, old["generation"])
@@ -444,7 +502,7 @@ def listener_released(doc):
 
 
 def stop(doc, value, version, authority):
-    from logbook_cli.services.monitoring_inbox import mark_gap, record_due
+    from logbook_cli.services.monitoring_inbox import finish_lifecycle, record_due
 
     holder = value.get("inbox", {})
     if not holder:
@@ -480,19 +538,19 @@ def stop(doc, value, version, authority):
     def transition(current, *, ended):
         active = owned(current, holder["generation"])
         ended = ended and not stop_blockers(current)
-        if (
-            ended
-            and active["established"]
-            and active["state"] in {"starting", "ready", "stopping"}
-        ):
-            mark_gap(current, active["generation"])
+        if ended:
+            finish_lifecycle(
+                current,
+                active,
+                state="stopped",
+                reason="cancelled",
+                gap=active["established"]
+                and active["state"] in {"starting", "ready", "stopping"},
+            )
+            return
         if active["established"]:
             record_due(current, active, datetime.now(timezone.utc))
-        active.update(
-            state="stopped" if ended else "stopping",
-            reason="cancelled" if ended else "stop_requested",
-            **({"endpoint": None} if ended else {}),
-        )
+        active.update(state="stopping", reason="stop_requested")
 
     def guard(run):
         require_scope(run, authority)
@@ -517,6 +575,7 @@ def stop(doc, value, version, authority):
                         version,
                         lambda current: transition(current, ended=True),
                         guard=guard,
+                        terminal=True,
                     )
                     return report(
                         value,
@@ -548,8 +607,17 @@ def stop(doc, value, version, authority):
 
 
 def lifecycle(
-    root, log, token, action, delivery=None, deadline_at=None, recipient_file=None
+    root,
+    log,
+    token,
+    action,
+    delivery=None,
+    deadline_at=None,
+    recipient_file=None,
+    submission_probe=False,
 ):
+    if submission_probe and delivery not in {"tui-queue", "orca-mail"}:
+        raise LbError("--submission-probe requires tui-queue or orca-mail", EXIT_USAGE)
     if deadline_at is not None:
         if delivery is None:
             raise LbError("--deadline-at requires explicit --delivery", EXIT_USAGE)
@@ -601,7 +669,11 @@ def lifecycle(
     if (
         action == "start"
         and holder.get("state") == "ready"
-        and (holder.get("deadline_at") != deadline_at or current_mode != delivery)
+        and (
+            holder.get("deadline_at") != deadline_at
+            or current_mode != delivery
+            or bool(grant.get("submission_probe")) != submission_probe
+        )
     ):
         return report(value, version, reason="configuration_changed", code=EXIT_REFUSED)
     if (
@@ -619,7 +691,7 @@ def lifecycle(
         latest, current = snapshot(doc)
         if current != version:
             return report(latest, current, reason="version_conflict", code=EXIT_REFUSED)
-        if action == "resume":
+        if action == "resume" or holder.get("wake"):
             if stop_blockers(latest):
                 from logbook_cli.services.monitoring_wake import reconcile_senders
 
@@ -657,6 +729,15 @@ def lifecycle(
         from logbook_cli.services import monitoring_wake
 
         wake = monitoring_wake.authorize(doc, value, delivery, recipient_file)
+        if submission_probe:
+            if delivery == "tui-queue" and monitoring_wake.attributable_route(
+                wake["registration"]
+            ):
+                raise LbError(
+                    "--submission-probe requires the CLI-only TUI registration",
+                    EXIT_USAGE,
+                )
+            wake["submission_probe"] = True
     elif recipient_file is not None:
         raise LbError("--recipient-file requires an explicit Orca channel", EXIT_USAGE)
     return start_child(

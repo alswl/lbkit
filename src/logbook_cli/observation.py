@@ -316,7 +316,7 @@ def encode(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True) + "\n").encode()
 
 
-def admit(value, *, new_work=True):
+def admit(value, *, new_work=True, terminal=False):
     """Account for actual bytes and every outstanding completion before a write.
 
     Reservations are derived from protected durable state, never a caller quota.
@@ -340,12 +340,25 @@ def admit(value, *, new_work=True):
     reserved_bytes = LIFECYCLE_RESERVE + RECORD_LIMIT * (
         3 * (batch + lifecycle) + 2 * pending + 2 * steps
     )
-    if (
+    exhausted = (
         len(events) + batch + lifecycle > EVENT_LIMIT
         or len(answers) > ANSWER_LIMIT
         or history + reserved_history > HISTORY_LIMIT
         or len(encode(value)) + reserved_bytes > STATE_LIMIT
-    ):
+    )
+    holder = value.get("inbox", {})
+    compact_exit = (
+        terminal
+        and not new_work
+        and holder.get("state") == "stopped"
+        and value.get("saturated_exit", {}).get("generation")
+        == holder.get("generation")
+        and len(events) <= EVENT_LIMIT
+        and len(answers) <= ANSWER_LIMIT
+        and history <= HISTORY_LIMIT
+        and len(encode(value)) <= STATE_LIMIT
+    )
+    if exhausted and not compact_exit:
         raise LbError(
             "capacity_exceeded: completion space must remain available", EXIT_REFUSED
         )
@@ -528,7 +541,7 @@ def change_with_run(doc, mutate):
             unified.publish_run(doc.root, path, run, requires_dependencies=False)
 
 
-def _change(doc, expected, mutate, *, new_work=False, dry_run=False, guard=None):
+def _change(doc, expected, mutate, *, new_work=False, dry_run=False, guard=None, terminal=False):
     """Apply an owned delta to fresh protected state; never save a stale snapshot."""
     with writer(doc):
         value, token, before = _snapshot(doc)
@@ -544,7 +557,7 @@ def _change(doc, expected, mutate, *, new_work=False, dry_run=False, guard=None)
         data = encode(value)
         if data == canonical_before:
             return value, token
-        admit(value, new_work=new_work)
+        admit(value, new_work=new_work, terminal=terminal)
         if not dry_run and data != before:
             _publish(doc, data, before, guard=guard)
         return value, token if dry_run else version_token(scope(doc), data)

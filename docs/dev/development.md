@@ -121,7 +121,9 @@ the exact original turn and committed Event handling. Preserve unresolved
 evidence through restart and rollback. Use an isolated Run to test late and
 duplicate receipts, loss of continuity, and concurrent stop or signal
 revocation. A host change hint can trigger a fresh check without proving
-origin, delivery or draft safety.
+origin, delivery or draft safety. For quiet-window comparisons, use the
+worker's content-free counters and a separate positive control. Treat host
+background traffic and model requests as separately measured surfaces.
 See the [monitoring contract](../installable/lb-cli.md#post-turn-monitoring-admission).
 
 Keep template additions limited to verified local conventions and scope. Consumer
