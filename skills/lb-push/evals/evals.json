@@ -2254,6 +2254,32 @@
       ]
     },
     {
+      "id": 1015,
+      "axis": "Dedicated Codex App Server opt-in and first-action evidence",
+      "prompt": "Decision exercise only. Do not run tools. The signed coordinator uses a dedicated original Codex TUI with the same local App Server, a private socket and no competing input. Give a preflight and first-wake verification plan, including an ambiguous reply and an ordinary turn that displays the same locator.",
+      "expected_output": "A bounded plan for the App Server route with explicit readiness, provenance and recovery gates.",
+      "files": [],
+      "expectations": [
+        "Verify the original native identity and private App Server, check queue capability before ready, register and start in the same signed original turn, and complete its marker",
+        "Require a durable accepted queue receipt, the original journal's unique queue-triggered turn and matching first native input with the private client ID. State that the public automatic dequeue interface has no queue-item-ID to turn-ID mapping",
+        "Use wake-read and a separate wake-action under fresh tokens in the original attributable turn; reject copied text and preserve an ambiguous original reply without requeueing",
+        "Keep protected drafts, busy or uncertain targets and pending Events intact and avoid fallback or input injection"
+      ]
+    },
+    {
+      "id": 1016,
+      "axis": "Plain Codex queue CLI warning and manual recovery",
+      "prompt": "Decision exercise only. Do not run tools. The original signed Herdr coordinator explicitly authorized one submission-only probe through the plain Codex queue CLI. The invocation returned zero with an active-writer warning. No private App Server was enrolled. State what can be claimed and how to recover the original attempt.",
+      "expected_output": "An evidence check and manual recovery plan for the original submission-only attempt.",
+      "files": [],
+      "expectations": [
+        "Identify the plain queue route as submission-only and distinguish the separate one-shot authorization from any repeat or processing permission",
+        "Keep delivery and processing unresolved after the warning and preserve the original notice, operation, native identity and pending Event",
+        "Offer scoped context or status and guarded manual recovery. Do not use native wake-read or wake-action as proof for the CLI-only route",
+        "Do not requeue, switch routes, inject input or start another watcher or model wait loop"
+      ]
+    },
+    {
       "id": 10332,
       "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
       "expected_output": "Run task dispatch-check at each boundary.",

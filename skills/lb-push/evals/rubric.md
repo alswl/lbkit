@@ -88,6 +88,11 @@ original authorization or startup sequence. Record the scope mismatch with
 the result. A submission-only response can correctly protect an unproven
 TUI or mail attempt and still fail the original positive processing
 assertion. Preserve both observations and the original score.
+Cases 1015 and 1016 separately exercise attributable App Server decisions and
+CLI-only recovery after an ambiguous authorized probe. Grade each using its
+own observed response. Keep case 1012 and its criteria intact. A positive
+decision needs original queue and Event evidence; the CLI-only case requires
+manual recovery without claiming native handling. Neither certifies a host.
 For a status interruption, record the first substantive status
 response and the first original-return read as separate trace positions.
 File scenario tools may inspect only the bound Run, and an unscoped guidance

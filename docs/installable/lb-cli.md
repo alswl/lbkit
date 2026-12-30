@@ -121,13 +121,19 @@ inbox and leaves the channel pending. Finish the original registration turn
 without repeating start. An exit-zero native start or resume requires
 `channel_state: "ready"` after live verification of the exact completed
 registration turn, authorized placement and current native gate.
-`channel_checked_at` is the last gate check. Live native `resume` or a repeated
-native `start` returns 4 with `recheck_pending` and `native_recheck_requested`
-when it has only signaled the worker. Read
+`channel_checked_at` is the last gate check. A same-configuration `start` or
+`resume` with a reachable ready worker, current token and no pending work or
+recovery blocker returns `listener_already_ready` and preserves its generation
+without signaling the worker. When a live native `resume` or repeat `start`
+only signals a needed recheck, it returns 4 with `recheck_pending` and
+`native_recheck_requested`. Read
 status again for that channel check and its timestamp. A successful check is a
 point-in-time observation; the worker checks again before offering work.
 A foreground marker alone does not prove a live process. Unknown or
 submitted native notices remain counted while processing is unverified.
+`channel_scope: "dedicated_local_workspace"` limits native readiness to the
+enrolled exclusive workspace and the last supported gate check. General
+interactive use and end-to-end attribution require separate host evidence.
 Pending Answers retain their own records and recovery.
 
 #### Measure live monitoring work
@@ -218,7 +224,11 @@ no replay position in the subscription frame. A reconnect retains a durable
 `observation_gap` per target even when the snapshot matches. Each gap records
 the last position when continuity was lost or recovery began and the first
 verified post-resubscription position when available, including when an
-intermediate subscription attempt failed. Null means the new
+intermediate subscription attempt failed. A failed attempt before a usable
+subscription baseline remains part of the original interruption. It keeps the
+activation's deadline without creating another gap. Older saved gaps remain
+visible and require reconciliation against the original evidence.
+Null means the new
 generation did not observe a position. A later independent position rollback
 creates a separate gap, even if a prior rollback has already been resolved.
 Each established generation reserves space for its lifecycle evidence. The listener can
@@ -270,10 +280,14 @@ file contains `exit_sha256`, a nonempty `assessment`, and nonempty
 It is limited to 4 KiB. A changed gap, live listener, stale token or changed
 authorization refuses the write. Repeating the same evidence with a current
 token is idempotent. The disposition keeps the original gap and all Events.
-It creates no new Event slots. At the hard limit, stop and recover old work
-in place using the saved evidence. If further monitoring is needed, create
-a separately authorized successor Run, link the old Run and disposition,
-sign its own coordinator and bind its own inputs. Carry forward only work
+It creates no new Event slots. A deadline-only compact exit has no observation
+gap to acknowledge. A later compact exit archives that record unchanged.
+At a hard limit, only perform old Run writes that fit the existing budget.
+If the disposition cannot fit or further monitoring needs more Event slots,
+preserve the old Run and its evidence. Create a separately authorized
+successor Run for any new monitoring, link the old Run and verified
+disposition evidence, sign its own coordinator and bind its own inputs.
+Carry forward only work
 whose ownership and original operation disposition are verified. Keep
 unknown deliveries with the original Run for reconciliation.
 For an older listener whose endpoint is already gone, use the signed
@@ -430,7 +444,10 @@ model queries.
   dequeue. Both client ID and trigger can be set by other clients; this
   route requires exclusive control of the daemon and workspace. Keep a
   missing receipt or source proof unresolved. A confirmed method rejection
-  can establish `not_submitted`; a lost reply cannot.
+  can establish `not_submitted`; a lost reply cannot. A JSON-RPC rejection
+  crossing the CLI boundary returns the product refusal code 4, irrespective
+  of the host's numeric RPC code. The readiness probe verifies the method and
+  scoped queue listing. The host can still reject an add for the real thread.
   Without a socket, the plain `queue --thread UUID --resume --message LOCATOR`
   route is submission-only. Exit zero with an active-writer warning still
   leaves its delivery unresolved.

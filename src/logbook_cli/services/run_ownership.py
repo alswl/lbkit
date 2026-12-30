@@ -292,13 +292,14 @@ def change(
             verify_host()
         if abandoned:
             from logbook_cli import observation
+            from logbook_cli.services.async_monitoring import subscribed_generation
             from logbook_cli.services.monitoring_inbox import finish_lifecycle
 
             observation.normalize_source_positions(monitoring)
             finish_lifecycle(
                 monitoring,
                 inbox,
-                gap=inbox["established"],
+                gap=subscribed_generation(monitoring, inbox) == inbox["generation"],
                 state="stopped",
                 reason="reconciled_before_claim",
             )

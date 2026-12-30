@@ -175,6 +175,17 @@ def recovery_blockers(value):
     ]
 
 
+def subscribed_generation(value, holder):
+    """Identify the last usable subscription in this activation."""
+    if "last_subscribed_generation" in value:
+        return value["last_subscribed_generation"]
+    if not holder["established"]:
+        return None
+    if holder["state"] == "ready":
+        return holder["generation"]
+    return holder["recovery_from"] or holder["generation"]
+
+
 def stop_blockers(value):
     return [
         event["notification"]
@@ -274,6 +285,7 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
             "notification": notification,
             "inbox_state": inbox_state,
             "channel_state": channel_state,
+            "channel_scope": "dedicated_local_workspace" if grant else "manual",
             "notification_blocked": blocked,
             "recovery_event_ids": [event["id"] for event in blockers],
             "sender_cleanup_pending": len(sender_pending),
@@ -424,11 +436,9 @@ def start_child(
             value, version, reason="local_server_scope_required", code=EXIT_REFUSED
         )
     generation = old.get("generation", 0) + 1
-    previous = value.get(
-        "last_subscribed_generation", old.get("recovery_from") or old.get("generation")
-    )
     interrupted = None
     if resume:
+        previous = subscribed_generation(value, old)
         if type(previous) is int and old["epoch"] <= previous <= old["generation"]:
             interrupted = previous
     record = {
@@ -562,8 +572,7 @@ def stop(doc, value, version, authority):
                 active,
                 state="stopped",
                 reason="cancelled",
-                gap=active["established"]
-                and active["state"] in {"starting", "ready", "stopping"},
+                gap=subscribed_generation(current, active) == active["generation"],
             )
             return
         if active["established"]:
@@ -696,9 +705,18 @@ def reconcile_capacity(root, log, generation, input_file, token):
                     "compact gap requires a verified released listener lock",
                     EXIT_REFUSED,
                 )
-            value, version = observation._change(
-                doc, token, reconcile, guard=guard, terminal=True
-            )
+            try:
+                value, version = observation._change(
+                    doc, token, reconcile, guard=guard, terminal=True
+                )
+            except LbError as error:
+                if not error.message.startswith("capacity_exceeded:"):
+                    raise
+                raise LbError(
+                    "capacity_exceeded: retain the original Run and evidence; "
+                    "use a separately authorized successor for new monitoring",
+                    EXIT_REFUSED,
+                ) from error
     return report(value, version, reason="legacy_capacity_reconciled")
 
 
@@ -787,6 +805,13 @@ def lifecycle(
         latest, current = snapshot(doc)
         if current != version:
             return report(latest, current, reason="version_conflict", code=EXIT_REFUSED)
+        status = report(latest, current, require_ready=True)
+        if (
+            status.value["state"] == "ready"
+            and not status.value["unresolved_event_count"]
+            and not status.value["pending_answer_count"]
+        ):
+            return report(latest, current, reason="listener_already_ready")
         if action == "resume" or holder.get("wake"):
             if stop_blockers(latest):
                 from logbook_cli.services.monitoring_wake import reconcile_senders

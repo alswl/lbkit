@@ -137,6 +137,12 @@ Choose exactly one route under the existing signed Run term:
   returned assistant marker. The App Server route requires affirmative queue
   capability, the saved server queue receipt, and a unique queue-triggered
   original turn with the matching private client ID and native first input.
+  The public App Server interface lacks a mapping from an automatically
+  dequeued server queue item ID to its turn ID. Other clients can set the
+  client ID and trigger. Require exclusive control of the dedicated daemon
+  and original workspace, and preserve unknown delivery if the receipt or
+  combined turn evidence is missing. A scoped probe passing still leaves
+  per-thread admission and composer safety as separate checks.
   Only that returning turn can use wake-read and wake-action. With the plain
   queue CLI, only a separately authorized one-shot `--submission-probe`
   can send. Its exit zero or active-writer warning cannot establish source.
@@ -144,13 +150,18 @@ Choose exactly one route under the existing signed Run term:
 - **Orca enrollment.** From the authorized Herdr coordinator, resolve the
   exact native chat and worktree instance with
   `lb agent orca find --session-id CHAT --worktree-id WORKTREE --working-directory DIRECTORY --json`.
-  Preserve the full descriptor. A terminal handle identifies a shell and
-  an Orca execution seat is a different role.
+  Save the complete JSON descriptor as RECIPIENT_FILE. Use the current
+  signed Run term. Routine arming and original-chat registration require
+  no additional coordinator signature. A terminal handle identifies a shell
+  and an Orca execution seat is a different role.
 - **Orca mail setup and recovery.** For the original authorized setup,
   pre-arm an independently authorized one-shot mail probe with
   `monitoring start LOG --delivery orca-mail --submission-probe
   --recipient-file FILE --expect-version TOKEN --json`. In the original chat,
-  register using that exact descriptor and finish with its marker. The worker
+  run `monitoring wake-register LOG --input-file REGISTRATION --expect-version
+  TOKEN --json`. The registration must carry the same channel, a bounded
+  expiry, the authorization basis and the full descriptor in `orca_binding`.
+  Finish with its exact returned marker. The worker
   requires the completed marker in the exact public chat and its pinned
   native Codex journal turn. The eligible scoped sender submits one question
   via native mail; compare the
@@ -163,14 +174,22 @@ Choose exactly one route under the existing signed Run term:
   issuing those commands again. Keep the original message, notice and Events
   for manual recovery. A native read/action requires independently verified
   mail-to-turn source evidence, which the text-only interface lacks.
+  When asked about a stored mail attempt and another proposed route, put
+  first-enrollment commands in a historical section, give the original
+  attempt's read-only inspection and guarded manual recovery separately,
+  and show the independent route only as an authorized future case. A
+  commands-only answer can label these boundaries in shell comments.
 - **Orca direct setup and processing.** Select `orca-chat` expressly for a
   separate authorized operation. Use the same exact enrollment and original
   chat registration for that route. Native `agent send` omits `--now` and
   records the exact request ID. Check the corresponding `agent wait`
   receipt for the exact request and chat, an own turn, and success. In the
   original returning chat, run the separate `wake-read` and `wake-action`
-  steps below. Proof requires matching native input and the first attributed
-  action. Keep the existing mail attempt in its own recovery path.
+  steps below. `wake-read` associates the saved notice with the original
+  chat and turn. It does not process an Event. `wake-action` records the first
+  guarded action with a fresh token, pending attribution until the exact
+  request and unique native input evidence are verified. Keep the existing
+  mail attempt in its own recovery path.
 
 Starting during registration can arm the inbox before the channel is ready.
 Use the distinct inbox and channel fields. Exit 4 with an armed channel and

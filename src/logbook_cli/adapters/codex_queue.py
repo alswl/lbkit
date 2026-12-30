@@ -36,7 +36,8 @@ class QueueUnavailable(QueueNotAttempted):
 class RPCError(LbError):
     def __init__(self, response):
         super().__init__("Codex App Server rejected its RPC", EXIT_REFUSED)
-        self.code = response.get("code")
+        code = response.get("code")
+        self.rpc_code = code if type(code) is int else None
         self.native_message = response.get("message", "")
 
 
@@ -255,7 +256,7 @@ def check_queue(connection, recipient):
                 },
             )
         except RPCError as error:
-            if error.code == -32600 and str(error.native_message).startswith(
+            if error.rpc_code == -32600 and str(error.native_message).startswith(
                 "invalid thread id:"
             ):
                 return
@@ -296,8 +297,8 @@ def enqueue(binary, recipient, message):
     except RPCError as error:
         if not attempted:
             raise QueueNotAttempted(error.message, EXIT_REFUSED) from error
-        if error.code == -32601 or (
-            error.code == -32600
+        if error.rpc_code == -32601 or (
+            error.rpc_code == -32600
             and error.native_message == "user message queue is unavailable"
         ):
             raise QueueUnavailable() from error

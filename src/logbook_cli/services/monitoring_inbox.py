@@ -145,14 +145,14 @@ def finish_lifecycle(value, holder, *, gap, state, reason):
             raise
         saved = value.get("saturated_exit")
         if saved and saved["generation"] != holder["generation"]:
-            if not observation.compact_gap_reconciled(value):
+            if observation.compact_gap_pending(value):
                 raise
+            archive = {"exit": saved}
+            if "saturated_exit_reconciliation" in value:
+                archive["reconciliation"] = value.pop("saturated_exit_reconciliation")
             value["saturated_exit_history"] = [
                 *value.get("saturated_exit_history", []),
-                {
-                    "exit": saved,
-                    "reconciliation": value.pop("saturated_exit_reconciliation"),
-                },
+                archive,
             ]
         deadline = holder["deadline_at"]
         positions = {}
@@ -850,10 +850,14 @@ class Inbox:
                     endpoint=None,
                 )
             else:
-                if holder["established"] and holder["state"] != "failed":
-                    mark_gap(value, self.generation)
-                    record_due(value, holder, datetime.now(timezone.utc))
                 if holder["state"] != "failed":
+                    if (
+                        async_monitoring.subscribed_generation(value, holder)
+                        == self.generation
+                    ):
+                        mark_gap(value, self.generation)
+                    if holder["established"]:
+                        record_due(value, holder, datetime.now(timezone.utc))
                     holder.update(state="failed", reason=failure, endpoint=None)
 
         # Only record the end of our own generation if authority changed.

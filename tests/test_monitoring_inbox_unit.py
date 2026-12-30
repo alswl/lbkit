@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from logbook_cli import observation, wait_state
+from logbook_cli import observation, unified, wait_state
 from logbook_cli.adapters import herdr_events
 from logbook_cli.adapters.monitoring_wake import journal_record
 from logbook_cli.document import EXIT_REFUSED, LbError
@@ -154,6 +154,32 @@ class InboxLifecycleTests(unittest.TestCase):
         self.assertEqual(self.value["inbox"]["generation"], 6)
         self.assertEqual(self.value["inbox"]["recovery_from"], 4)
         self.assertEqual(self.value["last_subscribed_generation"], 4)
+
+    def test_ready_native_inbox_with_no_pending_work_is_a_proven_noop(self):
+        self.value["inbox"] = holder(
+            wake={
+                "channel": "orca-chat",
+                "verified": True,
+                "registration": {"expires_at": "2090-01-01T00:00:00Z"},
+            }
+        )
+        with patch.object(async_monitoring, "control", return_value=True) as control:
+            for action, options in (
+                ("start", {"delivery": "orca-chat"}),
+                ("resume", {}),
+            ):
+                result = self.run_action(action, **options)
+                self.assertEqual(result.code, 0)
+                self.assertEqual(result.value["generation"], 4)
+                self.assertEqual(result.value["version_token"], self.version)
+            self.assertEqual(
+                [entry.args[1] for entry in control.call_args_list], [b"status"] * 2
+            )
+            monitoring_inbox.append(self.value, 0, "receipt:pending", "settled")
+            result = self.run_action("resume")
+            self.assertEqual(result.code, EXIT_REFUSED)
+            self.assertEqual(result.value["state"], "recheck_pending")
+            self.assertEqual(control.call_args.args[1], b"resume")
 
     def test_existing_lock_refuses_start_and_stale_generation_refuses_producer(self):
         self.lock_busy = True
@@ -323,6 +349,27 @@ class InboxLifecycleTests(unittest.TestCase):
 
 
 class InboxEventTests(unittest.TestCase):
+    def test_later_compact_exit_archives_prior_deadline_only_record(self):
+        value = state() | {
+            "inbox": holder(generation=5, epoch=5, deadline_at="2020-01-01T00:00:00Z"),
+            "saturated_exit": {
+                "generation": 4,
+                "gap": False,
+                "due_at": "2019-01-01T00:00:00Z",
+            },
+        }
+        original = deepcopy(value["saturated_exit"])
+        monitoring_inbox.append(value, 0, "legacy", "settled")
+        value["events"][0]["handling"] = "resolved"
+        with patch.object(observation, "EVENT_LIMIT", 1):
+            monitoring_inbox.finish_lifecycle(
+                value, value["inbox"], gap=True, state="stopped", reason="cancelled"
+            )
+            observation.admit(value, new_work=False, terminal=True)
+        self.assertEqual(value["saturated_exit_history"], [{"exit": original}])
+        self.assertEqual(value["saturated_exit"]["generation"], 5)
+        self.assertTrue(observation.compact_gap_pending(value))
+
     def test_legacy_full_generation_can_leave_bounded_exit_evidence(self):
         value = state()
         value["inbox"] = holder(deadline_at="2020-01-01T00:00:00Z")
@@ -680,6 +727,49 @@ class ReviewRecoveryTests(unittest.TestCase):
 
 
 class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_recovery_does_not_create_a_second_outage(self):
+        value = state() | {"inbox": holder(), "last_subscribed_generation": 4}
+
+        def worker(generation):
+            with patch.object(
+                async_monitoring, "snapshot", return_value=(value, "token")
+            ):
+                inbox = monitoring_inbox.Inbox(Mock(), generation, 7)
+
+            async def modify(update, **kwargs):
+                update(value, value["inbox"])
+
+            inbox.modify = modify
+            return inbox
+
+        await worker(4).record_failure("subscription_lost")
+        value["inbox"] = holder(generation=5, recovery_from=4, state="starting")
+        await worker(5).end(failure="subscription_startup_failed")
+        value["inbox"] = holder(generation=6, recovery_from=4, state="starting")
+        recovered = worker(6)
+        position = {"terminal_id": "target", "state_change_seq": 10}
+        recovered.start_positions[unified.digest(BINDING)] = {
+            "at": "2040-01-01T00:00:00+00:00",
+            "position": position,
+        }
+        await recovered.transition_ready("control")
+        self.assertEqual(
+            [row["observation"]["event_id"] for row in value["events"]], ["herdr-gap:4"]
+        )
+        self.assertEqual(value["events"][0]["gap_end"]["position"], position)
+        self.assertTrue(async_monitoring.recovery_blockers(value))
+        observation.event_transition(
+            value,
+            value["events"][0]["id"],
+            "checked-outage",
+            "resolve",
+            {
+                "assessment": "Original bounded outage reconciled",
+                "evidence": ["source-receipt"],
+            },
+        )
+        self.assertEqual(async_monitoring.recovery_blockers(value), [])
+
     async def test_cancelled_worker_cannot_persist_readiness(self):
         value = state() | {"inbox": holder(state="starting")}
         with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
