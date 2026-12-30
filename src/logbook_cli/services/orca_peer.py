@@ -2,7 +2,9 @@
 
 import ctypes
 import os
+import subprocess
 import sys
+from pathlib import Path
 
 from logbook_cli.document import EXIT_REFUSED, LbError
 
@@ -134,3 +136,21 @@ def process_executable(pid):
     if lookup(pid, result, len(result)) <= 0 or not result.value:
         raise LbError("Native process executable unavailable", EXIT_REFUSED)
     return os.path.realpath(os.fsdecode(result.value))
+
+
+def process_directory(peer):
+    """Read the pinned local process cwd, independently of the tool's cwd."""
+    try:
+        if sys.platform == "darwin" and live_anchor(peer):
+            result = subprocess.run(
+                ["/usr/sbin/lsof", "-a", "-p", str(peer["pid"]), "-d", "cwd", "-Fn"],
+                text=True, capture_output=True, check=True, timeout=4,
+            )
+            fields = result.stdout.splitlines()
+            if fields[:2] == [f"p{peer['pid']}", "fcwd"] and len(fields) == 3 and fields[2].startswith("n/"):
+                directory = Path(fields[2][1:]).resolve(strict=True)
+                if directory.is_dir() and live_anchor(peer):
+                    return directory
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    raise LbError("original native process working directory is unavailable", EXIT_REFUSED)

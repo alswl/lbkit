@@ -137,14 +137,19 @@ def event_action(root, log, event_id, action_id, input_file, token, dry_run, act
         fact.get("kind") == "observation_gap"
         and fact.get("source") == "herdr_subscription"
         or event.get("attribution") in {"pending", "disputed"}
+        or bool(event.get("possible_native_overlap"))
     )
     guard = None
     if action == "resolve" and protected:
         from logbook_cli.services import run_ownership
 
-        if not payload.get("evidence") or "assessment" not in payload:
+        evidence_field = (
+            "obsolete" if fact.get("kind") == "needs_input" else "assessment"
+        )
+        if not payload.get("evidence") or evidence_field not in payload:
             raise LbError(
-                "recovery resolution requires an assessment and evidence", EXIT_REFUSED
+                f"recovery resolution requires {evidence_field} and evidence",
+                EXIT_REFUSED,
             )
         run_ownership.require_document_coordinator(doc)
         guard = run_ownership.require_coordinator

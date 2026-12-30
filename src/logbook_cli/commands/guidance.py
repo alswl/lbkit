@@ -62,14 +62,18 @@ def start(root, log, token, json, task_id, binding_id, input_file):
 
 @guidance.command("inspect")
 @options(ROOT, JSON)
-def inspect(root, json):
+@click.option("--log", help="Limit the result to the exact Run Logbook.")
+def inspect(root, json, log):
     base = handoff.authority()
+    scope = Path(resolve_root(root)).resolve()
+    target = safe_path(scope, log, field="--log") if log else None
     finish(
         Result(
             {
                 "handoffs": [
                     handoff.public(item)
                     for item in handoff.durable_state(base).values()
+                    if target is None or (item["root"] == str(scope) and item["log"] == str(target))
                 ]
             }
         ),

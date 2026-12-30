@@ -459,6 +459,45 @@ def listener_lock(doc, *, create=False):
             os.close(fd)
 
 
+def source_position(value, binding):
+    from logbook_cli import unified
+
+    return value.get("source_positions", {}).get(unified.digest(binding), {})
+
+
+def save_source_position(value, binding, **position):
+    from logbook_cli import unified
+
+    value.setdefault("source_positions", {}).setdefault(unified.digest(binding), {}).update(position)
+
+
+def normalize_source_positions(value):
+    for cursor in value["cursors"]:
+        sources = {}
+        for field in ("native_position", "native_completion"):
+            if field in cursor:
+                sources[field] = cursor.pop(field)
+        if sources:
+            save_source_position(value, cursor["binding"], **sources)
+
+
+def change_with_run(doc, mutate):
+    """Reduce against observation and execution from the same authoritative image."""
+    from logbook_cli import unified
+
+    with writer(doc), unified.writer(doc.root, doc.path):
+        path, run = unified.locate(doc.root, doc.path, required=True)
+        value = run["monitoring"]
+        if value is None:
+            raise LbError("observation_not_configured", EXIT_REFUSED)
+        before = encode(value)
+        normalize_source_positions(value)
+        mutate(value, run)
+        if encode(value) != before:
+            admit(value, new_work=False)
+            unified.publish_run(doc.root, path, run, requires_dependencies=False)
+
+
 def _change(doc, expected, mutate, *, new_work=False, dry_run=False, guard=None):
     """Apply an owned delta to fresh protected state; never save a stale snapshot."""
     with writer(doc):
@@ -470,6 +509,7 @@ def _change(doc, expected, mutate, *, new_work=False, dry_run=False, guard=None)
         if expected is not None and token != expected:
             raise LbError("version_conflict: reread observation context", EXIT_REFUSED)
         canonical_before = encode(value)
+        normalize_source_positions(value)
         mutate(value)
         data = encode(value)
         if data == canonical_before:
@@ -478,6 +518,31 @@ def _change(doc, expected, mutate, *, new_work=False, dry_run=False, guard=None)
         if not dry_run and data != before:
             _publish(doc, data, before, guard=guard)
         return value, token if dry_run else version_token(scope(doc), data)
+
+
+def mark_possible_native_overlap(value, rows):
+    """Keep ambiguous cross-source evidence separate and hold automatic delivery."""
+    for row in rows:
+        fact = row["observation"]
+        if fact.get("kind") != "settled" or not fact.get("operation_id"):
+            continue
+        for other in value["events"]:
+            evidence = other["observation"]
+            if (
+                other is row or evidence.get("kind") != "settled"
+                or evidence.get("operation_id") != fact["operation_id"]
+                or evidence.get("binding") != fact.get("binding")
+            ):
+                continue
+            if fact.get("source") == "bound_receipt" and evidence.get("native_completion"):
+                receipt, observed = row, other
+            elif evidence.get("source") == "bound_receipt" and fact.get("native_completion"):
+                receipt, observed = other, row
+            else:
+                continue
+            peers = receipt.setdefault("possible_native_overlap", [])
+            if observed["id"] not in peers:
+                peers.append(observed["id"])
 
 
 def record_sample(value, index, cursor, events):
@@ -510,6 +575,7 @@ def record_sample(value, index, cursor, events):
             value["events"].append(saved)
             existing.add(key)
             added.append(saved)
+    mark_possible_native_overlap(value, added)
     return added
 
 

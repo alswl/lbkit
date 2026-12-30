@@ -5,6 +5,7 @@ import fcntl
 import os
 import signal
 import tempfile
+import threading
 import time
 from contextlib import nullcontext, suppress
 from datetime import datetime, timezone
@@ -72,13 +73,21 @@ def append(value, index, key, kind, *, occurred_at=None, **facts):
 
 def mark_gap(value, generation):
     for index in range(len(value["targets"])):
-        append(
-            value,
-            index,
-            f"herdr-gap:{generation}",
-            "observation_gap",
-            source="herdr_subscription",
-        )
+        binding = value["cursors"][index]["binding"]
+        key = f"herdr-gap:{generation}"
+        if any(
+            row["observation"].get("event_id") == key
+            and row["observation"].get("binding") == binding
+            for row in value["events"]
+        ):
+            continue
+        append(value, index, key, "observation_gap", source="herdr_subscription")
+        value["events"][-1]["gap_start"] = {
+            "at": now(),
+            "position": observation.source_position(value, binding).get(
+                "native_position"
+            ),
+        }
 
 
 def record_due(value, holder, instant):
@@ -186,7 +195,7 @@ def require_operation(run, binding, operation_id):
 
 def refresh_receipts(value, run):
     for event in value["events"]:
-        if event.get("attribution") != "pending":
+        if event.get("attribution") not in {"pending", "disputed"}:
             continue
         fact = event["observation"]
         try:
@@ -194,12 +203,14 @@ def refresh_receipts(value, run):
                 run, fact["binding"], fact["operation_id"]
             )
         except LbError:
-            event["attribution"] = "disputed"
+            # Missing or temporarily unreadable authority is not a terminal refusal.
+            event["attribution"] = "pending"
 
 
 def signal_receipts(doc, monitoring):
     if monitoring and any(
-        event.get("attribution") == "pending" for event in monitoring["events"]
+        event.get("attribution") in {"pending", "disputed"}
+        for event in monitoring["events"]
     ):
         async_monitoring.control(monitoring.get("inbox", {}), b"rescan", timeout=0.5)
 
@@ -258,7 +269,7 @@ def receipt(root, log, input_file, token, generation):
             current, index, key, kind, occurred_at=payload["occurred_at"], **facts
         )
         event = next(row for row in current["events"] if row["id"] == event_id)
-        if added or event.get("attribution") == "pending":
+        if added or event.get("attribution") in {"pending", "disputed"}:
             event["attribution"] = attribution
         result.update(
             event_id=event_id,
@@ -297,6 +308,8 @@ class Inbox:
         }
         self.panes.setdefault(self.holder["owner"]["pane_id"], None)
         self.stopping = asyncio.Event()
+        self.faulted = threading.Event()
+        self.admission = threading.Lock()
         self.rescan = asyncio.Event()
         self.stop_connections = []
         self.failure = "listener_setup_failed"
@@ -407,7 +420,9 @@ class Inbox:
             }
             position = wait_state.native_position(observed)
             if position is not None:
-                previous = cursor.get("native_position")
+                previous = observation.source_position(value, binding).get(
+                    "native_position"
+                )
                 if previous is not None and (
                     previous["terminal_id"] != position["terminal_id"]
                     or previous["state_change_seq"] > position["state_change_seq"]
@@ -420,9 +435,13 @@ class Inbox:
                         source="herdr_subscription",
                     )
                     updated["sequence"] = value["cursors"][index]["sequence"]
-                updated["native_position"] = position
+                observation.save_source_position(
+                    value, binding, native_position=position
+                )
                 if observed.get("completion_seq") == position["state_change_seq"] > 0:
-                    updated["native_completion"] = position
+                    observation.save_source_position(
+                        value, binding, native_completion=position
+                    )
             observation.record_sample(value, index, updated, [])
 
         await self.modify(update)
@@ -435,7 +454,18 @@ class Inbox:
                 raise LbError("Listener startup cancelled", EXIT_REFUSED)
             interrupted = holder["recovery_from"]
             if interrupted is not None:
-                mark_gap(value, interrupted)
+                for row in value["events"]:
+                    fact = row["observation"]
+                    if (
+                        fact.get("event_id") == f"herdr-gap:{interrupted}"
+                        and "gap_end" not in row
+                    ):
+                        row["gap_end"] = {
+                            "at": now(),
+                            "position": observation.source_position(
+                                value, fact["binding"]
+                            ).get("native_position"),
+                        }
             record_due(value, holder, datetime.now(timezone.utc))
             holder.update(
                 state="ready",
@@ -483,13 +513,21 @@ class Inbox:
                 writer.close()
 
     async def pump(self, reader):
-        while True:
-            self.failure = "subscription_lost"
-            pane = herdr_events.pane_hint(await herdr_events.frame(reader), self.panes)
-            await self.validate_owner()
-            if (index := self.panes[pane]) is not None:
-                await self.sample(index)
-            self.rescan.set()
+        try:
+            while True:
+                self.failure = "subscription_lost"
+                pane = herdr_events.pane_hint(
+                    await herdr_events.frame(reader), self.panes
+                )
+                await self.validate_owner()
+                if (index := self.panes[pane]) is not None:
+                    await self.sample(index)
+                self.rescan.set()
+        except Exception:
+            # Detection is synchronous with the failing read, before the
+            # supervisor schedules any durable failure or cleanup.
+            self.faulted.set()
+            raise
 
     async def deliver(self):
         from logbook_cli.services import monitoring_wake
@@ -497,17 +535,30 @@ class Inbox:
         while True:
             await self.rescan.wait()
             self.rescan.clear()
-            run = async_monitoring.run_scope(self.doc)
-            await self.modify(lambda value, holder: refresh_receipts(value, run))
+
+            def refresh(value, run):
+                holder = async_monitoring.owned(value, self.generation)
+                async_monitoring.require_scope(run, holder["scope"])
+                if holder["state"] == "ready":
+                    refresh_receipts(value, run)
+
+            await agent_wait.commit_with_retry(
+                lambda: observation.change_with_run(self.doc, refresh),
+                time.monotonic() + 2,
+                agent_wait.Interruption(),
+                "receipt attribution was not saved",
+            )
             task = asyncio.create_task(
                 asyncio.to_thread(
                     monitoring_wake.send,
                     self.doc,
                     self.generation,
+                    fence=(self.admission, self.faulted),
                 )
             )
             try:
-                await asyncio.shield(task)
+                if await asyncio.shield(task):
+                    self.rescan.set()
             except asyncio.CancelledError:
                 # Do not acknowledge stop while an admitted native operation
                 # still owns the transport fence.
@@ -577,6 +628,18 @@ class Inbox:
                         if delivery in done:
                             self.failure = "receipt_recovery_failed"
                             delivery.result()
+                except Exception as error:
+                    self.faulted.set()
+                    reason = getattr(error, "reason", self.failure)
+
+                    def fence(value, holder):
+                        if holder["state"] == "ready":
+                            mark_gap(value, self.generation)
+                            holder.update(state="failed", reason=reason, endpoint=None)
+
+                    with self.admission:
+                        await self.modify(fence, enforce_scope=False)
+                    raise
                 finally:
                     for task in (pump, stop):
                         task.cancel()
@@ -584,8 +647,9 @@ class Inbox:
                     delivery.cancel()
                     await asyncio.gather(delivery, return_exceptions=True)
         finally:
+            # On Python 3.13 wait_closed also waits for accepted clients.
+            # The stop client must remain connected until the lock is released.
             server.close()
-            await server.wait_closed()
 
     async def end(self, *, failure):
         def finish(value, holder):
@@ -599,7 +663,7 @@ class Inbox:
                     endpoint=None,
                 )
             else:
-                if holder["established"]:
+                if holder["established"] and holder["state"] != "failed":
                     mark_gap(value, self.generation)
                 holder.update(state="failed", reason=failure, endpoint=None)
 
@@ -638,13 +702,18 @@ class Inbox:
             value, _ = async_monitoring.snapshot(self.doc)
             ended = value["inbox"]["state"] == "stopped"
         finally:
-            os.close(self.lock_fd)
+            try:
+                fcntl.flock(self.lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self.lock_fd)
             for connection in self.stop_connections:
                 if ended:
                     connection.write(b"ok\n")
                     with suppress(OSError, TimeoutError):
                         await asyncio.wait_for(connection.drain(), 1)
                 connection.close()
+                with suppress(OSError, TimeoutError):
+                    await asyncio.wait_for(connection.wait_closed(), 1)
 
 
 def main(root, log, generation, lock_fd):
@@ -657,6 +726,7 @@ def main(root, log, generation, lock_fd):
     if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
         raise LbError("inbox listener lock identity mismatch", EXIT_REFUSED)
     fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.set_inheritable(lock_fd, False)
     inbox = Inbox(doc, generation, lock_fd)
     if (
         inbox.holder["state"] != "starting"

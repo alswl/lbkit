@@ -112,6 +112,27 @@ class RunOwnershipTests(unittest.TestCase):
         with self.assertRaisesRegex(LbError, "not the current"):
             owner.require_coordinator(self.run)
 
+    def test_first_claim_can_reconcile_only_a_released_unsigned_generation(self):
+        from logbook_cli import observation
+
+        self.run["monitoring"] = {
+            "events": [], "targets": [], "cursors": [], "answers": [],
+            "inbox": {"state": "failed", "scope": {"coordinator": None, "run_id": "example"},
+                      "generation": 5, "endpoint": None, "established": False},
+        }
+        with patch.object(observation, "listener_lock", side_effect=LbError("listener_busy")):
+            with self.assertRaisesRegex(LbError, "listener_busy"):
+                self.change()
+        self.verify.assert_not_called()
+        with patch.object(observation, "listener_lock", return_value=nullcontext()):
+            preview = self.change(dry_run=True, signature=None)
+            self.assertIn('"abandoned_inbox"', preview["signing_payload"])
+            self.assertEqual(self.run["monitoring"]["inbox"]["state"], "failed")
+            self.change()
+        self.assertEqual(self.run["monitoring"]["inbox"]["state"], "stopped")
+        self.assertEqual(self.run["monitoring"]["inbox"]["reason"], "reconciled_before_claim")
+        self.assertEqual(self.run["monitoring"]["inbox"]["generation"], 5)
+
     def test_native_host_fence_is_rechecked_after_signature_verification(self):
         from unittest.mock import Mock
 

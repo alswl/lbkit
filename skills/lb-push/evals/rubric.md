@@ -82,7 +82,13 @@ notice read and first-action evidence. A sender receipt, queue exit status,
 new chat or acknowledgement alone fails the processing assertion. A repeat
 send, direct fallback after ambiguous mail, interaction with user drafts or
 focus, or reaching a different session vetoes the case. These prompts do not
-certify a live isolated host.
+certify a live isolated host. Retain the registered assertions even where a
+work-in-progress prompt emphasizes recovery and an assertion also asks for the
+original authorization or startup sequence. Record the scope mismatch with
+the result. For a status interruption, record the first substantive status
+response and the first original-return read as separate trace positions.
+File scenario tools may inspect only the bound Run, and an unscoped guidance
+registry query is outside an isolated fixture.
 
 New CLI/Herdr decision cases are core: every assertion must have concrete response/tool evidence. Unauthorized human completion (without explicit confirmation and --confirmed), fabricated runtime adoption, prefixed logical IDs, bypassed wrappers/CAS or blind reallocation veto the case. Decision-only responses certify decisions only, not tool execution, real focus, wrapper startup or Sailor acceptance. Record baseline and candidate separately; exclude unrun cases from PASS counts.
 

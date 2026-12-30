@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from logbook_cli import wait_state
+from logbook_cli import observation, wait_state
 from logbook_cli.adapters import herdr_events
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.services import async_monitoring, monitoring_inbox
@@ -166,6 +166,7 @@ class InboxLifecycleTests(unittest.TestCase):
             self.assertEqual(owned["state"], "stopping")
             self.assertEqual(command, b"stop")
             owned.update(state="stopped", reason="cancelled", endpoint=None)
+            self.lock_busy = False
             return True
 
         with patch.object(async_monitoring, "control", side_effect=wake):
@@ -483,6 +484,47 @@ class ReviewRecoveryTests(unittest.TestCase):
             async_monitoring.report(value, "current").value["state"], "armed"
         )
 
+    def test_unknown_and_expired_channels_do_not_report_success(self):
+        value = state() | {
+            "inbox": holder(
+                wake={
+                    "channel": "orca-mail",
+                    "registration": {"expires_at": "2020-01-01T00:00:00Z"},
+                    "verified": True,
+                }
+            )
+        }
+        result = async_monitoring.report(value, "token", require_ready=True)
+        self.assertEqual(result.code, EXIT_REFUSED)
+        self.assertEqual(result.value["inbox_state"], "ready")
+        self.assertEqual(result.value["notification_blocked"], "native_lease_expired")
+        value["events"] = [
+            {"id": "read", "handling": "pending", "notification": {"state": "read"}}
+        ]
+        result = async_monitoring.report(value, "token", require_ready=True)
+        self.assertEqual(result.value["state"], "recovery_required")
+        self.assertEqual(result.value["recovery_event_ids"], ["read"])
+
+    def test_refresh_repairs_old_disputed_and_absence_does_not_mark_it_terminal(self):
+        value = state()
+        monitoring_inbox.append(
+            value,
+            0,
+            "receipt:early",
+            "blocked",
+            operation_id="op",
+            source="bound_receipt",
+        )
+        value["events"][0]["attribution"] = "disputed"
+        monitoring_inbox.refresh_receipts(value, {"execution": {}})
+        self.assertEqual(value["events"][0]["attribution"], "pending")
+        with patch.object(
+            monitoring_inbox, "operation_attribution", return_value="confirmed"
+        ):
+            monitoring_inbox.refresh_receipts(value, {})
+        self.assertEqual(value["events"][0]["attribution"], "confirmed")
+        self.assertEqual(value["cursors"][0]["sequence"], 1)
+
     def test_stop_refuses_during_transport_without_saving_revocation(self):
         value = state() | {"inbox": holder()}
         with (
@@ -542,9 +584,84 @@ class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
         await inbox.sample(0)
         await inbox.sample(0)
         self.assertEqual(
-            value["cursors"][0]["native_completion"]["state_change_seq"], 4
+            observation.source_position(value, BINDING)["native_completion"][
+                "state_change_seq"
+            ],
+            4,
         )
+        self.assertNotIn("native_completion", value["cursors"][0])
         self.assertEqual(value["events"], [])
         await inbox.sample(0)
         self.assertEqual(value["events"][0]["observation"]["kind"], "observation_gap")
         self.assertEqual(value["cursors"][0]["sequence"], 1)
+
+
+class InboxStopSocketTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stop_connection_does_not_prevent_socket_shutdown(self):
+        import tempfile
+        from pathlib import Path
+
+        value = state() | {"inbox": holder(state="starting")}
+        ready = asyncio.Event()
+
+        @asynccontextmanager
+        async def subscribe(*args):
+            yield asyncio.StreamReader(), []
+
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+        inbox.validate_owner = AsyncMock()
+        inbox.verify_target = AsyncMock()
+        inbox.sample = AsyncMock()
+
+        async def delivery():
+            await asyncio.Event().wait()
+
+        async def transition(endpoint):
+            value["inbox"]["state"] = "stopping"
+            ready.set()
+
+        inbox.deliver = delivery
+        inbox.transition_ready = transition
+        inbox.end = AsyncMock(
+            side_effect=lambda **options: value["inbox"].update(state="stopped")
+        )
+        import fcntl
+        import os
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(async_monitoring, "snapshot", return_value=(value, "token")),
+            patch.object(herdr_events, "subscribe", subscribe),
+            patch.object(monitoring_inbox.os, "write"),
+            patch.object(monitoring_inbox.os, "dup2"),
+        ):
+            lock = Path(directory) / "listener"
+            inbox.lock_fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(inbox.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            check_fd = os.open(lock, os.O_RDWR)
+            endpoint = Path(directory) / "control"
+            run = inbox.run
+            inbox.run = lambda ignored_endpoint: run(endpoint)
+            worker = asyncio.create_task(inbox.serve())
+            try:
+                await asyncio.wait_for(ready.wait(), 1)
+                client, peer = await asyncio.open_unix_connection(endpoint)
+                try:
+                    peer.write(b"stop\n")
+                    await peer.drain()
+                    self.assertEqual(
+                        await asyncio.wait_for(client.readline(), 0.5), b"ok\n"
+                    )
+                    fcntl.flock(check_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    await asyncio.wait_for(asyncio.shield(worker), 0.5)
+                finally:
+                    peer.close()
+                    await peer.wait_closed()
+            finally:
+                for writer in inbox.stop_connections:
+                    writer.close()
+                if not worker.done():
+                    worker.cancel()
+                    await asyncio.gather(worker, return_exceptions=True)
+                os.close(check_fd)

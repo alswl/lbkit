@@ -98,6 +98,10 @@ If monitoring reports a disconnect, refusal or unknown attempt, read
 the original Run and coordinator term, exact native session/thread and server,
 Event, operation and any notice or message ID. Handle available Events
 manually and reconcile the original gap and attempt with actual evidence.
+Distinguish enabling a new inbox from recovering an already established
+one. Describe the initial opt-in and its readiness when explaining the full
+workflow, but never call start to replace a disconnected generation. Inspect
+the saved gap and reconcile it against original evidence before resuming.
 Use `monitoring resume LOG --expect-version TOKEN --json` with a fresh token
 to recover the same listener or recheck a blocked channel. A recovery-required
 result keeps the affected scope fenced. Retire an ambiguous notice only for
@@ -128,14 +132,19 @@ Choose exactly one route under the existing signed Run term:
   handle or an Orca execution seat proves no original chat identity. The
   eligible scoped sender submits one question via native mail; compare the
   exact message ID, sender and recipient with the live original-chat input.
-  Stored mail is not evidence of processing. The separately authorized
+  Stored mail is not evidence of processing. If the native history projects
+  only text, a matching locator and message ID remain insufficient for an
+  attributed wake action. Keep that mail attempt and Events for manual handling. The separately authorized
   `orca-chat` option uses the original chat's native agent send without
   `--now`, with a recorded request ID and bounded wait for that request.
   Select it expressly at the start of a different authorized operation,
   never as a retry or substitute for an existing mail attempt.
 
 Starting during registration can arm the inbox before the channel is ready.
-Use the distinct inbox and channel fields. No second signature or user input
+Use the distinct inbox and channel fields. Exit 4 with an armed channel and
+a ready inbox means only the inbox has been armed. Finish the original marker
+without starting another listener. Keep drafts and pending Events intact
+whenever the original identity, exact placement, or native idle gate is unknown. No second signature or user input
 is needed after the marker when the worker gets a verified signal. A busy
 recipient, an unverified native identity, or a workspace with human input,
 drafts, or unverified isolation leaves the Events pending. Do not inspect

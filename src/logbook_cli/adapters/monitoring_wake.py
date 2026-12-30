@@ -187,7 +187,13 @@ def mail(path, binding, message, notice_id, persist):
             directory,
             record,
             monitoring_body=message,
-            before_create=lambda: persist({"cleanup": "creation_unverified"}),
+            before_create=lambda: persist(
+                {
+                    "cleanup": "creation_unverified",
+                    "launch_title": orca.sender_title(notice_id),
+                    "runtime_id": binding["runtime_locator"]["runtime_id"],
+                }
+            ),
         )
         origin = json.loads(captain_handoff.trusted_file(directory / "origin"))
         try:
@@ -204,8 +210,8 @@ def mail(path, binding, message, notice_id, persist):
         return {"state": "submitted", "message_id": receipt["message_id"]}
 
 
-def mail_input(path, binding, sender, known_id, text, locator):
-    """Correlate the original message, its native recipient, and the live input."""
+def mail_input(path, binding, sender, known_id, entry, locator):
+    """Read native mail evidence without granting a chat turn based on copied text."""
     address = binding["runtime_locator"]["recipient"]["address"]
     result = exact_request(
         path,
@@ -219,7 +225,7 @@ def mail_input(path, binding, sender, known_id, text, locator):
         "--full",
     )
     rows = orca.rows(result, "messages")
-    header = "\n".join(line for line in text.splitlines() if line != locator)
+    headers = "\n".join(line for line in entry["text"].splitlines() if line != locator)
     matches = []
     for row in rows:
         identifier = row.get("messageId", row.get("message_id", row.get("id")))
@@ -231,7 +237,7 @@ def mail_input(path, binding, sender, known_id, text, locator):
             and row.get("body") == locator
             and (known_id is None or identifier == known_id)
             and re.search(
-                r"(?<![\w:.-])" + re.escape(identifier) + r"(?![\w:.-])", header
+                r"(?<![\w:.-])" + re.escape(identifier) + r"(?![\w:.-])", headers
             )
         ):
             matches.append(identifier)
@@ -239,7 +245,13 @@ def mail_input(path, binding, sender, known_id, text, locator):
         raise LbError(
             "original Orca mail ID is not correlated to chat input", EXIT_REFUSED
         )
-    return matches[0]
+    # The installed public read projects role/kind/text without the mail
+    # source or turn identifier. An exact mailbox row and matching text
+    # can be presented for reconciliation but cannot authorize wake-action.
+    raise LbError(
+        "Orca transcript does not prove the original mail-to-turn relationship",
+        EXIT_REFUSED,
+    )
 
 
 def exact_request(path, binding, *args):

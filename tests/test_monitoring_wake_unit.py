@@ -252,6 +252,7 @@ class WakeJournalTests(unittest.TestCase):
             patch.object(wake.async_monitoring, "snapshot", return_value=(state, "v")),
             patch.object(wake.async_monitoring, "control"),
             patch.object(wake, "read_notice", return_value="native-turn"),
+            patch.object(wake, "verify_grant"),
             patch.object(wake.observation, "_change", side_effect=commit),
             patch.object(wake.observation, "action_lock", return_value=nullcontext()),
             patch.object(
@@ -412,7 +413,12 @@ class ReviewWakeTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in wake.eligible_events(state)], ["other"])
 
     def test_matching_cwd_candidate_cannot_take_the_chat_lease(self):
-        grant = {"channel": "orca-mail", "registration": None, "recipient": {}}
+        grant = {
+            "channel": "orca-mail",
+            "registration": None,
+            "recipient": {},
+            "cli": {"coordinator": True},
+        }
         original = LEASE | {"id": "original", "peer": {"pid": 2}, "cli": {}}
         foreign = LEASE | {"id": "foreign", "peer": {"pid": 1}, "cli": {}}
         wake.stage_candidate(grant, original)
@@ -424,13 +430,16 @@ class ReviewWakeTests(unittest.TestCase):
             "entries": [{"role": "assistant", "text": wake.marker(original)}],
         }
         with (
-            patch.object(wake.adapter, "verify_executable", return_value="orca"),
+            patch.object(
+                wake.adapter, "verify_executable", return_value="orca"
+            ) as pinned,
             patch.object(wake.orca, "transcript", return_value=transcript),
             patch.object(wake, "verify_grant"),
             patch.object(wake, "ready", return_value=("orca", {})) as ready,
         ):
             registration, _, _ = wake.check_channel(Mock(), holder, [])
             self.assertEqual(registration, original)
+            pinned.assert_called_once_with({"coordinator": True})
             self.assertTrue(ready.call_args.kwargs["opening"])
             transcript["entries"].append({"role": "user", "text": wake.marker(foreign)})
             with self.assertRaisesRegex(LbError, "no completed registration challenge"):
@@ -450,17 +459,15 @@ class ReviewWakeTests(unittest.TestCase):
         with patch.object(
             transport, "exact_request", return_value={"messages": [mail]}
         ):
-            self.assertEqual(
+            with self.assertRaisesRegex(LbError, "mail-to-turn"):
                 transport.mail_input(
                     "orca",
                     binding,
                     "term_sender",
                     "message-1",
-                    "Mail ID: message-1\nlocator",
+                    {"text": "Mail ID: message-1\nlocator"},
                     "locator",
-                ),
-                "message-1",
-            )
+                )
             for sender, known, text in (
                 ("term_other", "message-1", "Mail ID: message-1\nlocator"),
                 ("term_sender", "message-2", "Mail ID: message-1\nlocator"),
@@ -471,7 +478,7 @@ class ReviewWakeTests(unittest.TestCase):
                     self.assertRaises(LbError),
                 ):
                     transport.mail_input(
-                        "orca", binding, sender, known, text, "locator"
+                        "orca", binding, sender, known, {"text": text}, "locator"
                     )
 
 

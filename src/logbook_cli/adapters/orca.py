@@ -268,7 +268,7 @@ def sender_preflight(executable, binding, selector, origin_path, *, event_driven
         terminals = rows(inventory_result, "terminals")
         if (
             scope != expected_runtime
-            or inventory_result.get("truncated") is True
+            or inventory_result.get("truncated") is not False
             or len(terminals) != 1
             or terminals[0].get("handle") != handle
             or terminal_identity(terminals[0], binding) != actual
@@ -339,6 +339,10 @@ def notification_command(executable, address, notice, output, sender, *, resume=
     return "exec " + shlex.join(["/bin/sh", "-c", shell])
 
 
+def sender_title(notice):
+    return "lb-monitoring-" + notice
+
+
 def notification(executable, binding, notice, directory, record_sender, *, resume=False, monitoring_body=None, before_create=None):
     """Use a dedicated Orca shell and retain its original send receipt."""
     selector = notification_selector(executable, binding)
@@ -349,8 +353,9 @@ def notification(executable, binding, notice, directory, record_sender, *, resum
     target["work_context"] = {"working_directory": binding["work_context"]["working_directory"]}
     if before_create is not None:
         before_create()
+    title = ("--title", sender_title(notice)) if monitoring_body is not None else ()
     runtime, result = request(
-        executable, "terminal", "create", "--worktree", selector, "--command",
+        executable, "terminal", "create", "--worktree", selector, *title, "--command",
         notification_command(
             executable, binding["runtime_locator"]["recipient"]["address"],
             notice, output, sender, resume=resume, guard=(target, selector, directory / "origin"),
@@ -389,6 +394,24 @@ def terminal_identity(terminal, binding):
     ):
         return {key: terminal[key] for key in keys}
     return None
+
+
+def locate_sender(executable, binding, origin):
+    """Recover a lost create receipt only from a uniquely identified native shell."""
+    if not origin.get("launch_title"):
+        return None
+    selector = notification_selector(executable, binding)
+    runtime, result = request(executable, "terminal", "list", "--worktree", selector)
+    if runtime != origin.get("runtime_id") or result.get("truncated") is not False:
+        return None
+    found = [row for row in rows(result, "terminals") if row.get("title") == origin["launch_title"]]
+    if len(found) != 1:
+        return None
+    identity = terminal_identity(found[0], binding)
+    handle = found[0].get("handle")
+    if not identity or not isinstance(handle, str) or not handle.startswith("term_"):
+        return None
+    return {"terminal_identity": identity, "sender_handle": handle}
 
 
 def sender_cleanup(executable, binding, origin):
