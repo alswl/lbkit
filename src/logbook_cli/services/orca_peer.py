@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -154,3 +155,47 @@ def process_directory(peer):
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
     raise LbError("original native process working directory is unavailable", EXIT_REFUSED)
+
+
+def open_codex_journal(peer, session_hint=None):
+    """Find the exact writable rollout held by the pinned Codex process."""
+    if not live_anchor(peer):
+        raise LbError("original Codex process is unavailable", EXIT_REFUSED)
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/lsof", "-a", "-p", str(peer["pid"]), "-Ffan"],
+            text=True, capture_output=True, check=True, timeout=4,
+        )
+        lines = result.stdout.splitlines()
+        if not lines or lines[0] != f"p{peer['pid']}":
+            raise ValueError("process changed")
+        journals = {}
+        access = ""
+        for line in lines[1:]:
+            if line.startswith("f"):
+                access = ""
+            elif line.startswith("a"):
+                access = line[1:]
+            elif line.startswith("n/") and access in {"w", "u"}:
+                path = Path(line[1:])
+                match = re.fullmatch(r"rollout-.*-([0-9a-f-]{36})\.jsonl", path.name)
+                if match and (session_hint is None or match[1] == session_hint):
+                    journals[path] = match[1]
+        if len(journals) == 1 and live_anchor(peer):
+            return next(iter(journals.items()))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    raise LbError("original Codex writable journal is not uniquely attributable", EXIT_REFUSED)
+
+
+def require_desktop_provider(peer, cli_path):
+    """Require the Codex caller to descend from the desktop hosting the pinned CLI."""
+    cli = Path(cli_path)
+    bundle = next((part for part in cli.parents if part.suffix == ".app"), None)
+    if bundle is not None and live_anchor(peer):
+        contents = bundle / "Contents"
+        for process in ancestry(peer["pid"]):
+            program = Path(process_executable(process.pid))
+            if program.is_relative_to(contents) and program != cli and live_anchor(peer):
+                return
+    raise LbError("Codex process is not anchored to the enrolled Orca Desktop host", EXIT_REFUSED)

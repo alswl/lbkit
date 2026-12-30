@@ -5,7 +5,8 @@ import json
 import os
 import subprocess
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -25,6 +26,7 @@ from logbook_cli.services import (
 from logbook_cli.services.common import load
 
 CHANNELS = ("tui-queue", "orca-mail", "orca-chat")
+ORCA_CHALLENGE_LIMIT = 4
 
 
 def utc():
@@ -74,6 +76,7 @@ def register(root, log, input_file, token):
     if machine != authority["coordinator"]["coordinator"]["machine_id"]:
         deny("native wake recipient is on another machine")
     peer = adapter.anchor("codex")
+    native_journal = None
     if channel == "tui-queue":
         if value.get("inbox", {}).get("state", "stopped") != "stopped":
             deny("register the native TUI before starting its inbox")
@@ -97,9 +100,12 @@ def register(root, log, input_file, token):
                 "Run and registering tool must be under the original Codex working directory"
             )
         recipient = {"identity": identity, "cwd": str(directory), "home": str(home)}
-        active, _ = adapter.codex_journal(
-            identity["session_id"], recipient["cwd"], home
+        native_journal = adapter.journal_record(
+            adapter.locate_codex_journal(identity["session_id"], home),
+            identity["session_id"],
+            recipient["cwd"],
         )
+        active, _ = adapter.bound_journal(native_journal)
         if active is None or not active["id"]:
             deny("registration must originate during a native TUI turn")
         baseline = active["id"]
@@ -117,14 +123,27 @@ def register(root, log, input_file, token):
             deny("re-arm Orca enrollment with the coordinator's pinned CLI")
         adapter.verify_executable(exe)
         orca_peer.require_anchor(peer, recipient)
+        orca_peer.require_desktop_provider(peer, exe["path"])
         orca.inspect(recipient, exe["path"])
         exclusive_orca(exe["path"], recipient)
-        if orca.native_agent(recipient, exe["path"]) != "codex":
+        place = orca.native_place(recipient, exe["path"])
+        chat_place = place.get("paneKey")
+        if (
+            place["agent"] != "codex"
+            or not isinstance(chat_place, str)
+            or not chat_place
+        ):
             deny("Orca registration requires a native Codex chat")
         transcript = orca.transcript(recipient, exe["path"])
         if transcript["source"] != "chat" or transcript["state"] != "working":
             deny("registration must originate during the native chat turn")
         baseline = orca_claim.preparation_prefix(transcript)
+        user_row = transcript["entries"][baseline["count"] - 1]
+        native_journal, turn = adapter.bind_orca_journal(
+            peer, recipient["work_context"]["working_directory"], user_row["text"]
+        )
+        baseline["native_turn"] = turn
+        baseline["chat_place"] = chat_place
     lease_id = uuid4().hex
     registration = {
         "id": lease_id,
@@ -140,6 +159,12 @@ def register(root, log, input_file, token):
         "revision": value["revision"],
         "machine": machine,
     }
+    if native_journal is not None:
+        registration["native_journal"] = native_journal
+    if channel != "tui-queue":
+        registration["challenge_until"] = min(
+            expires, utc() + timedelta(minutes=2)
+        ).isoformat()
 
     def save(value):
         if any(notice_open(event) for event in value["events"]):
@@ -171,16 +196,17 @@ def register(root, log, input_file, token):
 
 
 def stage_candidate(enrollment, registration):
-    # A caller with matching cwd supplies a challenge candidate, not a lease.
-    # Only the exact host transcript can promote it. A different local caller
-    # cannot reserve the enrollment by being first.
     peers = enrollment.setdefault("candidates", [])
     peers[:] = [
         peer
         for peer in peers
         if peer["peer"] != registration["peer"]
-        and async_monitoring.date(peer["expires_at"]) > utc()
+        and peer.get("challenge_until")
+        and async_monitoring.date(peer["challenge_until"]) > utc()
+        and orca_peer.live_anchor(peer["peer"])
     ]
+    if len(peers) >= ORCA_CHALLENGE_LIMIT:
+        deny("Orca challenge capacity is temporarily exhausted")
     peers.append(registration)
 
 
@@ -301,7 +327,13 @@ def authenticate(registration, root, *, same_caller=False):
         if same_caller:
             orca_peer.require_anchor(registration["peer"], recipient)
         orca.inspect(recipient, path)
-        if orca.native_agent(recipient, path) != "codex":
+        place = orca.native_place(recipient, path)
+        original = registration["baseline"].get("chat_place")
+        if (
+            place["agent"] != "codex"
+            or not original
+            or place.get("paneKey") != original
+        ):
             deny("Orca native agent changed")
     return path
 
@@ -312,9 +344,12 @@ def ready(registration, doc, targets, *, opening=False):
     path = authenticate(registration, doc.root)
     recipient = registration["recipient"]
     if registration["channel"] == "tui-queue":
-        active, last = adapter.codex_journal(
-            recipient["identity"]["session_id"], recipient["cwd"], recipient["home"]
-        )
+        if journal := registration.get("native_journal"):
+            active, last = adapter.bound_journal(journal)
+        else:
+            active, last = adapter.codex_journal(
+                recipient["identity"]["session_id"], recipient["cwd"], recipient["home"]
+            )
         if active is not None or not last or not last["completed"]:
             deny("TUI is busy or its completed turn is unverified")
         identity = recipient["identity"]
@@ -348,7 +383,14 @@ def ready(registration, doc, targets, *, opening=False):
     snapshot = orca.transcript(recipient, path)
     if snapshot["source"] != "chat" or snapshot["state"] != "done":
         deny("Orca chat is busy or its completed turn is unverified")
+    if not registration.get("native_journal"):
+        deny("re-register the exact Orca chat with native Codex journal evidence")
+    active, last = adapter.bound_journal(registration["native_journal"])
+    if active is not None or not last or not last["completed"] or not last["id"]:
+        deny("Orca native Codex turn has not been verified idle")
     if opening:
+        if async_monitoring.date(registration["challenge_until"]) <= utc():
+            deny("original Orca registration challenge expired")
         proof = orca_claim.require_reply(
             snapshot,
             registration["baseline"],
@@ -356,11 +398,17 @@ def ready(registration, doc, targets, *, opening=False):
             marker(registration),
         )
         if any(
-            row["role"] in {"user", "assistant"}
+            row.get("role") in {"user", "assistant"}
             for row in snapshot["entries"][proof["position"] + 1 :]
         ):
             deny("Orca registration marker is not the exact final reply")
-    return path, orca_claim.prefix(snapshot)
+        if last["id"] != registration["baseline"]["native_turn"] or last[
+            "final"
+        ] != marker(registration):
+            deny(
+                "original Orca candidate's Codex turn did not complete with its own marker"
+            )
+    return path, orca_claim.prefix(snapshot) | {"native_turn": last["id"]}
 
 
 def authorize(doc, value, channel, recipient_file):
@@ -525,7 +573,7 @@ def check_channel(doc, holder, targets):
             (
                 row
                 for row in reversed(snapshot["entries"])
-                if row["role"] in {"user", "assistant"}
+                if row.get("role") in {"user", "assistant"}
             ),
             {},
         )
@@ -577,16 +625,32 @@ def reconcile_senders(doc, value, version, guard):
     return observation._change(doc, version, save, guard=guard)
 
 
-def send(doc, generation, *, fence=None):
+def send(doc, generation, *, fence=None, recheck=False):
     value, _ = async_monitoring.snapshot(doc)
     holder = async_monitoring.owned(value, generation)
     if holder["state"] != "ready" or not holder.get("wake"):
         return
     if async_monitoring.stop_blockers(value):
         return
+    pending_direct = next(
+        (
+            event
+            for event in value["events"]
+            if (notice := event.get("notification", {})).get("lead") == event["id"]
+            and notice_open(event)
+            and not notice.get("transport_conflict")
+            and notice.get("transport", {}).get("request_id")
+            and not notice.get("native_turn_proven")
+        ),
+        None,
+    )
+    if pending_direct and not (fence and fence[1].is_set()):
+        lease = holder["wake"].get("registration")
+        if lease and lease["channel"] == "orca-chat":
+            return reconcile_direct(doc, holder, lease, pending_direct)
     if holder["wake"].get("verified") and not eligible_events(value):
         # TUI owner hints and explicit recovery can refresh a blocked channel.
-        if not holder.get("wake_blocked"):
+        if not recheck and not holder.get("wake_blocked"):
             return
 
     def guard(run):
@@ -657,7 +721,11 @@ def send(doc, generation, *, fence=None):
             for event in current["events"]:
                 record = event.get("notification", {})
                 if record.get("id") == notice_id and record["state"] == "unknown":
-                    record.update(state="not_submitted", reason="pre_send_gate_closed")
+                    record.update(
+                        state="not_submitted",
+                        phase="revoked_before_call",
+                        reason="pre_send_gate_closed",
+                    )
             active = async_monitoring.owned(current, generation)
             active["wake_blocked"] = "pre_send_gate_closed"
             active["wake"]["checked_at"] = utc().isoformat()
@@ -691,10 +759,12 @@ def send(doc, generation, *, fence=None):
                 for row in batch:
                     row["notification"]["phase"] = "admitted"
 
+            observation._change(doc, None, admit_invocation, guard=admit)
+            # Neither storage nor a host probe holds the admission gate. If
+            # revoked during either, the durable intent is known unsent.
             with fence[0] if fence else nullcontext():
                 if fence and fence[1].is_set():
-                    deny("subscription failed before native submission")
-                observation._change(doc, None, admit_invocation, guard=admit)
+                    deny("listener revoked before native submission")
             # Stop takes the exclusive side after this shared fence releases.
         except (OSError, ValueError, KeyError, LbError):
             observation._change(doc, None, not_submitted, guard=guard)
@@ -740,32 +810,91 @@ def send(doc, generation, *, fence=None):
                         record.update(state=outcome["state"], transport=outcome)
 
         observation._change(doc, None, admitted, guard=guard)
-    if "request_id" in outcome:
-        try:
-            evidence = adapter.wait_direct(path, recipient, outcome["request_id"])
-        except (OSError, subprocess.SubprocessError, ValueError, LbError):
-            return
+    return "request_id" in outcome
 
-        def waited(value):
-            for event in value["events"]:
-                notification = event.get("notification", {})
-                if (
-                    notification.get("id") == notice_id
-                    and notification.get("lead") == event["id"]
-                ):
-                    notification["native_wait"] = {
-                        name: evidence[name]
-                        for name in ("status", "state", "turn", "outcome")
-                        if evidence.get(name)
-                        in ("done", "own", "shared", "success", "failed")
-                    }
 
-        observation._change(doc, None, waited, guard=guard)
-        return (
-            evidence.get("state", evidence.get("status")) == "done"
-            and evidence.get("turn") == "own"
+def reconcile_direct(doc, holder, lease, lead):
+    """Bind an Orca own-turn receipt to the unique matching native journal turn."""
+    verify_grant(doc, holder, lease)
+    record = lead["notification"]
+    path = authenticate(lease, doc.root)
+    request_id = record["transport"]["request_id"]
+    evidence = adapter.wait_direct(path, lease["recipient"], request_id)
+    if (evidence.get("status"), evidence.get("turn"), evidence.get("outcome")) != (
+        "done",
+        "own",
+        "success",
+    ):
+        return False
+    message = location(lease, lead["id"], record["id"])
+    matches = adapter.bound_journal(
+        lease["native_journal"],
+        after=record["baseline"]["native_turn"],
+        message=message,
+    )
+    if (
+        len(matches) != 1
+        or not matches[0].get("completed")
+        or not matches[0]["id"]
+        or matches[0].get("first_input") != adapter.input_digest(message)
+    ):
+        return False
+    turn = matches[0]["id"]
+    value, _ = async_monitoring.snapshot(doc)
+    bindings = {
+        unified.digest(event["observation"]["binding"]): event["observation"]["binding"]
+        for event in value["events"]
+        if event.get("notification", {}).get("id") == record["id"]
+        and notice_open(event)
+    }
+    with ExitStack() as locks:
+        for key in sorted(bindings):
+            locks.enter_context(observation.action_lock(doc, bindings[key]))
+
+        def confirm(current):
+            if (
+                async_monitoring.owned(current, holder["generation"])["state"]
+                != "ready"
+            ):
+                return
+            for saved in current["events"]:
+                notification = saved.get("notification", {})
+                if notification.get("id") != record["id"] or not notice_open(saved):
+                    continue
+                if notification.get("turn") not in {None, turn}:
+                    notification["transport_conflict"] = True
+                    continue
+                notification["native_wait"] = {
+                    "status": "done",
+                    "turn": "own",
+                    "outcome": "success",
+                }
+                pending = notification.get("pending_action")
+                if pending:
+                    try:
+                        apply_action(
+                            current,
+                            saved,
+                            notification,
+                            pending["id"],
+                            pending["action"],
+                            pending["payload"],
+                            pending["at"],
+                            pending["monotonic_ns"],
+                        )
+                    except LbError:
+                        notification["transport_conflict"] = True
+                        continue
+                    notification.pop("pending_action")
+                notification["native_turn_proven"] = turn
+
+        observation._change(
+            doc,
+            None,
+            confirm,
+            guard=lambda run: async_monitoring.require_scope(run, holder["scope"]),
         )
-    return False
+    return True
 
 
 def read_notice(doc, lease, record):
@@ -782,19 +911,20 @@ def read_notice(doc, lease, record):
             or hashlib.sha256(message.encode()).hexdigest() not in active["inputs"]
         ):
             deny("the original TUI turn has no matching native queue input")
-        return active["id"]
+        deny(
+            "Codex queue does not expose the origin of this journal input; reconcile manually"
+        )
     snapshot = orca.transcript(recipient, path)
     if snapshot["source"] != "chat":
         deny("the native Orca chat cannot be attributed")
     offset = orca_claim.continuation_offset(snapshot, record["baseline"])
-    inputs = [row for row in snapshot["entries"][offset:] if row["role"] == "user"]
+    inputs = [row for row in snapshot["entries"][offset:] if row.get("role") == "user"]
     if (
         not inputs
         or snapshot["state"] != "working"
         or message not in inputs[-1]["text"].splitlines()
     ):
         deny("the original native chat turn has no matching notice input")
-    turn = unified.digest(inputs[-1])
     if lease["channel"] == "orca-mail":
         sender = record.get("sender", {}).get("sender_handle")
         if not sender:
@@ -808,7 +938,35 @@ def read_notice(doc, lease, record):
             message,
         )
         deny("native Orca mail source is unverified")
-    return turn
+    journal = lease.get("native_journal")
+    baseline = record.get("baseline", {}).get("native_turn")
+    if not journal or not baseline:
+        deny("original Orca notice has no pinned native Codex turn baseline")
+    matches = adapter.bound_journal(journal, after=baseline, message=message)
+    if (
+        len(matches) != 1
+        or not matches[0]["id"]
+        or matches[0].get("completed") is not None
+        or matches[0].get("first_input") != adapter.input_digest(message)
+    ):
+        deny("original Orca notice does not match one active Codex turn")
+    return matches[0]["id"]
+
+
+def apply_action(current, row, note, action_id, action, payload, at, monotonic_ns):
+    previous = next(
+        (saved for saved in row["history"] if saved["id"] == action_id), None
+    )
+    if previous is not None and previous.get("wake_attempt") != note["id"]:
+        deny("action ID was already used outside this native notice")
+    observation.event_transition(current, row["id"], action_id, action, payload)
+    entry = next(saved for saved in row["history"] if saved["id"] == action_id)
+    entry["wake_attempt"] = note["id"]
+    note.setdefault(
+        "first_action",
+        {"id": action_id, "at": at or entry["at"], "monotonic_ns": monotonic_ns},
+    )
+    note["state"] = "handled"
 
 
 def consume(
@@ -880,25 +1038,32 @@ def consume(
                     note.update(state="read", turn=turn)
                 selected.append(row)
             elif row["id"] == target_id:
-                previous = next(
-                    (a for a in row["history"] if a["id"] == action_id), None
-                )
-                if previous is not None and previous.get("wake_attempt") != notice_id:
-                    deny("action ID was already used outside this native notice")
-                observation.event_transition(
-                    current, target_id, action_id, action, payload
-                )
-                entry = next(a for a in row["history"] if a["id"] == action_id)
-                entry["wake_attempt"] = notice_id
-                note.setdefault(
-                    "first_action",
-                    {
-                        "id": action_id,
-                        "at": entry["at"],
-                        "monotonic_ns": time.monotonic_ns(),
-                    },
-                )
-                note["state"] = "handled"
+                if lease["channel"] == "orca-chat" and not note.get(
+                    "native_turn_proven"
+                ):
+                    pending = {"id": action_id, "action": action, "payload": payload}
+                    if earlier := note.get("pending_action"):
+                        if any(earlier[key] != item for key, item in pending.items()):
+                            deny("another action is pending native request attribution")
+                    else:
+                        observation.event_transition(
+                            deepcopy(current), target_id, action_id, action, payload
+                        )
+                        note["pending_action"] = pending | {
+                            "at": utc().isoformat(),
+                            "monotonic_ns": time.monotonic_ns(),
+                        }
+                else:
+                    apply_action(
+                        current,
+                        row,
+                        note,
+                        action_id,
+                        action,
+                        payload,
+                        None,
+                        time.monotonic_ns(),
+                    )
                 selected.append(row)
         if not selected:
             deny("no matching Event in the claimed native notice")

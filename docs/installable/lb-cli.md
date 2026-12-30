@@ -121,7 +121,9 @@ inbox and leaves the channel pending. Finish the original registration turn
 without repeating start. An exit-zero native start or resume requires
 `channel_state: "ready"` after live verification of the exact completed
 registration turn, authorized placement and current native gate.
-`channel_checked_at` is the last gate check. A successful check is a
+`channel_checked_at` is the last gate check. Live native `resume` returns 4
+with `native_recheck_requested` when it has only signaled the worker. Read
+status again for that channel check and its timestamp. A successful check is a
 point-in-time observation; the worker checks again before offering work.
 A foreground marker alone does not prove a live process. Unknown or
 submitted native notices remain counted while processing is unverified.
@@ -184,14 +186,18 @@ survive. Live Herdr hints are sampled against their bound target. Available
 native terminal and change/completion positions are saved as observations.
 They are saved outside the cursor, so a stopped Run can be read by older
 cursor validators. New builds move legacy embedded positions on the next
-successful monitoring write, including an authorized stop. Quiesce other
+successful monitoring write, including reconfiguration or an authorized stop.
+This covers current and retired cursors without overwriting newer evidence. Quiesce other
 writers before rollback and preserve the Run, Events and position evidence.
 A legacy candidate still holding its lock prevents a verified rollback.
 Native positions cannot fill in what happened while disconnected. Herdr protocol 22 has
 no replay position in the subscription frame. A reconnect retains a durable
 `observation_gap` per target even when the snapshot matches. Each gap records
 the last position when continuity was lost or recovery began and the first
-verified post-resubscription position when available. The listener can
+verified post-resubscription position when available. Null means the new
+generation did not observe a position. A later independent position rollback
+creates a separate gap, even if a prior rollback has already been resolved.
+Each established generation reserves space for its lifecycle evidence. The listener can
 receive durable producer receipts while the affected native offers are fenced.
 `resume` exits 4 with `state: "recovery_required"` for unresolved replay or
 delivery and lists `recovery_event_ids`. Read the original receipts and
@@ -206,14 +212,18 @@ business completion.
 `stop` serializes generation revocation against the final host submission.
 If transport already holds the fence, the command exits 4 with
 `transport_in_flight` without claiming revocation. Reread status and retry.
-After revocation no new submission can start. Stop wakes only the private
+After revocation no new submission can be admitted. Subscription EOF and
+TERM/INT revoke admission before the worker drains. A native call already
+admitted before revocation may finish and its original evidence is retained.
+Stop wakes only the private
 endpoint for its own generation and reports `stopped` only after verified
 listener exit and, for Orca mail, verified absence of the original sender
 shell. The exact sender identity and cleanup outcome are retained with the
 notice. An unreachable owner, an ambiguous shell creation without exact
 identity, or unverified cleanup leaves a pending stop. A lost create receipt can be
 reconciled by an exact launch title in the pinned worktree inventory and the
-resulting native terminal identity. An empty inventory alone does not prove
+resulting native terminal identity. Failure to execute the local create CLI
+proves that invocation did not start. An empty inventory alone does not prove
 a timed-out creation had no effect. No historical PID
 or replacement terminal handle is used for signaling. A notice already
 accepted by a host can still arrive. Stop cannot withdraw that operation.
@@ -317,9 +327,14 @@ The registering chat cannot supply a different CLI. In the exact enrolled
 native Codex chat, call the same `wake-register` command. Use a registration object with `channel` matching the armed mode,
 `expires_at`, `basis`, and `orca_binding` containing the complete recipient
 descriptor. Finish with the exact returned assistant marker. Until that marker is
-verified as the completed original chat's reply, the request is a provisional
-challenge. Matching cwd or a different Codex process cannot reserve or use
-the lease. A terminal handle, another chat, a different workspace instance
+verified in both the completed original chat reply and its original Codex turn,
+the request is a short-lived, bounded provisional challenge. The tool must
+descend from the pinned Orca Desktop bundle's local provider. The CLI checks
+the active native user boundary and binds the writable journal held by that
+process, its file identity, Codex UUID, cwd and turn. A session environment
+value can narrow discovery, but cannot establish identity. Public tool rows
+are retained for continuity and cannot act as message evidence. A terminal
+handle, another chat, a different workspace instance
 or an unarmed Run cannot authenticate as the enrolled chat. The detached
 observer stays Herdr-owned. Enrollment authorizes
 only wake and attributed Event handling in the registered Orca chat. Run
@@ -338,13 +353,18 @@ host requires another activation command after the marker when a verified
 signal reaches the worker. For the first independent verification, trigger the
 bound worker receipt after the marker has completed. A receipt racing a busy
 or not-yet-verified Orca turn is durable and may require explicit recovery
-if no later Event arrives. TUI also consumes the owner's native state hint.
-Neither route loops host or model queries.
+if no usable host signal arrives. TUI also consumes the owner's native state
+hint. A Darwin vnode watch on the exact bound Codex journal supplies change
+hints for both native routes. Each hint causes an exact eligibility check;
+it cannot establish Orca publication by itself. Neither route loops host or
+model queries.
 
 - `tui-queue` calls the pinned native Codex binary with `queue --thread UUID
   --resume --message LOCATOR` in the registered local home and work directory.
-  A completed command or active-writer warning leaves delivery unknown until
-  the original TUI records its matching native input and reads the Event.
+  A completed command or active-writer warning leaves delivery unknown.
+  The CLI exposes `submission_only` because the installed queue interface
+  and ordinary Codex user journal record lack a queue-to-turn identifier.
+  Reconcile manually even if the locator appears in the original TUI.
 - `orca-mail` uses a verified dedicated sender shell in the exact Orca
   worktree instance and submits one `orchestration send --type question` to
   the canonical native chat session. The stored message ID must be
@@ -357,10 +377,11 @@ Neither route loops host or model queries.
   the original notice and use authorized manual reconciliation. Evaluate an
   independently selected direct channel separately.
 - `orca-chat` is a separate explicit route, independent of mail. It uses native `agent send` without `--now`, records its request
-  ID and makes one bounded `agent wait` for that same request. Wait success is
-  transport/turn evidence. Its own completed-turn evidence can trigger a
-  pending-work recheck. It cannot replace the original chat's Event read
-  or first action.
+  ID from the native accepted receipt. The worker checks that request through
+  bounded, event-triggered `agent wait` calls. Exact request and chat, own turn,
+  success, and one matching typed native input after the saved journal
+  baseline are required to attribute a staged action. Shared turns,
+  duplicated locators, replaced evidence and unknown requests stay unresolved.
 
 Only locator data enters a notification. Each pending batch has a persisted
 one-shot intent and identity before submission. Extra events can be offered
@@ -370,27 +391,30 @@ reports the gate. A refusal proven to occur before the native invocation
 keeps its former attempt evidence and can be offered again under a new
 gate check on a later signal. An ambiguous send retains its attempt and
 is never replayed on resume, generation change or provider fallback.
-Orca supplies no verified idle subscription to this worker. If a chat
-becomes idle after a protected deferral and no later signal arrives,
-use explicit `monitoring resume` from the Herdr coordinator to recheck
-pending work. For a direct request, the matching completed-turn wait also supplies a
-one-shot recheck. No host-wide idle watcher is used.
-The worker does not query for idle status on a timer.
+If no usable journal or host signal arrives after a protected deferral,
+explicit `monitoring resume` from the Herdr coordinator requests a recheck.
+The worker uses neither a host-wide idle watcher nor a timer for idle queries.
 
-The native message contains the Run ID, lead Event ID and notice ID. In that
-original turn, the coordinator uses its prearranged Run path and a fresh token:
+The native message contains the Run ID, lead Event ID and notice ID. In the
+original Orca direct turn, the coordinator uses its prearranged Run path and a
+fresh token:
 
 ```sh
 lb agent monitoring wake-read "$LOG" "$LEAD" --notice-id "$NOTICE" --expect-version "$TOKEN" --json
 lb agent monitoring wake-action "$LOG" "$LEAD" --notice-id "$NOTICE" --target-id "$EVENT" --action defer --action-id "$ACTION" --input-file "$DECISION" --expect-version "$TOKEN" --json
 ```
 
-Refresh the token after the read. The read proves the exact native input
-in the original turn, authenticates the caller and returns the durable batch.
+Refresh the token after the read. The read associates the original caller
+and its active Codex turn with the batch, pending request attribution.
 Run `wake-action` for each handled Event, using the normal defer or resolve
-input shape. It records the actual transition and first-action evidence
-together. A cached mail receipt, self-reported action or command exit cannot
-certify the 60-second handling target. If evidence needs human reconciliation,
+input shape. A `pending_action` is staged until the exact request-to-turn
+evidence is verified. Only then is the actual transition saved together with
+the original action time. For acceptance, independently time the source
+event and first attributable action on the same machine's monotonic clock.
+Cross-check `occurred_at`, action staging and later confirmation, and report
+busy or draft deferrals and missing evidence separately. A cached receipt,
+self-reported action or command exit cannot certify the 60-second target.
+If evidence needs human reconciliation,
 the authorized Herdr coordinator can run `monitoring wake-retire LOG LEAD
 --notice-id NOTICE --basis "evidence and recovery decision" --expect-version
 TOKEN --json`. Retirement retains the attempted outcome and Events for

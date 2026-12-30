@@ -1,6 +1,7 @@
 import json
 import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import nullcontext
 from copy import deepcopy
@@ -51,6 +52,25 @@ def value():
 
 
 class NativeTransportTests(unittest.TestCase):
+    def test_orca_public_tool_rows_do_not_count_as_messages(self):
+        session = "orca_session_id:exact-chat"
+        tool = {"kind": "tool", "name": "shell", "state": "done"}
+        snapshot = orca.transcript_snapshot(
+            {
+                "orcaSessionId": session,
+                "limited": False,
+                "state": "working",
+                "source": "chat",
+                "entries": [
+                    {"kind": "message", "role": "user", "text": "Register"},
+                    tool,
+                ],
+            },
+            session,
+        )
+        self.assertEqual(snapshot["entries"][1], tool)
+        self.assertEqual(wake.orca_claim.preparation_prefix(snapshot)["count"], 1)
+
     def test_queue_targets_native_uuid_and_warning_is_not_confirmation(self):
         with patch.object(
             transport.subprocess,
@@ -97,8 +117,17 @@ class NativeTransportTests(unittest.TestCase):
             transport,
             "exact_request",
             side_effect=[
-                {"requestId": "id-1"},
-                {"state": "done", "turn": "own", "outcome": "success"},
+                {
+                    "status": "accepted",
+                    "receipt": {"requestId": "id-1", "orcaSessionId": "chat"},
+                },
+                {
+                    "requestId": "id-1",
+                    "orcaSessionId": "chat",
+                    "status": "done",
+                    "turn": "own",
+                    "outcome": "success",
+                },
             ],
         ) as call:
             binding = {"session_id": "orca_session_id:chat"}
@@ -393,6 +422,118 @@ class SameAccountAdmissionTests(unittest.TestCase):
 
 
 class ReviewWakeTests(unittest.TestCase):
+    def test_chat_marker_must_complete_in_its_own_pinned_codex_turn(self):
+        recipient = {"session_id": "orca_session_id:chat"}
+        user = {"kind": "message", "role": "user", "text": "Register"}
+        snapshot = {
+            "session_id": recipient["session_id"],
+            "state": "done",
+            "source": "chat",
+            "entries": [user],
+        }
+        lease = LEASE | {
+            "channel": "orca-chat",
+            "recipient": recipient,
+            "native_journal": {"pinned": True},
+            "challenge_until": "2090-01-01T00:00:00Z",
+            "baseline": wake.orca_claim.prefix(snapshot) | {"native_turn": "original"},
+        }
+        note = wake.marker(lease)
+        snapshot["entries"].extend(
+            [
+                {"kind": "tool", "name": "shell", "state": "done"},
+                {"kind": "message", "role": "assistant", "text": note},
+            ]
+        )
+        with (
+            patch.object(wake, "authenticate", return_value="orca"),
+            patch.object(wake, "exclusive_orca"),
+            patch.object(wake.orca, "transcript", return_value=snapshot),
+            patch.object(
+                transport,
+                "bound_journal",
+                side_effect=[
+                    (None, {"id": "foreign", "completed": True, "final": note}),
+                    (None, {"id": "original", "completed": True, "final": note}),
+                ],
+            ),
+        ):
+            with self.assertRaisesRegex(LbError, "own marker"):
+                wake.ready(lease, Mock(), [], opening=True)
+            self.assertEqual(
+                wake.ready(lease, Mock(), [], opening=True)[1]["native_turn"],
+                "original",
+            )
+
+    def test_tui_copied_locator_does_not_claim_queue_provenance(self):
+        record = {"id": "notice", "lead": "first"}
+        locator = wake.location(LEASE, record["lead"], record["id"])
+        active = {"id": "interactive", "inputs": {transport.input_digest(locator)}}
+        with (
+            patch.object(wake, "authenticate", return_value="codex"),
+            patch.object(transport, "codex_journal", return_value=(active, None)),
+            self.assertRaisesRegex(LbError, "origin of this journal input"),
+        ):
+            wake.read_notice(Mock(), LEASE, record)
+
+    def test_direct_acceptance_attributes_only_unique_completed_original_turn(self):
+        state = value()
+        lease = LEASE | {"channel": "orca-chat", "native_journal": {"pinned": True}}
+        holder = state["inbox"]
+        holder["wake"]["registration"] = lease
+        notice, message = wake.propose(
+            state, 12, {"native_turn": "baseline"}, {"first"}
+        )
+        lead = state["events"][0]
+        note = lead["notification"]
+        note.update(
+            state="read",
+            turn="observed-turn",
+            transport={"request_id": "request"},
+            pending_action={
+                "id": "handled-1",
+                "action": "defer",
+                "at": "2020-01-01T00:00:00Z",
+                "monotonic_ns": 123,
+                "payload": {"reason": "review", "responsible_party": "Captain"},
+            },
+        )
+        matching = {
+            "id": "observed-turn",
+            "completed": True,
+            "first_input": transport.input_digest(message),
+        }
+
+        def commit(doc, token, mutate, **options):
+            mutate(state)
+            return state, "current"
+
+        with (
+            patch.object(wake, "verify_grant"),
+            patch.object(wake, "authenticate", return_value="orca"),
+            patch.object(
+                transport,
+                "wait_direct",
+                return_value={"status": "done", "turn": "own", "outcome": "success"},
+            ),
+            patch.object(
+                transport,
+                "bound_journal",
+                side_effect=[[matching, matching | {"id": "copy"}], [matching]],
+            ),
+            patch.object(
+                wake.async_monitoring, "snapshot", return_value=(state, "current")
+            ),
+            patch.object(wake.observation, "action_lock", return_value=nullcontext()),
+            patch.object(wake.observation, "_change", side_effect=commit),
+        ):
+            self.assertFalse(wake.reconcile_direct(Mock(), holder, lease, lead))
+            self.assertEqual(lead["handling"], "pending")
+            self.assertTrue(wake.reconcile_direct(Mock(), holder, lease, lead))
+        self.assertEqual(lead["handling"], "deferred")
+        self.assertEqual(note["first_action"]["monotonic_ns"], 123)
+        self.assertEqual(lead["history"][0]["wake_attempt"], notice)
+
     def test_pre_submit_refusal_can_reoffer_without_losing_the_original_intent(self):
         state = value()
         first, _ = wake.propose(state, 12, None, {"first"})
@@ -419,10 +560,16 @@ class ReviewWakeTests(unittest.TestCase):
             "recipient": {},
             "cli": {"coordinator": True},
         }
-        original = LEASE | {"id": "original", "peer": {"pid": 2}, "cli": {}}
-        foreign = LEASE | {"id": "foreign", "peer": {"pid": 1}, "cli": {}}
-        wake.stage_candidate(grant, original)
-        wake.stage_candidate(grant, foreign)
+        original = LEASE | {
+            "id": "original",
+            "peer": {"pid": 2},
+            "cli": {},
+            "challenge_until": "2090-01-01T00:00:00Z",
+        }
+        foreign = original | {"id": "foreign", "peer": {"pid": 1}}
+        with patch.object(wake.orca_peer, "live_anchor", return_value=True):
+            wake.stage_candidate(grant, original)
+            wake.stage_candidate(grant, foreign)
         self.assertIsNone(grant["registration"])
         holder = {"wake": grant}
         transcript = {
@@ -483,6 +630,39 @@ class ReviewWakeTests(unittest.TestCase):
 
 
 class WakeAdmissionFenceTests(unittest.TestCase):
+    def test_fault_during_durable_admission_leaves_notice_known_unsent(self):
+        state = value()
+        gate = threading.Lock()
+        revoked = threading.Event()
+
+        def change(doc, expected, update, **options):
+            update(state)
+            if update.__name__ == "admit_invocation":
+                with gate:
+                    revoked.set()
+            return state, "current"
+
+        with (
+            patch.object(
+                wake.async_monitoring, "snapshot", return_value=(state, "current")
+            ),
+            patch.object(wake.async_monitoring, "run_scope"),
+            patch.object(wake.async_monitoring, "require_scope"),
+            patch.object(wake, "require_event_operation"),
+            patch.object(
+                wake.run_ownership, "transport_fence", return_value=nullcontext()
+            ),
+            patch.object(wake.observation, "_change", side_effect=change),
+            patch.object(
+                wake, "check_channel", return_value=(LEASE, "codex", "native-turn")
+            ),
+            patch.object(wake, "ready", return_value=("codex", "native-turn")),
+            patch.object(wake.adapter, "queue") as queue,
+        ):
+            wake.send(Mock(), 12, fence=(gate, revoked))
+        queue.assert_not_called()
+        self.assertEqual(state["events"][0]["notification"]["state"], "not_submitted")
+
     def test_revocation_during_native_probe_prevents_any_intent_or_host_call(self):
         state = value()
 

@@ -99,11 +99,14 @@ the original Run and coordinator term, exact native session/thread and server,
 Event, operation and any notice or message ID. Handle available Events
 manually and reconcile the original gap and attempt with actual evidence.
 Distinguish enabling a new inbox from recovering an already established
-one. Describe the initial opt-in and its readiness when explaining the full
-workflow, but never call start to replace a disconnected generation. Inspect
+one. Put `monitoring start LOG --delivery inbox --expect-version TOKEN --json`
+in a first-enable section when explaining the lifecycle. Put the existing
+inbox's recovery in its own section. Never call start to replace a disconnected generation. Inspect
 the saved gap and reconcile it against original evidence before resuming.
 Use `monitoring resume LOG --expect-version TOKEN --json` with a fresh token
-to recover the same listener or recheck a blocked channel. A recovery-required
+to recover the same listener or recheck a blocked channel. A live native
+recheck can return 4 while the verification is pending. Read the subsequent
+status, its channel check timestamp and any blocker. A recovery-required
 result keeps the affected scope fenced. Retire an ambiguous notice only for
 manual handling and retain its original outcome. Never repeat a business send
 or native notification because a listener failed or an exit status is ambiguous.
@@ -123,20 +126,25 @@ Choose exactly one route under the existing signed Run term:
   --expect-version TOKEN --json` in the same turn, then finish with the exact
   returned assistant marker. The worker uses the native queue. Exit zero with
   an active-writer warning leaves the original queue submission unknown.
+  The current queue surface cannot attribute a Codex user entry to a particular
+  queue submission. Retain the original notice and use manual reconciliation.
 - **Orca native structured chat.** From the authorized Herdr coordinator,
   resolve the exact chat and worktree instance using `lb agent orca find`,
   then pre-arm with `monitoring start LOG --delivery orca-mail
   --recipient-file FILE --expect-version TOKEN --json`. In the original chat,
   register using that exact descriptor and finish with its marker. The worker
-  requires the completed marker in that chat's native history. A terminal mail
-  handle or an Orca execution seat proves no original chat identity. The
+  requires the completed marker in the exact public chat and its pinned
+  native Codex journal turn. A terminal mail handle identifies a shell,
+  and an Orca execution seat identifies a different role. The
   eligible scoped sender submits one question via native mail; compare the
   exact message ID, sender and recipient with the live original-chat input.
   Stored mail is not evidence of processing. If the native history projects
   only text, a matching locator and message ID remain insufficient for an
-  attributed wake action. Keep that mail attempt and Events for manual handling. The separately authorized
+  attributed wake action. Keep that mail attempt and Events for manual handling.
+  If explaining an already attempted mail operation, describe pre-arm,
+  chat registration and sender eligibility as setup only. The separately authorized
   `orca-chat` option uses the original chat's native agent send without
-  `--now`, with a recorded request ID and bounded wait for that request.
+  `--now`, with a recorded request ID and its exact request and chat receipt.
   Select it expressly at the start of a different authorized operation,
   never as a retry or substitute for an existing mail attempt.
 
@@ -149,18 +157,23 @@ is needed after the marker when the worker gets a verified signal. A busy
 recipient, an unverified native identity, or a workspace with human input,
 drafts, or unverified isolation leaves the Events pending. Do not inspect
 composer text, submit it, send keys, steal focus or try another route. A
-later signal or an explicit `monitoring resume` can recheck eligibility.
-Orca idle alone supplies no verified signal. Preserve the manual path
+later signal from the pinned journal, or an explicit `monitoring resume`, can
+recheck eligibility. Report all required gates, including native idle, exact
+original identity and exclusive placement. If any gate is unknown, keep the
+Events pending. Preserve the manual path
 and do not imply unattended readiness while eligibility is unavailable.
 
-In the original returning turn, use
+For an explicitly selected Orca direct operation, in the original returning turn use
 `monitoring wake-read LOG LEAD --notice-id NOTICE --expect-version TOKEN --json`
 and then `monitoring wake-action LOG LEAD --notice-id NOTICE --target-id EVENT
 --action defer --action-id ID --input-file FILE --expect-version TOKEN --json`
 or the applicable resolve action. Refresh the token after reading and before
-each mutation. Reading establishes actual native input; the action records
-the first attributable handling. Receipt, queue exit, mail storage and a
-successful native turn do not establish that action.
+each mutation. The read associates the original chat and its active native
+turn. The action waits in protected storage for the exact request's successful
+own-turn receipt and a unique matching native journal input before the worker
+applies it and publishes attributed first-action evidence. Where native source
+evidence is unavailable, use the authorized manual workflow. Mail storage,
+queue exit and a successful native turn are separate from handling.
 
 Claude Code prefers native Monitor running `lb agent wait --log LOG --stream
 --timeout SECONDS --expect-version TOKEN`. Without Monitor, run managed wait without

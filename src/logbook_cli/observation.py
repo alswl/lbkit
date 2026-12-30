@@ -244,6 +244,7 @@ def _configure(doc, targets, contexts, expected, dry_run):
         "events": [],
         "answers": [],
     }
+    normalize_source_positions(value)
     bindings = [item["binding"] for item in targets]
     for answer in value["answers"]:
         if (
@@ -324,6 +325,7 @@ def admit(value, *, new_work=True):
     """
     events, answers = value["events"], value["answers"]
     batch = len(value["targets"]) if new_work else 0
+    lifecycle = lifecycle_slots(value)
     pending = sum(event.get("handling") != "resolved" for event in events)
     steps = sum(
         {"unknown": 2, "submitted": 1, "confirmed": 0, "not_submitted": 0}.get(
@@ -332,14 +334,14 @@ def admit(value, *, new_work=True):
         for answer in answers
     )
     history = sum(len(row.get("history", [])) for row in [*events, *answers])
-    reserved_history = pending + steps + batch
+    reserved_history = pending + steps + batch + lifecycle
     # One batch event plus its conclusion/history; one conclusion and one history
     # record per pending Event; receipt plus history per remaining Answer step.
     reserved_bytes = LIFECYCLE_RESERVE + RECORD_LIMIT * (
-        3 * batch + 2 * pending + 2 * steps
+        3 * (batch + lifecycle) + 2 * pending + 2 * steps
     )
     if (
-        len(events) + batch > EVENT_LIMIT
+        len(events) + batch + lifecycle > EVENT_LIMIT
         or len(answers) > ANSWER_LIMIT
         or history + reserved_history > HISTORY_LIMIT
         or len(encode(value)) + reserved_bytes > STATE_LIMIT
@@ -359,6 +361,27 @@ def admit(value, *, new_work=True):
                 raise LbError(
                     "capacity_exceeded: completion record exceeds 16 KiB", EXIT_REFUSED
                 )
+
+
+def lifecycle_slots(value):
+    holder = value.get("inbox", {})
+    if holder.get("state") not in {"starting", "ready", "stopping", "failed"}:
+        return 0
+    from logbook_cli import unified
+
+    keys = {f"herdr-gap:{holder['generation']}"}
+    if holder.get("deadline_at") is not None:
+        keys.add(f"deadline:{holder['epoch']}")
+    observed = {
+        (fact["event_id"], unified.digest(fact["binding"]))
+        for row in value["events"]
+        if (fact := row["observation"]).get("event_id") in keys
+    }
+    return sum(
+        (key, unified.digest(target["binding"])) not in observed
+        for key in keys
+        for target in value["targets"]
+    )
 
 
 def _evidence_bounds(value):
@@ -471,14 +494,21 @@ def save_source_position(value, binding, **position):
     value.setdefault("source_positions", {}).setdefault(unified.digest(binding), {}).update(position)
 
 
+def stored_cursors(value):
+    yield from value.get("cursors", ())
+    for row in value.get("retired", {}).values():
+        yield row["context"]
+
+
 def normalize_source_positions(value):
-    for cursor in value["cursors"]:
+    for cursor in stored_cursors(value):
         sources = {}
         for field in ("native_position", "native_completion"):
             if field in cursor:
                 sources[field] = cursor.pop(field)
         if sources:
-            save_source_position(value, cursor["binding"], **sources)
+            current = source_position(value, cursor["binding"])
+            save_source_position(value, cursor["binding"], **(sources | current))
 
 
 def change_with_run(doc, mutate):

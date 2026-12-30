@@ -116,6 +116,12 @@ ownership or configuration changes, and reconciles gaps or unknown delivery.
 Native opt-in additionally needs a dedicated original session and workspace
 without drafts, competing input or remote editors. Verify channel readiness
 separately from inbox admission and qualify each host on its own.
+In independent verification, distinguish host submission from attribution of
+the exact original turn and committed Event handling. Preserve unresolved
+evidence through restart and rollback. Use an isolated Run to test late and
+duplicate receipts, loss of continuity, and concurrent stop or signal
+revocation. A host change hint can trigger a fresh check without proving
+origin, delivery or draft safety.
 See the [monitoring contract](../installable/lb-cli.md#post-turn-monitoring-admission).
 
 Keep template additions limited to verified local conventions and scope. Consumer

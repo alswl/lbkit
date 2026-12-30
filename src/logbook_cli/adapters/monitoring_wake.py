@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import UUID
 
@@ -47,29 +48,120 @@ def verify_executable(record):
     return record["path"]
 
 
-def codex_journal(session, cwd, home):
+def locate_codex_journal(session, home):
     if str(UUID(session)) != session:
         raise LbError("native Codex UUID unavailable", EXIT_REFUSED)
     root = Path(home) / "sessions"
     matches = list(root.glob(f"*/*/*/*-{session}.jsonl"))
     if len(matches) != 1 or not matches[0].resolve().is_relative_to(root.resolve()):
         raise LbError("unique Codex journal unavailable", EXIT_REFUSED)
-    fd = os.open(matches[0], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    return matches[0]
+
+
+def codex_journal(session, cwd, home):
+    return read_codex_journal(locate_codex_journal(session, home), session, cwd)
+
+
+def journal_identity(info):
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o022
+        or info.st_size > 32 * 1024 * 1024
+    ):
+        raise LbError("unsafe or oversized Codex journal", EXIT_REFUSED)
+    return {"device": info.st_dev, "inode": info.st_ino}
+
+
+def bind_orca_journal(peer, cwd, user_text):
+    path, session = orca_peer.open_codex_journal(
+        peer, os.environ.get("CODEX_THREAD_ID")
+    )
+    if str(UUID(session)) != session:
+        raise LbError("invalid original Codex journal UUID", EXIT_REFUSED)
+    record = journal_record(path, session, cwd)
+    active, _ = bound_journal(record)
+    if (
+        not active
+        or not active["id"]
+        or input_digest(user_text) not in active["inputs"]
+    ):
+        raise LbError(
+            "active Codex turn does not match the exact Orca chat user boundary",
+            EXIT_REFUSED,
+        )
+    return record, active["id"]
+
+
+def journal_record(path, session, cwd):
+    return {
+        "path": str(path),
+        "session": session,
+        "cwd": cwd,
+        **journal_identity(path.lstat()),
+    }
+
+
+@contextmanager
+def watch_journal(record):
+    fd = os.open(record["path"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if journal_identity(os.fstat(fd)) != {
+            "device": record["device"],
+            "inode": record["inode"],
+        }:
+            raise LbError("original Codex journal inode changed", EXIT_REFUSED)
+        with closing(select.kqueue()) as queue:
+            queue.control(
+                [
+                    select.kevent(
+                        fd,
+                        filter=select.KQ_FILTER_VNODE,
+                        flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                        fflags=select.KQ_NOTE_WRITE
+                        | select.KQ_NOTE_DELETE
+                        | select.KQ_NOTE_RENAME
+                        | select.KQ_NOTE_REVOKE,
+                    )
+                ],
+                0,
+                0,
+            )
+            yield queue
+    finally:
+        os.close(fd)
+
+
+def input_digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def bound_journal(record, *, after=None, message=None):
+    return read_codex_journal(
+        Path(record["path"]),
+        record["session"],
+        record["cwd"],
+        expected={"device": record["device"], "inode": record["inode"]},
+        after=after,
+        message=message,
+    )
+
+
+def read_codex_journal(path, session, cwd, *, expected=None, after=None, message=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.getuid()
-            or info.st_mode & 0o022
-            or info.st_size > 32 * 1024 * 1024
-        ):
-            raise LbError("unsafe or oversized Codex journal", EXIT_REFUSED)
+        identity = journal_identity(os.fstat(stream.fileno()))
+        if expected is not None and identity != expected:
+            raise LbError("original Codex journal inode changed", EXIT_REFUSED)
         raw = stream.read(32 * 1024 * 1024 + 1)
     if not raw.endswith(b"\n") or len(raw) > 32 * 1024 * 1024:
         raise LbError("incomplete Codex journal", EXIT_REFUSED)
     meta = False
     turn = None
     last = None
+    following = False
+    matches = []
+    digest = input_digest(message) if message is not None else None
     for line in raw.splitlines():
         item = json.loads(line)
         payload = item.get("payload")
@@ -93,25 +185,44 @@ def codex_journal(session, cwd, home):
                 last = {
                     **turn,
                     "completed": kind == "task_complete" and not payload.get("error"),
-                    "final": payload.get("last_agent_message"),
+                    "final": payload.get("last_agent_message")
+                    or turn.get("assistant_final"),
                 }
+                if following and digest in turn["inputs"]:
+                    matches.append(last)
+                if after is not None and after == turn["id"]:
+                    following = last["completed"]
                 turn = None
         elif (
             turn
             and item.get("type") == "response_item"
             and kind == "message"
-            and payload.get("role") == "user"
+            and payload.get("role") in {"user", "assistant"}
         ):
+            user = payload["role"] == "user"
             text = "".join(
                 part["text"]
                 for part in payload.get("content", [])
                 if isinstance(part, dict)
-                and part.get("type") == "input_text"
+                and part.get("type") == ("input_text" if user else "output_text")
                 and isinstance(part.get("text"), str)
             )
-            turn["inputs"].add(hashlib.sha256(text.encode()).hexdigest())
+            if user:
+                input_hash = input_digest(text)
+                turn.setdefault("first_input", input_hash)
+                turn["inputs"].add(input_hash)
+            elif payload.get("phase") == "final_answer":
+                turn["assistant_final"] = text
     if not meta:
         raise LbError("Codex journal metadata unavailable", EXIT_REFUSED)
+    if after is not None:
+        if not following:
+            raise LbError(
+                "original Codex journal turn baseline unavailable", EXIT_REFUSED
+            )
+        if turn and digest in turn["inputs"]:
+            matches.append(turn)
+        return matches
     return turn, last
 
 
@@ -150,7 +261,7 @@ def wait_sender_origin(path):
     """Wait only for an actual directory change during the owned sender handoff."""
     fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with select.kqueue() as queue:
+        with closing(select.kqueue()) as queue:
             change = select.kevent(
                 fd,
                 filter=select.KQ_FILTER_VNODE,
@@ -180,21 +291,24 @@ def mail(path, binding, message, notice_id, persist):
             persist({"cleanup": "unverified"} | data)
             captain_handoff.save(directory, data, "origin")
 
-        orca.notification(
-            path,
-            binding,
-            notice_id,
-            directory,
-            record,
-            monitoring_body=message,
-            before_create=lambda: persist(
-                {
-                    "cleanup": "creation_unverified",
-                    "launch_title": orca.sender_title(notice_id),
-                    "runtime_id": binding["runtime_locator"]["runtime_id"],
-                }
-            ),
-        )
+        creation = {
+            "cleanup": "creation_unverified",
+            "launch_title": orca.sender_title(notice_id),
+            "runtime_id": binding["runtime_locator"]["runtime_id"],
+        }
+        try:
+            orca.notification(
+                path,
+                binding,
+                notice_id,
+                directory,
+                record,
+                monitoring_body=message,
+                before_create=lambda: persist(creation),
+            )
+        except orca.SenderNotStarted:
+            persist(creation | {"cleanup": "absent", "reason": "local_cli_not_started"})
+            return {"state": "not_submitted"}
         origin = json.loads(captain_handoff.trusted_file(directory / "origin"))
         try:
             refused = captain_handoff.trusted_file(directory / "receipt.refused")
@@ -265,7 +379,16 @@ def direct(path, binding, message):
     result = exact_request(
         path, binding, "agent", "send", binding["session_id"], message
     )
-    request_id = result.get("requestId", result.get("request_id"))
+    receipt = result.get("receipt")
+    if (
+        result.get("status") != "accepted"
+        or not isinstance(receipt, dict)
+        or orca.identity(receipt.get("orcaSessionId")) != binding["session_id"]
+    ):
+        raise LbError(
+            "Orca direct acceptance is unavailable for the exact chat", EXIT_REFUSED
+        )
+    request_id = receipt.get("requestId")
     if not isinstance(request_id, str) or not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9:_-]{0,127}", request_id
     ):
@@ -274,4 +397,14 @@ def direct(path, binding, message):
 
 
 def wait_direct(path, binding, request_id):
-    return exact_request(path, binding, "agent", "wait", request_id, "--timeout", "5")
+    evidence = exact_request(
+        path, binding, "agent", "wait", request_id, "--timeout", "5"
+    )
+    if (
+        evidence.get("requestId") != request_id
+        or orca.identity(evidence.get("orcaSessionId")) != binding["session_id"]
+    ):
+        raise LbError(
+            "Orca wait receipt is not from the exact request and chat", EXIT_REFUSED
+        )
+    return evidence

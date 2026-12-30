@@ -222,19 +222,24 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
         elif blockers or sender_pending:
             channel_state = "recovery_required"
         elif grant.get("verified") and not blocked:
-            channel_state = (
-                "submission_only" if notification == "orca-mail" else "ready"
-            )
-            if channel_state == "submission_only":
-                blocked = "orca_mail_turn_provenance_unavailable"
+            submission_gap = {
+                "orca-mail": "orca_mail_turn_provenance_unavailable",
+                "tui-queue": "codex_queue_turn_provenance_unavailable",
+            }.get(notification)
+            channel_state = "submission_only" if submission_gap else "ready"
+            blocked = submission_gap
         elif grant.get("verified"):
             channel_state = "blocked"
     if state == "ready" and channel_state in {"armed", "blocked", "submission_only"}:
-        state, reason = "armed", blocked or "native_channel_armed"
+        state = "armed"
+        if reason != "native_recheck_requested":
+            reason = blocked or "native_channel_armed"
     if require_ready and state == "armed" and not code:
         code = EXIT_REFUSED
     gaps = {"herdr_subscription": ["native_replay"]}
-    if notification != "tui-queue":
+    if notification == "tui-queue":
+        gaps["native_tui_queue"] = ["queue_to_turn_provenance"]
+    else:
         gaps["native_tui_queue"] = ["no_active_isolated_lease"]
     if notification not in {"orca-mail", "orca-chat"}:
         gaps["native_orca_chat"] = ["no_active_isolated_lease"]
@@ -456,7 +461,7 @@ def stop(doc, value, version, authority):
                     )
                 if any(
                     {"native_position", "native_completion"} & cursor.keys()
-                    for cursor in value["cursors"]
+                    for cursor in observation.stored_cursors(value)
                 ):
                     value, version = observation._change(
                         doc,
@@ -630,9 +635,16 @@ def lifecycle(
                     return report(
                         latest, current, reason="transport_in_flight", code=EXIT_REFUSED
                     )
-            if not control(holder, b"rescan", timeout=0.5):
+            if not control(holder, b"resume", timeout=0.5):
                 return report(latest, current, running=False, code=EXIT_REFUSED)
             latest, current = snapshot(doc)
+            if holder.get("wake"):
+                return report(
+                    latest,
+                    current,
+                    reason="native_recheck_requested",
+                    code=EXIT_REFUSED,
+                )
         return report(latest, current, require_ready=True)
     if action == "start" and holder.get("state", "stopped") != "stopped":
         return report(

@@ -1,13 +1,17 @@
 import asyncio
+import select
+import tempfile
 import unittest
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from copy import deepcopy
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from logbook_cli import observation, wait_state
 from logbook_cli.adapters import herdr_events
+from logbook_cli.adapters.monitoring_wake import journal_record
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.services import async_monitoring, monitoring_inbox
 
@@ -265,6 +269,50 @@ class InboxLifecycleTests(unittest.TestCase):
 
 
 class InboxEventTests(unittest.TestCase):
+    def test_three_targets_reserve_gap_and_deadline_even_at_event_limit(self):
+        value = state() | {"inbox": holder(deadline_at="2020-01-01T00:00:00Z")}
+        for n in (3, 4):
+            target = {"binding": BINDING | {"pane_id": f"w1:p{n}"}}
+            value["targets"].append(target)
+            value["cursors"].append(wait_state.initial(target))
+        monitoring_inbox.append(value, 0, "receipt", "settled")
+        value["events"][0]["handling"] = "resolved"
+        with patch.object(observation, "EVENT_LIMIT", 7):
+            observation.admit(value, new_work=False)
+            full = deepcopy(value)
+            monitoring_inbox.append(full, 0, "another", "settled")
+            with self.assertRaisesRegex(LbError, "capacity_exceeded"):
+                observation.admit(full, new_work=False)
+            monitoring_inbox.mark_gap(value, 4)
+            monitoring_inbox.record_due(
+                value, value["inbox"], datetime.now(timezone.utc)
+            )
+            value["inbox"]["state"] = "stopped"
+            observation.admit(value, new_work=False)
+        self.assertEqual(len(value["events"]), 7)
+
+    def test_retired_cursor_migration_preserves_newer_position(self):
+        value = state()
+        cursor = value["cursors"].pop()
+        cursor["native_position"] = {"terminal_id": "old", "state_change_seq": 4}
+        cursor["native_completion"] = {"terminal_id": "old", "state_change_seq": 3}
+        value["retired"] = {
+            "past": {"target": value["targets"].pop(), "context": cursor}
+        }
+        latest = {"terminal_id": "newer", "state_change_seq": 9}
+        observation.save_source_position(value, BINDING, native_position=latest)
+        observation.normalize_source_positions(value)
+        self.assertEqual(set(cursor) & {"native_position", "native_completion"}, set())
+        self.assertEqual(
+            observation.source_position(value, BINDING)["native_position"], latest
+        )
+        self.assertEqual(
+            observation.source_position(value, BINDING)["native_completion"][
+                "state_change_seq"
+            ],
+            3,
+        )
+
     def test_deadline_and_gap_are_once_per_epoch_across_resume(self):
         value = state()
         record = holder(deadline_at="2020-01-01T00:00:00Z")
@@ -364,6 +412,7 @@ class HerdrSubscriptionTests(unittest.IsolatedAsyncioTestCase):
             is_ready.set()
 
         inbox.transition_ready = AsyncMock(side_effect=ready)
+        inbox.record_failure = AsyncMock()
         server = Mock(wait_closed=AsyncMock())
         with (
             patch.object(asyncio, "start_unix_server", return_value=server),
@@ -376,7 +425,7 @@ class HerdrSubscriptionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(task.done())
             self.assertEqual(phases, ["verify", "subscribe", "baseline", "ready"])
             ready.assert_called_once_with(1, b"ready\n")
-            inbox.stopping.set()
+            inbox.request_stop()
             await task
         inbox.sample.assert_awaited_once_with(0, initializing=True)
 
@@ -561,6 +610,88 @@ class ReviewRecoveryTests(unittest.TestCase):
 
 
 class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(
+        hasattr(select, "kqueue"), "requires Darwin vnode notifications"
+    )
+    async def test_exact_journal_write_rechecks_without_a_timer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "journal"
+            path.write_text("")
+            grant = {
+                "registration": {
+                    "id": "lease",
+                    "native_journal": journal_record(path, "uuid", directory),
+                }
+            }
+            value = state() | {"inbox": holder(wake=grant)}
+            with patch.object(
+                async_monitoring, "snapshot", return_value=(value, "token")
+            ):
+                inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+                inbox.watch_native_turns()
+                try:
+                    self.assertFalse(inbox.rescan.is_set())
+                    path.write_text("native turn ended\n")
+                    await asyncio.wait_for(inbox.rescan.wait(), 1)
+                    self.assertTrue(inbox.recheck)
+                finally:
+                    for watcher in inbox.journal_watches.values():
+                        watcher.close()
+
+    async def test_reconnect_without_fresh_position_does_not_reuse_old_position(self):
+        value = state() | {"inbox": holder(state="starting", recovery_from=3)}
+        observation.save_source_position(
+            value,
+            BINDING,
+            native_position={"terminal_id": "old", "state_change_seq": 4},
+        )
+        monitoring_inbox.mark_gap(value, 3)
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+
+        async def modify(update):
+            update(value, value["inbox"])
+
+        inbox.modify = modify
+        inbox.target_observation = AsyncMock(
+            return_value={"binding": BINDING, "state": "idle"}
+        )
+        await inbox.sample(0, initializing=True)
+        await inbox.transition_ready("control")
+        gap = value["events"][0]
+        self.assertEqual(gap["gap_start"]["position"]["state_change_seq"], 4)
+        self.assertIsNone(gap["gap_end"]["position"])
+
+    async def test_repeated_backward_position_creates_independent_gap(self):
+        value = state() | {"inbox": holder()}
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+
+        async def modify(update):
+            update(value, value["inbox"])
+
+        inbox.modify = modify
+        inbox.target_observation = AsyncMock(
+            side_effect=[
+                {
+                    "binding": BINDING,
+                    "state": "idle",
+                    "terminal_id": "original",
+                    "state_change_seq": seq,
+                }
+                for seq in (20, 10, 10, 20, 10)
+            ]
+        )
+        for _ in range(3):
+            await inbox.sample(0)
+        self.assertEqual(len(value["events"]), 1)
+        value["events"][0]["handling"] = "resolved"
+        for _ in range(2):
+            await inbox.sample(0)
+        self.assertEqual(
+            [row["handling"] for row in value["events"]], ["resolved", "pending"]
+        )
+
     async def test_same_state_positions_are_saved_without_manufacturing_results(self):
         value = state() | {"inbox": holder()}
         with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):

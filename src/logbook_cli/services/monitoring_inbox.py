@@ -7,12 +7,13 @@ import signal
 import tempfile
 import threading
 import time
-from contextlib import nullcontext, suppress
+from contextlib import ExitStack, nullcontext, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
 from logbook_cli import observation, records, unified, wait_state
 from logbook_cli.adapters import herdr, herdr_events
+from logbook_cli.adapters.monitoring_wake import watch_journal
 from logbook_cli.bootstrap import cli_identity
 from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError
 from logbook_cli.services import (
@@ -311,6 +312,9 @@ class Inbox:
         self.faulted = threading.Event()
         self.admission = threading.Lock()
         self.rescan = asyncio.Event()
+        self.recheck = False
+        self.start_positions = {}
+        self.journal_watches = {}
         self.stop_connections = []
         self.failure = "listener_setup_failed"
 
@@ -396,6 +400,7 @@ class Inbox:
     async def sample(self, index, *, initializing=False):
         binding = self.targets[index]["binding"]
         observed = await self.target_observation(index)
+        position = wait_state.native_position(observed)
 
         def update(value, holder):
             if holder["state"] not in {"starting" if initializing else "ready"}:
@@ -418,7 +423,6 @@ class Inbox:
                 "observed": True,
                 "armed": state == "working",
             }
-            position = wait_state.native_position(observed)
             if position is not None:
                 previous = observation.source_position(value, binding).get(
                     "native_position"
@@ -430,9 +434,12 @@ class Inbox:
                     append(
                         value,
                         index,
-                        f"native-position-gap:{holder['generation']}",
+                        f"native-position-gap:{holder['generation']}:{cursor['sequence'] + 1}",
                         "observation_gap",
                         source="herdr_subscription",
+                    )
+                    value["events"][-1].update(
+                        position_before=previous, position_after=position
                     )
                     updated["sequence"] = value["cursors"][index]["sequence"]
                 observation.save_source_position(
@@ -447,6 +454,10 @@ class Inbox:
         await self.modify(update)
         if observed["binding"] != binding:
             raise LbError("Observed target identity changed", EXIT_REFUSED)
+        if initializing and position is not None:
+            self.start_positions.setdefault(
+                unified.digest(binding), {"at": now(), "position": position}
+            )
 
     async def transition_ready(self, endpoint):
         def update(value, holder):
@@ -460,12 +471,10 @@ class Inbox:
                         fact.get("event_id") == f"herdr-gap:{interrupted}"
                         and "gap_end" not in row
                     ):
-                        row["gap_end"] = {
-                            "at": now(),
-                            "position": observation.source_position(
-                                value, fact["binding"]
-                            ).get("native_position"),
-                        }
+                        row["gap_end"] = self.start_positions.get(
+                            unified.digest(fact["binding"]),
+                            {"at": now(), "position": None},
+                        )
             record_due(value, holder, datetime.now(timezone.utc))
             holder.update(
                 state="ready",
@@ -493,16 +502,17 @@ class Inbox:
             holder = async_monitoring.owned(current, self.generation)
             if request == b"stop\n" and holder["state"] == "stopping":
                 self.stop_connections.append(writer)
-                self.stopping.set()
+                self.request_stop()
                 stop = True
             elif holder["state"] == "ready" and (
-                request in {b"status\n", b"rescan\n"}
+                request in {b"status\n", b"rescan\n", b"resume\n"}
                 or request.startswith(b"receipt ")
                 and any(
                     event["id"].encode() == request[8:-1] for event in current["events"]
                 )
             ):
                 if request != b"status\n":
+                    self.recheck = True
                     self.rescan.set()
                 writer.write(b"ok\n")
                 await writer.drain()
@@ -511,6 +521,14 @@ class Inbox:
         finally:
             if not stop:
                 writer.close()
+
+    def revoke(self):
+        with self.admission:
+            self.faulted.set()
+
+    def request_stop(self):
+        self.revoke()
+        self.stopping.set()
 
     async def pump(self, reader):
         try:
@@ -526,7 +544,7 @@ class Inbox:
         except Exception:
             # Detection is synchronous with the failing read, before the
             # supervisor schedules any durable failure or cleanup.
-            self.faulted.set()
+            self.revoke()
             raise
 
     async def deliver(self):
@@ -535,6 +553,8 @@ class Inbox:
         while True:
             await self.rescan.wait()
             self.rescan.clear()
+            recheck, self.recheck = self.recheck, False
+            self.watch_native_turns()
 
             def refresh(value, run):
                 holder = async_monitoring.owned(value, self.generation)
@@ -554,6 +574,7 @@ class Inbox:
                     self.doc,
                     self.generation,
                     fence=(self.admission, self.faulted),
+                    recheck=recheck,
                 )
             )
             try:
@@ -568,6 +589,42 @@ class Inbox:
                 # The intent, if committed, remains fenced as unknown.
                 # A later event or explicit recovery may recheck pending work.
                 continue
+
+    def watch_native_turns(self):
+        value, _ = async_monitoring.snapshot(self.doc)
+        grant = async_monitoring.owned(value, self.generation).get("wake", {})
+        leases = (
+            [grant["registration"]]
+            if grant.get("registration")
+            else grant.get("candidates", ())
+        )
+        records = {
+            lease["id"]: lease["native_journal"]
+            for lease in leases
+            if lease.get("native_journal")
+        }
+        for key in self.journal_watches.keys() - records.keys():
+            self.journal_watches.pop(key).close()
+        loop = asyncio.get_running_loop()
+        for key in records.keys() - self.journal_watches.keys():
+            with ExitStack() as watcher:
+                try:
+                    queue = watcher.enter_context(watch_journal(records[key]))
+                    loop.add_reader(queue.fileno(), self.native_turn_hint, queue)
+                except (AttributeError, OSError, LbError):
+                    continue
+                watcher.callback(loop.remove_reader, queue.fileno())
+                self.journal_watches[key] = watcher.pop_all()
+
+    def native_turn_hint(self, queue):
+        try:
+            changed = queue.control(None, 1, 0)
+        except OSError:
+            asyncio.get_running_loop().remove_reader(queue.fileno())
+            changed = True
+        if changed:
+            self.recheck = True
+            self.rescan.set()
 
     async def run(self, endpoint):
         server = await asyncio.start_unix_server(self.handle, path=endpoint, limit=256)
@@ -622,23 +679,18 @@ class Inbox:
                         done, _ = await asyncio.wait(
                             tasks, return_when=asyncio.FIRST_COMPLETED
                         )
-                    if not self.stopping.is_set():
+                    if self.stopping.is_set():
+                        await self.record_failure("listener_interrupted")
+                    else:
                         if pump in done:
                             pump.result()
                         if delivery in done:
                             self.failure = "receipt_recovery_failed"
                             delivery.result()
                 except Exception as error:
-                    self.faulted.set()
+                    self.revoke()
                     reason = getattr(error, "reason", self.failure)
-
-                    def fence(value, holder):
-                        if holder["state"] == "ready":
-                            mark_gap(value, self.generation)
-                            holder.update(state="failed", reason=reason, endpoint=None)
-
-                    with self.admission:
-                        await self.modify(fence, enforce_scope=False)
+                    await self.record_failure(reason)
                     raise
                 finally:
                     for task in (pump, stop):
@@ -650,6 +702,17 @@ class Inbox:
             # On Python 3.13 wait_closed also waits for accepted clients.
             # The stop client must remain connected until the lock is released.
             server.close()
+            for watcher in self.journal_watches.values():
+                watcher.close()
+
+    async def record_failure(self, reason):
+        def fence(value, holder):
+            if holder["state"] == "ready":
+                mark_gap(value, self.generation)
+                record_due(value, holder, datetime.now(timezone.utc))
+                holder.update(state="failed", reason=reason, endpoint=None)
+
+        await self.modify(fence, enforce_scope=False)
 
     async def end(self, *, failure):
         def finish(value, holder):
@@ -665,15 +728,17 @@ class Inbox:
             else:
                 if holder["established"] and holder["state"] != "failed":
                     mark_gap(value, self.generation)
-                holder.update(state="failed", reason=failure, endpoint=None)
+                    record_due(value, holder, datetime.now(timezone.utc))
+                if holder["state"] != "failed":
+                    holder.update(state="failed", reason=failure, endpoint=None)
 
         # Only record the end of our own generation if authority changed.
         await self.modify(finish, enforce_scope=False)
 
     async def serve(self):
         loop = asyncio.get_running_loop()
-        loop.add_signal_handler(signal.SIGTERM, self.stopping.set)
-        loop.add_signal_handler(signal.SIGINT, self.stopping.set)
+        loop.add_signal_handler(signal.SIGTERM, self.request_stop)
+        loop.add_signal_handler(signal.SIGINT, self.request_stop)
         failure = "listener_interrupted"
         try:
             from logbook_cli.services import monitoring_wake

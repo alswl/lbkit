@@ -60,6 +60,10 @@ def configured_executable(root=None):
     return configured if configured is not None else "orca"
 
 
+class CommandNotStarted(LbError):
+    """The pinned local CLI could not be executed."""
+
+
 def request(executable, *arguments):
     try:
         response = subprocess.run(
@@ -76,6 +80,8 @@ def request(executable, *arguments):
             and isinstance(result, dict)
         ):
             return runtime_id, result
+    except (FileNotFoundError, PermissionError) as exc:
+        raise CommandNotStarted("Orca CLI could not be executed", EXIT_REFUSED) from exc
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         pass
     raise LbError("Orca CLI metadata unavailable", EXIT_REFUSED)
@@ -343,6 +349,10 @@ def sender_title(notice):
     return "lb-monitoring-" + notice
 
 
+class SenderNotStarted(LbError):
+    """The local terminal-create CLI never started."""
+
+
 def notification(executable, binding, notice, directory, record_sender, *, resume=False, monitoring_body=None, before_create=None):
     """Use a dedicated Orca shell and retain its original send receipt."""
     selector = notification_selector(executable, binding)
@@ -354,14 +364,17 @@ def notification(executable, binding, notice, directory, record_sender, *, resum
     if before_create is not None:
         before_create()
     title = ("--title", sender_title(notice)) if monitoring_body is not None else ()
-    runtime, result = request(
-        executable, "terminal", "create", "--worktree", selector, *title, "--command",
-        notification_command(
-            executable, binding["runtime_locator"]["recipient"]["address"],
-            notice, output, sender, resume=resume, guard=(target, selector, directory / "origin"),
-            monitoring_body=monitoring_body,
-        ),
-    )
+    try:
+        runtime, result = request(
+            executable, "terminal", "create", "--worktree", selector, *title, "--command",
+            notification_command(
+                executable, binding["runtime_locator"]["recipient"]["address"],
+                notice, output, sender, resume=resume, guard=(target, selector, directory / "origin"),
+                monitoring_body=monitoring_body,
+            ),
+        )
+    except CommandNotStarted as exc:
+        raise SenderNotStarted("Orca sender create was not invoked", EXIT_REFUSED) from exc
     terminal = result.get("terminal")
     handle = terminal.get("handle") if isinstance(terminal, dict) else None
     if (
@@ -534,13 +547,7 @@ def transcript_snapshot(result, session_id):
     ):
         raise LbError("Orca transcript window is invalid or from another session", EXIT_REFUSED)
     entries = rows(result, "entries")
-    if len(entries) > 100 or any(
-        not isinstance(entry.get("kind"), str)
-        or not isinstance(entry.get("role"), str)
-        or not isinstance(entry.get("text"), str)
-        or ("tools" in entry and not isinstance(entry["tools"], list))
-        for entry in entries
-    ):
+    if len(entries) > 100 or any(not transcript_entry(entry) for entry in entries):
         raise LbError("Orca transcript entries cannot be authenticated", EXIT_REFUSED)
     if result["limited"] and not entries:
         raise LbError("Orca transcript window is empty and limited", EXIT_REFUSED)
@@ -550,7 +557,26 @@ def transcript_snapshot(result, session_id):
     }
 
 
+def transcript_entry(entry):
+    if entry.get("kind") == "tool" and "role" not in entry:
+        return (
+            isinstance(entry.get("name"), str)
+            and isinstance(entry.get("state"), str)
+            and "text" not in entry
+        )
+    return (
+        isinstance(entry.get("kind"), str)
+        and isinstance(entry.get("role"), str)
+        and isinstance(entry.get("text"), str)
+        and ("tools" not in entry or isinstance(entry["tools"], list))
+    )
+
+
 def native_agent(binding, executable):
+    return native_place(binding, executable)["agent"]
+
+
+def native_place(binding, executable):
     session = binding["session_id"]
     locator = binding["runtime_locator"]
     runtime, shown = request(executable, "agent", "show", session)
@@ -566,4 +592,4 @@ def native_agent(binding, executable):
         or not places[0]["agent"].strip()
     ):
         raise LbError("Orca native agent is unavailable for process selection", EXIT_REFUSED)
-    return places[0]["agent"]
+    return places[0]

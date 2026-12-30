@@ -86,7 +86,12 @@ unnamed server. machine=`local` does not mean server=`local`; do not guess serve
 scope or substitute a pane/Agent ID. Use the same observed scope for execution
 binding and monitoring.
 
-A durable inbox and every native wake route require explicit opt-in. Use the
+A durable inbox and every native wake route require explicit opt-in. Begin a
+monitoring explanation with the observed inbox and channel status. If explaining
+the lifecycle of an already enabled inbox, give the first-enable command as
+setup only, then show the applicable recovery and stop commands. An Orca
+structured chat ID identifies the original conversation. A terminal handle
+identifies a shell or mail sender and cannot substitute for that chat. Use the
 [Herdr waiting procedure](references/herdr.md#wait-and-continue) to distinguish
 inbox readiness from native channel eligibility. On a refused, busy, unsafe
 or ambiguous route, report the exact reason and keep the original coordinator,
@@ -237,8 +242,11 @@ an executor returned or the user asked for status.
    without resend. Separately authorized external UI handling uses prepare before
    the action and caller-evidence reconcile afterward. Follow the exact commands
    in [Herdr collaboration](references/herdr.md). Receipt, handling and business
-   completion remain separate. For missing input, inspect authorized sources first,
-   then ask the responsible person the smallest concrete missing decision.
+   completion remain separate. Open the exact attention target and read its
+   request. For input missing from authorized sources that the current user can
+   supply, ask the user directly for the exact item, pointer or decision. Keep
+   the affected work open and preserve other workers' pending work. Route the
+   question elsewhere only when the saved authority requires a different respondent.
 7. Handle each worker return in this order.
    1. Receive and correlate the return with its dispatch receipt. Keep the result
       pending review. Receipt of a return does not accept the result.

@@ -59,7 +59,7 @@ def preparation_prefix(snapshot):
     # The current tool turn can append to its own rows after this command returns.
     # Keep the last published user boundary, not the in-flight assistant tail.
     boundaries = [
-        i + 1 for i, entry in enumerate(snapshot["entries"]) if entry["role"] == "user"
+        i + 1 for i, entry in enumerate(snapshot["entries"]) if entry.get("role") == "user"
     ]
     if not boundaries:
         raise LbError("Orca working transcript has no stable user boundary", EXIT_REFUSED)
@@ -131,14 +131,14 @@ def require_reply(snapshot, baseline, session_id, expected):
         raise LbError("Orca assistant transcript evidence is unavailable", EXIT_REFUSED)
     entries = snapshot["entries"]
     offset = continuation_offset(snapshot, baseline)
-    matches = [index for index, entry in enumerate(entries) if entry["text"] == expected]
+    matches = [index for index, entry in enumerate(entries) if entry.get("text") == expected]
     if len(matches) != 1 or matches[0] < offset:
         raise LbError("Orca challenge response is missing, ambiguous or replayed", EXIT_REFUSED)
     position = matches[0]
     match = entries[position]
     if snapshot["state"] != "done" and not (
         snapshot["state"] == "working"
-        and any(entry["role"] == "user" for entry in entries[position + 1:])
+        and any(entry.get("role") == "user" for entry in entries[position + 1:])
     ):
         raise LbError("Orca assistant transcript evidence is unavailable", EXIT_REFUSED)
     if (
