@@ -65,6 +65,10 @@ def validate(value):
         value.get("answers"), list
     ):
         raise ValueError("invalid event/answer collections")
+    if "inbox" in value:
+        from logbook_cli.services.async_monitoring import validate_record
+
+        validate_record(value["inbox"])
 
 
 def decode_for_migration(data):
@@ -231,6 +235,8 @@ def _configure(doc, targets, contexts, expected, dry_run):
     value, current, before = _snapshot(doc)
     if expected != current:
         raise LbError("version_conflict: reread observation context", EXIT_REFUSED)
+    if value and value.get("inbox", {}).get("state", "stopped") != "stopped":
+        raise LbError("stop the asynchronous inbox before configuring targets", EXIT_REFUSED)
     path = scope(doc)
     value = value or {
         "format": "lb-observation",
@@ -377,7 +383,7 @@ def _evidence_bounds(value):
             _evidence_bounds(item)
 
 
-def _publish(doc, data, before, *, create=False):
+def _publish(doc, data, before, *, create=False, guard=None):
     from logbook_cli.services.workflow_pairs import guard_structural_write
 
     guard_structural_write(doc.root, doc.path)
@@ -386,6 +392,8 @@ def _publish(doc, data, before, *, create=False):
 
         with unified.writer(doc.root, doc.path):
             target, value = unified.locate(doc.root, doc.path, required=True)
+            if guard is not None:
+                guard(value)
             current = (
                 None if value["monitoring"] is None else encode(value["monitoring"])
             )
@@ -446,12 +454,12 @@ def listener_lock(doc, *, create=False):
                 raise LbError(
                     "listener_busy: observation already has a listener", EXIT_REFUSED
                 ) from exc
-            yield
+            yield fd
         finally:
             os.close(fd)
 
 
-def _change(doc, expected, mutate, *, new_work=False, dry_run=False):
+def _change(doc, expected, mutate, *, new_work=False, dry_run=False, guard=None):
     """Apply an owned delta to fresh protected state; never save a stale snapshot."""
     with writer(doc):
         value, token, before = _snapshot(doc)
@@ -468,7 +476,7 @@ def _change(doc, expected, mutate, *, new_work=False, dry_run=False):
             return value, token
         admit(value, new_work=new_work)
         if not dry_run and data != before:
-            _publish(doc, data, before)
+            _publish(doc, data, before, guard=guard)
         return value, token if dry_run else version_token(scope(doc), data)
 
 

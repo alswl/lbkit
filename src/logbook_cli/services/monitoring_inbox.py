@@ -1,0 +1,526 @@
+"""Detached Herdr listener and an identity-bound durable receipt producer."""
+
+import asyncio
+import fcntl
+import os
+import signal
+import tempfile
+import time
+from contextlib import suppress
+from datetime import datetime, timezone
+from pathlib import Path
+
+from logbook_cli import observation, records, unified, wait_state
+from logbook_cli.adapters import herdr, herdr_events
+from logbook_cli.bootstrap import cli_identity
+from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError
+from logbook_cli.services import (
+    agent_observation,
+    agent_wait,
+    async_monitoring,
+    captain_handoff,
+)
+from logbook_cli.services.common import load
+from logbook_cli.services.orca_ownership import active_binding
+from logbook_cli.services.task_coordination import native_binding
+
+RECEIPT_KINDS = {
+    "completed": "settled",
+    "blocked": "blocked",
+    "needs_input": "needs_input",
+}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def append(value, index, key, kind, *, occurred_at=None, **facts):
+    """Stable source keys survive retries, same-state updates and listener restarts."""
+    cursor = value["cursors"][index]
+    binding = cursor["binding"]
+    event = {
+        "event_id": key,
+        "binding": binding,
+        "kind": kind,
+        "state": cursor["state"],
+        "correlation": "lost" if kind == "observation_gap" else "observed",
+        "observed_at": now(),
+        **facts,
+    }
+    if occurred_at is not None:
+        event["occurred_at"] = occurred_at
+    # Keep deduplication independent of the current cursor state and receipt time.
+    existing = next(
+        (
+            saved
+            for saved in value["events"]
+            if saved["observation"].get("binding") == binding
+            and saved["observation"].get("event_id") == key
+        ),
+        None,
+    )
+    if existing is not None:
+        for field in ("kind", "occurred_at", *facts):
+            if existing["observation"].get(field) != event.get(field):
+                raise LbError("conflicting observation event replay", EXIT_REFUSED)
+        return existing["id"], False
+    saved = observation.record_sample(
+        value, index, cursor | {"sequence": cursor["sequence"] + 1}, [event]
+    )
+    return saved[0]["id"], True
+
+
+def mark_gap(value, generation):
+    for index in range(len(value["targets"])):
+        append(
+            value,
+            index,
+            f"herdr-gap:{generation}",
+            "observation_gap",
+            source="herdr_subscription",
+        )
+
+
+def record_due(value, holder, instant):
+    deadline_at = holder["deadline_at"]
+    if deadline_at is not None and async_monitoring.date(deadline_at) <= instant:
+        for index in range(len(value["targets"])):
+            append(
+                value,
+                index,
+                f"deadline:{holder['epoch']}",
+                "deadline",
+                occurred_at=deadline_at,
+                source="inbox_deadline",
+            )
+
+
+def receipt_fields(payload):
+    required = {"operation_id", "receipt_id", "kind", "occurred_at"}
+    if not isinstance(payload, dict) or not isinstance(payload.get("kind"), str):
+        raise LbError("invalid monitoring receipt", EXIT_USAGE)
+    if payload["kind"] == "needs_input":
+        required |= {"question_id", "revision"}
+    if set(payload) != required or payload["kind"] not in RECEIPT_KINDS:
+        raise LbError("invalid monitoring receipt fields", EXIT_USAGE)
+    if any(
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 256
+        or any(ord(char) < 32 for char in value)
+        for value in payload.values()
+    ):
+        raise LbError(
+            "receipt fields must be nonempty bounded single lines", EXIT_USAGE
+        )
+    records.observed(payload["occurred_at"])
+    key = unified.digest(
+        {
+            "operation_id": payload["operation_id"],
+            **(
+                {name: payload[name] for name in ("question_id", "revision")}
+                if payload["kind"] == "needs_input"
+                else {"receipt_id": payload["receipt_id"]}
+            ),
+        }
+    )
+    return "receipt:" + key
+
+
+def producer_binding(value):
+    caller = captain_handoff.caller()
+    pane, identity = captain_handoff.live_agent(
+        caller["server"], os.environ["HERDR_PANE_ID"]
+    )
+    if caller["session_id"] != identity["session_id"]:
+        raise LbError("producer native session changed", EXIT_REFUSED)
+    observed = {
+        "machine": "local",
+        "server": caller["server"],
+        **{key: pane.get(key) for key in ("workspace_id", "tab_id", "pane_id")},
+        **{key: identity[key] for key in ("agent_id", "session_id")},
+    }
+    matches = [
+        i
+        for i, item in enumerate(value.get("targets", []))
+        if item["binding"] == observed
+    ]
+    if len(matches) != 1:
+        raise LbError("receipt caller is not the enrolled target", EXIT_REFUSED)
+    return matches[0], observed, caller["socket"]
+
+
+def require_operation(run, binding, operation_id):
+    execution = run["execution"]
+    dispatch = execution.get("monitoring_dispatches", {}).get(
+        unified.digest(binding), {}
+    )
+    operation = execution["operations"].get(operation_id, {})
+    request = operation.get("request", {})
+    task = execution["tasks"].get(request.get("task_id"), {})
+    assigned = active_binding(execution, request.get("task_id"))
+    if (
+        dispatch.get("operation_id") != operation_id
+        or operation.get("provenance") != "adapter"
+        or operation.get("outcome") != "submitted"
+        or operation.get("herdr_pickup", {}).get("revoked") is not None
+        or assigned is None
+        or request.get("binding_id") != assigned["id"]
+        or request.get("binding_digest") != unified.digest(assigned)
+        or assigned.get("assignment_revision") != task.get("assignment_revision")
+        or assigned.get("subject") != task.get("assignee")
+        or native_binding(assigned) != binding
+        or request.get("delivery") == "herdr_claim"
+        and not operation.get("herdr_pickup", {}).get("started")
+    ):
+        raise LbError(
+            "receipt requires this target's submitted original operation", EXIT_REFUSED
+        )
+
+
+def receipt(root, log, input_file, token, generation):
+    doc = load(root, log, load_dependencies=False)
+    value, current = async_monitoring.snapshot(doc)
+    if current != token:
+        raise LbError("version_conflict: reread monitoring context", EXIT_REFUSED)
+    holder = async_monitoring.owned(value, generation)
+    if holder["build"] != cli_identity().implementation:
+        raise LbError("receipt producer build differs from the inbox", EXIT_REFUSED)
+    payload = agent_observation._input(doc, input_file)
+    key = receipt_fields(payload)
+    index, binding, server_socket = producer_binding(value)
+    if server_socket != holder["owner"]["socket"]:
+        raise LbError("receipt producer Herdr server changed", EXIT_REFUSED)
+
+    def guard(run):
+        async_monitoring.require_scope(run, holder["scope"])
+        require_operation(run, binding, payload["operation_id"])
+
+    guard(async_monitoring.run_scope(doc))
+
+    result = {}
+
+    def commit(current):
+        owner = async_monitoring.owned(current, generation)
+        if (
+            owner["state"] not in {"ready", "failed"}
+            or not owner["established"]
+            or owner["revision"] != current["revision"]
+        ):
+            raise LbError("inbox is not accepting receipts", EXIT_REFUSED)
+        if current["targets"][index]["binding"] != binding:
+            raise LbError("receipt target changed", EXIT_REFUSED)
+        kind = RECEIPT_KINDS[payload["kind"]]
+        facts = {"operation_id": payload["operation_id"], "source": "bound_receipt"}
+        if kind == "needs_input":
+            facts.update(
+                reported_question={
+                    "id": payload["question_id"],
+                    "revision": payload["revision"],
+                },
+                capability_gap=wait_state.QUESTION_GAP,
+            )
+        else:
+            facts["receipt_id"] = payload["receipt_id"]
+        event_id, added = append(
+            current, index, key, kind, occurred_at=payload["occurred_at"], **facts
+        )
+        result.update(event_id=event_id, replay=not added)
+
+    value, version = observation._change(doc, token, commit, guard=guard)
+    # This wake is only a hint to a local listener. If absent or lost, the
+    # committed Event is already visible through monitoring context.
+    return result | {
+        "version_token": version,
+        "listener_notified": not result["replay"]
+        and async_monitoring.control(
+            value["inbox"], b"receipt " + result["event_id"].encode(), timeout=0.5
+        ),
+    }
+
+
+class Inbox:
+    def __init__(self, doc, generation, lock_fd):
+        self.doc = doc
+        self.generation = generation
+        self.lock_fd = lock_fd
+        value, _ = async_monitoring.snapshot(doc)
+        self.holder = async_monitoring.owned(value, generation)
+        if self.holder["revision"] != value["revision"]:
+            raise LbError("monitoring target revision changed", EXIT_REFUSED)
+        self.targets = value["targets"]
+        self.panes = {
+            item["binding"]["pane_id"]: index for index, item in enumerate(self.targets)
+        }
+        self.panes.setdefault(self.holder["owner"]["pane_id"], None)
+        self.stopping = asyncio.Event()
+        self.stop_connections = []
+
+    async def modify(self, update, *, enforce_scope=True):
+        def mutate(value):
+            holder = async_monitoring.owned(value, self.generation)
+            if value["targets"] != self.targets:
+                raise LbError("monitoring target set changed", EXIT_REFUSED)
+            update(value, holder)
+
+        def guard(run):
+            async_monitoring.require_scope(run, self.holder["scope"])
+
+        return await agent_wait.commit_with_retry(
+            lambda: observation._change(
+                self.doc, None, mutate, guard=guard if enforce_scope else None
+            ),
+            time.monotonic() + 2,
+            agent_wait.Interruption(),
+            "inbox event or lifecycle change was not saved",
+        )
+
+    async def probe(self, *args):
+        return await herdr.invoke_bounded(
+            "local",
+            *args,
+            server=self.holder["owner"]["server"],
+            deadline=time.monotonic() + 4,
+            output_limit=256 * 1024,
+        )
+
+    async def native(self, pane_id):
+        pane, agent = await asyncio.gather(
+            self.probe("pane", "get", pane_id),
+            self.probe("agent", "get", pane_id),
+        )
+        return pane["result"]["pane"], agent["result"]["agent"]
+
+    async def validate_owner(self):
+        async_monitoring.require_scope(
+            async_monitoring.run_scope(self.doc), self.holder["scope"]
+        )
+        owner = self.holder["owner"]
+        current = (await self.probe("status", "--json"))["server"]
+        if (
+            current.get("running") is not True
+            or current.get("compatible") is not True
+            or (current.get("session") or "default") != owner["server"]
+            or str(Path(current["socket"]).resolve()) != owner["socket"]
+        ):
+            raise LbError("Herdr server changed", EXIT_REFUSED)
+        pane, agent = await self.native(owner["pane_id"])
+        session, gap = herdr.session_identity(pane, agent)
+        if any(
+            pane.get(key) != owner[key] for key in ("workspace_id", "tab_id", "pane_id")
+        ) or any(
+            (
+                gap,
+                session != owner["session_id"],
+                agent.get("agent") != owner["runtime"],
+            )
+        ):
+            raise LbError("Original coordinator is no longer bound", EXIT_REFUSED)
+
+    async def sample(self, index, *, initializing=False):
+        binding = self.targets[index]["binding"]
+        pane, agent = await self.native(binding["pane_id"])
+        observed = herdr.binding_observation(binding, pane, agent)
+
+        def update(value, holder):
+            if holder["state"] not in {"starting" if initializing else "ready"}:
+                return
+            cursor = value["cursors"][index]
+            if cursor.get("reported") in {"identity_changed", "exited"}:
+                return
+            if observed["binding"] != binding:
+                key = wait_state.event_id(
+                    binding, cursor["sequence"] + 1, "identity_changed"
+                )
+                append(
+                    value, index, key, "identity_changed", source="herdr_subscription"
+                )
+                value["cursors"][index].update(reported="identity_changed", armed=False)
+                return
+            state = wait_state.normalized(observed["state"])
+            observation.record_sample(
+                value,
+                index,
+                cursor
+                | {"state": state, "observed": True, "armed": state == "working"},
+                [],
+            )
+
+        await self.modify(update)
+        if observed["binding"] != binding:
+            raise LbError("Observed target identity changed", EXIT_REFUSED)
+
+    async def transition_ready(self, endpoint):
+        def update(value, holder):
+            if holder["state"] != "starting":
+                raise LbError("Listener startup cancelled", EXIT_REFUSED)
+            interrupted = holder["recovery_from"]
+            if interrupted is not None:
+                mark_gap(value, interrupted)
+            record_due(value, holder, datetime.now(timezone.utc))
+            holder.update(
+                state="ready",
+                reason="listener_ready",
+                endpoint=str(endpoint),
+                established=True,
+            )
+
+        await self.modify(update)
+
+    async def deadline(self):
+        def update(value, holder):
+            if holder["state"] == "ready":
+                record_due(value, holder, async_monitoring.date(holder["deadline_at"]))
+
+        await self.modify(update)
+
+    async def handle(self, reader, writer):
+        stop = False
+        try:
+            request = await asyncio.wait_for(reader.readline(), 1)
+            if not request:
+                return
+            current, _ = async_monitoring.snapshot(self.doc)
+            holder = async_monitoring.owned(current, self.generation)
+            if request == b"stop\n" and holder["state"] == "stopping":
+                self.stop_connections.append(writer)
+                self.stopping.set()
+                stop = True
+            elif holder["state"] == "ready" and (
+                request == b"status\n"
+                or request.startswith(b"receipt ")
+                and any(
+                    event["id"].encode() == request[8:-1] for event in current["events"]
+                )
+            ):
+                writer.write(b"ok\n")
+                await writer.drain()
+        except (OSError, TimeoutError, ValueError, LbError):
+            pass
+        finally:
+            if not stop:
+                writer.close()
+
+    async def pump(self, reader):
+        while True:
+            pane = herdr_events.pane_hint(await herdr_events.frame(reader), self.panes)
+            await self.validate_owner()
+            if (index := self.panes[pane]) is not None:
+                await self.sample(index)
+
+    async def run(self, endpoint):
+        server = await asyncio.start_unix_server(self.handle, path=endpoint, limit=256)
+        try:
+            await self.validate_owner()
+            async with herdr_events.subscribe(
+                self.holder["owner"]["socket"], self.panes
+            ) as (reader, buffered):
+                for start in range(0, len(self.targets), 8):
+                    async with asyncio.TaskGroup() as group:
+                        for index in range(start, min(start + 8, len(self.targets))):
+                            group.create_task(self.sample(index, initializing=True))
+                for pane in dict.fromkeys(buffered):
+                    if (index := self.panes[pane]) is not None:
+                        await self.sample(index, initializing=True)
+                if self.stopping.is_set():
+                    return
+                await self.transition_ready(endpoint)
+                os.write(1, b"ready\n")
+                with open(os.devnull, "wb") as sink:
+                    os.dup2(sink.fileno(), 1)
+
+                pump = asyncio.create_task(self.pump(reader))
+                stop = asyncio.create_task(self.stopping.wait())
+                try:
+                    deadline_at = self.holder["deadline_at"]
+                    timeout = (
+                        None
+                        if deadline_at is None
+                        else max(
+                            0,
+                            (
+                                async_monitoring.date(deadline_at)
+                                - datetime.now(timezone.utc)
+                            ).total_seconds(),
+                        )
+                    )
+                    tasks = {pump, stop}
+                    done, _ = await asyncio.wait(
+                        tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if not done:
+                        await self.deadline()
+                        done, _ = await asyncio.wait(
+                            tasks, return_when=asyncio.FIRST_COMPLETED
+                        )
+                    if pump in done and not self.stopping.is_set():
+                        pump.result()
+                finally:
+                    for task in (pump, stop):
+                        task.cancel()
+                    await asyncio.gather(pump, stop, return_exceptions=True)
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def end(self, *, failure):
+        def finish(value, holder):
+            if holder["state"] == "stopping":
+                holder.update(state="stopped", reason="cancelled", endpoint=None)
+            else:
+                mark_gap(value, self.generation)
+                holder.update(state="failed", reason=failure, endpoint=None)
+
+        # Only record the end of our own generation if authority changed.
+        await self.modify(finish, enforce_scope=False)
+
+    async def serve(self):
+        loop = asyncio.get_running_loop()
+        loop.add_signal_handler(signal.SIGTERM, self.stopping.set)
+        loop.add_signal_handler(signal.SIGINT, self.stopping.set)
+        failure = "listener_interrupted"
+        try:
+            with tempfile.TemporaryDirectory(prefix="lb-inbox-") as directory:
+                await self.run(Path(directory) / "control")
+        except (
+            OSError,
+            TimeoutError,
+            KeyError,
+            TypeError,
+            ValueError,
+            LbError,
+            ExceptionGroup,
+        ):
+            failure = "subscription_lost"
+        ended = False
+        try:
+            await self.end(failure=failure)
+            ended = True
+        finally:
+            os.close(self.lock_fd)
+            for connection in self.stop_connections:
+                if ended:
+                    connection.write(b"ok\n")
+                    with suppress(OSError, TimeoutError):
+                        await asyncio.wait_for(connection.drain(), 1)
+                connection.close()
+
+
+def main(root, log, generation, lock_fd):
+    generation, lock_fd = int(generation), int(lock_fd)
+    doc = load(root, log, load_dependencies=False)
+    # This is the same open lock inherited from the authorized launch, not a
+    # PID or a caller-supplied claim to a listener.
+    actual = os.fstat(lock_fd)
+    expected = observation.scope(doc).with_suffix(".listener").lstat()
+    if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
+        raise LbError("inbox listener lock identity mismatch", EXIT_REFUSED)
+    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    inbox = Inbox(doc, generation, lock_fd)
+    if (
+        inbox.holder["state"] != "starting"
+        or inbox.holder["build"] != cli_identity().implementation
+    ):
+        raise LbError("inbox launch state or build changed", EXIT_REFUSED)
+    asyncio.run(inbox.serve())

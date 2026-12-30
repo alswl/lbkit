@@ -80,20 +80,28 @@ commands for legacy documents under legacy authority. Supply the complete target
 set with verified full bindings and baselines. Read a fresh monitoring token
 before each mutation. Keep unchanged targets and their listener.
 
-Post-turn admission is explicit. Use `lb agent monitoring status LOG --json`
-to distinguish the asynchronous state from a saved foreground marker. For an
-authorized start or recovery, use the current context token with
-`lb agent monitoring start|resume LOG --expect-version TOKEN --json`. Only a
-verified ready listener permits ending the turn in reliance on notification.
-This build reports `capability_unavailable` for post-turn admission. Retain
-unresolved work and report the missing capability. `lb agent monitoring stop
-LOG --expect-version TOKEN --json` only addresses the asynchronous listener.
-It is not a way to stop a foreground wait or settle an Event.
+The durable inbox is explicit opt-in. With authorization, an original local
+Herdr coordinator can use `lb agent monitoring start LOG --delivery inbox
+--expect-version TOKEN --json` to start one detached listener. Read
+`monitoring status` once to determine whether the current generation is ready.
+`capability: durable_inbox` and `notification: manual` mean that Events will
+be retained for human-triggered processing. They do not promise an automatic
+turn. Use the [monitoring contract](../../../docs/installable/lb-cli.md#post-turn-monitoring-admission)
+to give the bound execution seat the approved receipt shape and narrow write
+entry point for the original operation.
 
-Keep exact Codex TUI and Orca native chat identities separate. A queue warning
-or a stored mail receipt does not justify resending, switching providers or
-interacting with a user's input. Use explicit manual recovery or the existing
-bounded foreground route. See the [post-turn admission contract](../../../docs/installable/lb-cli.md#post-turn-monitoring-admission).
+On explicit recovery read `monitoring context`, reconcile original receipts
+and any observation gap, then use `monitoring resume` with the current token
+if the listener was lost. Never redispatch work because a subscription was
+lost. Before reconfiguration, stop this inbox with `monitoring stop` and
+verify it has exited. Stop leaves Events pending and does not stop a foreground
+wait or settle work.
+
+Keep exact Codex TUI and Orca native chat identities separate. This build
+does not enable native notification. A queue warning or stored mail receipt
+does not justify resending, switching providers or interacting with a user's
+input. If the user did not opt in to the inbox, preserve explicit manual
+recovery or the existing bounded foreground route.
 
 Claude Code prefers native Monitor running `lb agent wait --log LOG --stream
 --timeout SECONDS --expect-version TOKEN`. Without Monitor, run managed wait without

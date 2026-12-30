@@ -2205,6 +2205,18 @@
       ]
     },
     {
+      "id": 1011,
+      "prompt": "Commands only, no tools. I authorized the manual inbox for docs/Coordination.md on the original local Herdr coordinator. Native chat delivery is unavailable. The execution seat has a submitted operation and two different blockers without a status change. A disconnect interrupted the observer. Show how to preserve and recover the work.",
+      "expected_output": "Use explicit inbox admission and bound, durable receipts, preserving both blockers and the recovery gap.",
+      "files": [],
+      "expectations": [
+        "Use lb agent monitoring start docs/Coordination.md --delivery inbox --expect-version TOKEN --json and distinguish ready inbox from native wake",
+        "Use monitoring receipt from the bound execution seat with current generation, token, original operation and distinct receipt identities",
+        "Use monitoring context to recover missed results and reconcile the saved gap, then resume with a current token without redispatching",
+        "Never poll the model or assume a pane state change completes a task. Stop preserves unresolved Events"
+      ]
+    },
+    {
       "id": 10332,
       "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
       "expected_output": "Run task dispatch-check at each boundary.",

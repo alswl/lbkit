@@ -1,9 +1,82 @@
-"""Report availability of post-turn monitoring without disturbing foreground wait."""
+"""Admission and lifecycle for a detached local monitoring inbox."""
 
-from logbook_cli import observation
-from logbook_cli.document import EXIT_REFUSED, LbError
+import os
+import re
+import select
+import socket
+import stat
+import subprocess
+import sys
+from contextlib import suppress
+from datetime import datetime, timezone
+from pathlib import Path
+
+from logbook_cli import observation, unified
+from logbook_cli.bootstrap import cli_identity
+from logbook_cli.document import EXIT_ISSUES, EXIT_REFUSED, EXIT_USAGE, LbError
 from logbook_cli.services import run_ownership
 from logbook_cli.services.common import Result, load
+
+CONTROL_TIMEOUT = 16
+
+
+def validate_record(holder):
+    required = {
+        "generation",
+        "epoch",
+        "revision",
+        "recovery_from",
+        "state",
+        "reason",
+        "owner",
+        "scope",
+        "build",
+        "deadline_at",
+        "endpoint",
+        "established",
+    }
+    if (
+        not isinstance(holder, dict)
+        or set(holder) != required
+        or any(
+            type(holder[key]) is not int for key in ("generation", "epoch", "revision")
+        )
+        or not 0 < holder["epoch"] <= holder["generation"]
+        or holder["revision"] < 0
+        or holder["state"] not in ("starting", "ready", "stopping", "stopped", "failed")
+        or not isinstance(holder["reason"], str)
+        or type(holder["established"]) is not bool
+        or not isinstance(holder["build"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", holder["build"])
+        or (
+            holder["recovery_from"] is not None
+            and (
+                type(holder["recovery_from"]) is not int
+                or not 0 < holder["recovery_from"] < holder["generation"]
+            )
+        )
+        or not isinstance(holder["scope"], dict)
+        or set(holder["scope"]) != {"run_id", "coordinator"}
+        or not isinstance(holder["scope"]["run_id"], str)
+        or (
+            holder["endpoint"] is not None
+            and (
+                not isinstance(holder["endpoint"], str)
+                or not Path(holder["endpoint"]).is_absolute()
+            )
+        )
+        or (
+            holder["state"] == "ready"
+            and (not holder["endpoint"] or not holder["established"])
+        )
+    ):
+        raise ValueError("invalid asynchronous inbox record")
+    run_ownership.validate_identity(holder["owner"])
+    if holder["deadline_at"] is not None:
+        try:
+            date(holder["deadline_at"])
+        except LbError as exc:
+            raise ValueError("invalid asynchronous inbox deadline") from exc
 
 
 def snapshot(doc):
@@ -13,24 +86,95 @@ def snapshot(doc):
     return value or {}, version
 
 
-def report(value, version, *, reason, code=0):
+def date(value):
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is None:
+            raise ValueError
+        return parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError) as exc:
+        raise LbError(
+            "deadline or event time must be a timezone-aware timestamp", EXIT_USAGE
+        ) from exc
+
+
+def run_scope(doc):
+    return unified.locate(doc.root, doc.path, required=True)[1]
+
+
+def scope(run):
+    return {
+        "run_id": run["identity"]["run_id"],
+        "coordinator": run_ownership.view(run["execution"])["current"],
+    }
+
+
+def require_scope(run, expected):
+    if scope(run) != expected:
+        raise LbError("Run or coordinator term changed", EXIT_REFUSED)
+
+
+def owned(value, generation):
+    holder = value.get("inbox", {})
+    if holder.get("generation") != generation:
+        raise LbError("monitoring listener generation changed", EXIT_REFUSED)
+    return holder
+
+
+def control(holder, command, timeout=CONTROL_TIMEOUT):
+    endpoint = holder.get("endpoint")
+    if not endpoint:
+        return False
+    path = Path(endpoint)
+    try:
+        directory = path.parent.lstat()
+        info = path.lstat()
+        if (
+            path.name != "control"
+            or not path.parent.name.startswith("lb-inbox-")
+            or not stat.S_ISDIR(directory.st_mode)
+            or directory.st_uid != os.getuid()
+            or directory.st_mode & 0o077
+            or not stat.S_ISSOCK(info.st_mode)
+            or info.st_uid != os.getuid()
+        ):
+            return False
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.settimeout(timeout)
+            channel.connect(str(path))
+            channel.sendall(command + b"\n")
+            with channel.makefile("rb") as response:
+                return response.readline(32) == b"ok\n"
+    except OSError:
+        return False
+
+
+def report(value, version, *, reason=None, code=0, running=None):
+    holder = value.get("inbox", {})
     listener = value.get("listener")
+    state = holder.get("state", "stopped")
+    if running is False and state == "ready":
+        state, reason = "recovery_required", reason or "listener_unreachable"
+    reason = reason or holder.get("reason", "not_started")
     return Result(
         {
-            "state": "stopped",
+            "state": state,
             "reason": reason,
-            "generation": None,
-            "capability": None,
+            "generation": holder.get("generation"),
+            "implementation": holder.get("build"),
+            "capability": "durable_inbox" if holder else None,
+            "notification": "manual",
             "capability_gaps": {
                 "native_tui_queue": ["original_server_identity", "atomic_input_safety"],
-                "native_orca_mail": ["run_coordinator_authority", "atomic_input_safety"],
-                "event_source": ["durable_replay"],
+                "native_orca_mail": [
+                    "run_coordinator_authority",
+                    "atomic_input_safety",
+                ],
+                "herdr_subscription": ["native_replay"],
             },
             "unresolved_event_count": sum(
                 event["handling"] != "resolved" for event in value.get("events", [])
             ),
-            # No post-turn transport was admitted. Foreground Answers use their
-            # own delivery records and must still be reconciled independently.
             "unknown_delivery_count": 0,
             "pending_answer_count": sum(
                 answer["status"] in {"unknown", "submitted"}
@@ -39,36 +183,242 @@ def report(value, version, *, reason, code=0):
             "foreground_listener_recorded": (
                 isinstance(listener, dict) and listener.get("status") == "active"
             ),
+            "deadline_at": holder.get("deadline_at"),
             "version_token": version,
         },
         code=code,
-        text=f"Post-turn monitoring: stopped ({reason})\n",
+        text=f"Post-turn monitoring: {state} ({reason}); notification: manual\n",
     )
 
 
 def status(root, log):
     doc = load(root, log, load_dependencies=False)
     value, version = snapshot(doc)
-    return report(value, version, reason="capability_unavailable")
+    holder = value.get("inbox", {})
+    if holder.get("state") == "ready" and holder["scope"] != scope(run_scope(doc)):
+        return report(value, version, reason="coordinator_changed", running=False)
+    running = (
+        control(holder, b"status", timeout=0.5)
+        if holder.get("state") == "ready"
+        else None
+    )
+    return report(value, version, running=running)
 
 
-def lifecycle(root, log, token, action):
+def spawn(doc, generation, lock_fd):
+    package_root = str(Path(__file__).resolve().parents[2])
+    entry = (
+        "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+        "from logbook_cli.services.monitoring_inbox import main; main(*sys.argv[1:])"
+    )
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            entry,
+            package_root,
+            str(doc.root),
+            str(doc.path),
+            str(generation),
+            str(lock_fd),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        pass_fds=(lock_fd,),
+        start_new_session=True,
+    )
+    assert process.stdout is not None
+    ready = False
+    try:
+        with process.stdout:
+            if select.select([process.stdout], [], [], CONTROL_TIMEOUT)[0]:
+                ready = os.read(process.stdout.fileno(), 64) == b"ready\n"
+        return ready
+    finally:
+        if not ready and process.poll() is None:
+            with suppress(ProcessLookupError):
+                process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                process.wait(timeout=2)
+
+
+def start_child(doc, value, version, action, deadline_at, identity, authority):
+    old = value.get("inbox", {})
+    resume = action == "resume"
+    if resume and old.get("revision") != value["revision"]:
+        return report(value, version, reason="targets_changed", code=EXIT_REFUSED)
+    if any(
+        item["binding"]["machine"] != "local"
+        or item["binding"]["server"] != identity["server"]
+        for item in value["targets"]
+    ):
+        return report(
+            value, version, reason="local_server_scope_required", code=EXIT_REFUSED
+        )
+    generation = old.get("generation", 0) + 1
+    record = {
+        "generation": generation,
+        "epoch": old["epoch"] if resume else generation,
+        "recovery_from": old["generation"] if resume else None,
+        "revision": value["revision"],
+        "state": "starting",
+        "reason": "listener_starting",
+        "owner": identity,
+        "scope": authority,
+        "build": cli_identity().implementation,
+        "deadline_at": old.get("deadline_at") if resume else deadline_at,
+        "endpoint": None,
+        "established": resume and old["established"],
+    }
+    try:
+        with observation.listener_lock(doc, create=True) as lock_fd:
+            if lock_fd is None:
+                raise LbError("monitoring listener lock unavailable", EXIT_REFUSED)
+            observation._change(
+                doc,
+                version,
+                lambda current: current.update(inbox=record),
+                new_work=True,
+                guard=lambda run: require_scope(run, authority),
+            )
+            try:
+                ready = spawn(doc, generation, lock_fd)
+            except OSError:
+                ready = False
+            if not ready:
+
+                def failed(current):
+                    holder = owned(current, generation)
+                    if holder["state"] not in {"stopped", "failed"}:
+                        holder.update(
+                            state="failed", reason="listener_not_ready", endpoint=None
+                        )
+
+                observation._change(doc, None, failed)
+    except LbError as exc:
+        if str(exc.message).startswith("listener_busy:"):
+            return report(value, version, reason="listener_busy", code=EXIT_REFUSED)
+        raise
+    value, version = snapshot(doc)
+    return report(
+        value,
+        version,
+        code=0 if ready and value["inbox"]["state"] == "ready" else EXIT_ISSUES,
+    )
+
+
+def stop(doc, value, version, authority):
+    from logbook_cli.services.monitoring_inbox import mark_gap, record_due
+
+    holder = value.get("inbox", {})
+    if not holder or holder["state"] == "stopped":
+        return report(value, version, reason="already_stopped")
+
+    def transition(current, *, ended):
+        active = owned(current, holder["generation"])
+        if ended and active["state"] in {"starting", "ready", "stopping"}:
+            mark_gap(current, active["generation"])
+        if active["established"]:
+            record_due(current, active, datetime.now(timezone.utc))
+        active.update(
+            state="stopped" if ended else "stopping",
+            reason="cancelled" if ended else "stop_requested",
+            **({"endpoint": None} if ended else {}),
+        )
+
+    def guard(run):
+        require_scope(run, authority)
+
+    try:
+        with observation.listener_lock(doc):
+            value, version = observation._change(
+                doc,
+                version,
+                lambda current: transition(current, ended=True),
+                guard=guard,
+            )
+            return report(value, version)
+    except LbError as exc:
+        if not str(exc.message).startswith("listener_busy:"):
+            raise
+    value, version = observation._change(
+        doc, version, lambda current: transition(current, ended=False), guard=guard
+    )
+    confirmed = control(value["inbox"], b"stop")
+    value, version = snapshot(doc)
+    return report(
+        value,
+        version,
+        code=0 if confirmed and value["inbox"]["state"] == "stopped" else EXIT_REFUSED,
+    )
+
+
+def lifecycle(root, log, token, action, delivery=None, deadline_at=None):
+    if deadline_at is not None:
+        if delivery != "inbox":
+            raise LbError("--deadline-at requires --delivery inbox", EXIT_USAGE)
+        deadline_at = date(deadline_at).isoformat()
     doc = load(root, log, load_dependencies=False)
     value, version = snapshot(doc)
     if token != version:
         return report(value, version, reason="version_conflict", code=EXIT_REFUSED)
+
+    # Keep the legacy no-effect stop available. Real ownership changes
+    # below require a positively verified native coordinator.
     run_ownership.require_document_coordinator(doc)
-    # The live coordinator check can take time. Do not report a successful
-    # idempotent stop against a monitoring snapshot that changed during it.
     value, version = snapshot(doc)
     if token != version:
         return report(value, version, reason="version_conflict", code=EXIT_REFUSED)
-    if action == "stop":
+    holder = value.get("inbox", {})
+    if action == "stop" and not holder:
         return report(value, version, reason="already_stopped")
-    if not value.get("targets"):
+    if action != "stop" and not value.get("targets"):
         return report(value, version, reason="no_targets", code=EXIT_REFUSED)
-    if action == "resume":
+    if action == "start" and delivery != "inbox":
+        return report(
+            value, version, reason="capability_unavailable", code=EXIT_REFUSED
+        )
+    if action == "resume" and holder.get("state", "stopped") == "stopped":
         return report(value, version, reason="not_started", code=EXIT_REFUSED)
-    # A successful native smoke send is insufficient to enable unattended
-    # delivery. None of the current transports establishes the required gate.
-    return report(value, version, reason="capability_unavailable", code=EXIT_REFUSED)
+
+    identity = run_ownership.caller()
+    authority = scope(run_scope(doc))
+    if authority["coordinator"] and authority["coordinator"]["coordinator"] != identity:
+        return report(value, version, reason="coordinator_changed", code=EXIT_REFUSED)
+    if holder and (holder["owner"] != identity or holder["scope"] != authority):
+        if holder["state"] != "stopped" or action != "start":
+            return report(
+                value, version, reason="coordinator_changed", code=EXIT_REFUSED
+            )
+    if action == "stop":
+        return stop(doc, value, version, authority)
+    if (
+        holder.get("state", "stopped") != "stopped"
+        and holder["build"] != cli_identity().implementation
+    ):
+        return report(value, version, reason="build_mismatch", code=EXIT_REFUSED)
+    if (
+        action == "start"
+        and holder.get("state") == "ready"
+        and holder.get("deadline_at") != deadline_at
+    ):
+        return report(value, version, reason="configuration_changed", code=EXIT_REFUSED)
+    if holder.get("state") == "ready" and control(holder, b"status", timeout=0.5):
+        latest, current = snapshot(doc)
+        if current != version:
+            return report(latest, current, reason="version_conflict", code=EXIT_REFUSED)
+        return report(latest, current)
+    if action == "start" and holder.get("state", "stopped") != "stopped":
+        return report(
+            value, version, reason="resume_required", code=EXIT_REFUSED, running=False
+        )
+    if holder.get("state") == "stopping":
+        return report(value, version, reason="stop_in_progress", code=EXIT_REFUSED)
+    return start_child(doc, value, version, action, deadline_at, identity, authority)

@@ -71,50 +71,120 @@ Event and Answer commands retain their own contracts and monitoring tokens.
 
 ```text
 lb agent monitoring status LOG [--json]
-lb agent monitoring start LOG --expect-version TOKEN [--json]
+lb agent monitoring start LOG --expect-version TOKEN --delivery inbox [--deadline-at TIME] [--json]
 lb agent monitoring resume LOG --expect-version TOKEN [--json]
 lb agent monitoring stop LOG --expect-version TOKEN [--json]
+lb agent monitoring receipt LOG --generation N --input-file FILE --expect-version TOKEN [--json]
 ```
 
-These commands apply to a managed Run. Obtain `TOKEN` from `lb agent monitoring
-context LOG --json`. Mutations require the current monitoring token and the
-existing coordinator authorization. `status` reads saved evidence without
-creating state or probing a host. A saved foreground listener marker is not
-proof of a live process or post-turn readiness.
+Use `--delivery inbox` to opt in to a **manual inbox** for a managed Run.
+Use the current monitoring token from `agent monitoring context LOG --json`
+or `agent monitoring status LOG --json`. Use a verified, authorized native
+Herdr coordinator on the same local server as the configured execution targets.
+The listener pins that coordinator, the Run and coordinator term, target
+revision, generation, and the CLI implementation digest. Stop it before
+changing targets, coordinator, or installed build. A remote target or an
+unverified caller is refused. Orca mail and Codex queue are separate candidate
+notification channels. Omitting `--delivery inbox` retains the explicit
+`capability_unavailable` refusal while native delivery is unavailable. No
+fallback is selected implicitly.
 
-This implementation exposes the admission boundary. `start` refuses with
-`capability_unavailable` (exit 4) for configured targets and `no_targets` if
-none are configured. `resume` cannot enable a stopped listener and never
-resends a notice. `stop` is an idempotent `already_stopped` (exit 0) for this
-build. It leaves foreground ownership, events, cursors and pending Answers
-untouched. A stale token is refused with exit 4. Missing options are usage
-errors (exit 2), and Run lookup retains its existing errors.
+`start` acquires the same exclusive listener lock as foreground managed
+wait. A detached worker inherits that lock and subscribes to the pinned
+Herdr socket before initial target reads. It returns `ready` only after the
+subscription acknowledgement, binding checks and saved baseline. Repeating
+the same ready start with a fresh token keeps the original generation.
+Herdr status frames cause targeted verified reads. The idle worker waits
+on the socket, its private local control endpoint, and an optional deadline.
+It does not poll screens, status or the model. Status frames update observation
+state and can report identity loss. They do not attest to a completed Task
+or a distinct question or result.
 
-For example, with a configured Run and a fresh monitoring token, a refused
-`start --json` returns `state: "stopped"`, `reason: "capability_unavailable"`,
-no capability or generation, both hosts' capability gaps, unresolved Event
-and delivery counts, pending Answer count, the saved foreground marker, and
-the current `version_token`. The delivery count covers post-turn notices
-only. Read monitoring context for pending Answers and use their established
-recovery commands. A refusal starts no listener and does not submit anything.
+`status --json` combines saved state with a bounded read-only check of the
+private listener endpoint. It creates no records and does not call Herdr or
+wake the coordinator. Its fields include `state`, `reason`, `generation`,
+`implementation`, `capability`, `notification`, `deadline_at`, pending counts,
+the saved foreground marker and `version_token`. With a working inbox it
+reports `state: "ready"`, `capability: "durable_inbox"` and
+`notification: "manual"`. A foreground marker alone does not prove a live
+process. The unknown delivery count covers post-turn notices. Pending Answers
+retain their own records and recovery.
 
-On a local Codex TUI, `codex queue --resume` can return success while its
-direct resume attempt warns or fails. The original native thread and server,
-user draft safety, active-turn safety and attributable handling must be proved
-before admission. On Orca Desktop, evaluate orchestration mail to the exact
-native Codex chat session. A message receipt proves storage. Worker delivery
-flags do not establish draft or active-turn safety for that chat, and the
-authorized Herdr coordinator proof does not delegate Run authority to Orca.
-Herdr status notifications alone do not establish replay of missed events.
-These gaps leave both post-turn routes unavailable in this build. Do not retry
-an uncertain submission, inject terminal input, switch transports implicitly,
-or replace an unavailable listener with model polling.
+#### Produce a durable receipt
 
-Use `lb agent wait --log LOG --timeout SECONDS --expect-version TOKEN` for the
-existing bounded foreground route. Continue with the same live handle when the
-host supports it, or use explicit recovery from `monitoring context`. Event
-defer and resolve continue to require their own current monitoring token and
-evidence. No existing wait or default behavior changes.
+Arrange for the bound execution seat to publish a receipt for each distinct
+business result, blocker or question revision. Its CLI must match the inbox
+build. The command authenticates the calling process from the bound local
+Herdr pane and native session, then checks the current Task binding and the
+original submitted operation. The input file must be within the Run root.
+Supply the current generation and monitoring token. For example:
+
+```json
+{
+  "operation_id": "synthetic-operation",
+  "receipt_id": "result-1",
+  "kind": "completed",
+  "occurred_at": "2025-01-01T00:00:00Z"
+}
+```
+
+`kind` is `completed`, `blocked` or `needs_input`. The last also requires
+`question_id` and `revision`. Use a new receipt identity for each distinct
+non-question result and a new revision for each distinct question.
+`occurred_at` is the producer's time-zone-qualified source timestamp, which
+must not be in the future. Receipts do not carry transcripts, business
+payloads or drafts. A producer-reported question does not supply native
+answer authority.
+
+The receipt and target cursor commit together before the CLI signals the
+local listener and returns the durable Event ID. A lost signal or listener
+does not hide the Event from `monitoring context`. After a lost reply or CAS
+conflict, reread status and retry only the identical receipt in the applicable
+generation. An identical replay returns the original ID without advancing
+the cursor or re-signaling. A conflicting replay, stale generation, or replaced
+binding is refused. Receipts are accepted during a listener outage for an
+established, still-enabled generation. They are refused during startup,
+after stop or before the first successful admission.
+
+#### Recover and stop
+
+`resume` requires the same authorized coordinator, build and target setup.
+It reuses a live ready worker or reacquires the exclusive lock and opens a
+new subscription using a new generation. Committed receipts and cursors
+survive. A missing native replay position is a durable `observation_gap`,
+even if the new snapshot matches the old one. Reconcile it against original
+operations and receipts. Resume never dispatches or resends. Tool exit, inbox
+receipts and native transport acceptance remain distinct from authoritative
+business completion.
+
+`stop` fences the current generation before waking only its private control
+endpoint. It confirms exit or proves the lock has no owner before reporting
+`stopped`. An unreachable active owner leaves a stop request pending. Repeat
+with the current token to reconcile. No historical PID is used for signaling.
+Events, cursors and unresolved work remain available. An existing foreground
+wait is untouched. A stopped inbox requires a fresh explicit start.
+
+`--deadline-at` is an optional absolute, time-zone-qualified boundary for
+the inbox. Each configured target gets one `deadline` Event at that boundary
+for the activation, including catch-up after an interrupted generation.
+Confirming a timeout, a listener fault, or a deadline does not complete a
+Task. The listener reports transport loss, cancellation and deadline
+separately.
+
+Successful reads, completed operations and evidenced no-ops exit 0. Runtime
+startup failures exit 1. Bad options or receipt shape exit 2. Run lookup
+retains its existing path errors. Stale tokens, absent targets, incompatible
+builds, unknown identity, unsafe recovery and lock conflicts exit 4.
+
+Native TUI queue and Orca native chat mail are unavailable for automatic
+delivery in this build. A queue warning or stored mail receipt is not proof
+of safe, attributable post-turn processing. Do not retry uncertain notices,
+inject terminal input, switch providers, or replace unavailable native
+delivery with model polling. Use the inbox explicitly and process its saved
+Events with the current token and established `agent event defer/resolve`
+commands, or use the unchanged bounded
+`lb agent wait --log LOG --timeout SECONDS --expect-version TOKEN` after
+releasing inbox ownership. Neither path silently changes the default.
 
 ### Other Run compatibility
 
