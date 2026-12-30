@@ -261,6 +261,8 @@ def sender_preflight(executable, binding, selector, origin_path, *, event_driven
         raise LbError("Orca sender terminal placement changed", EXIT_REFUSED)
     verify_selector(executable, binding, selector)
     inspect(binding, executable)
+    if event_driven and transcript(binding, executable)["state"] != "done":
+        raise LbError("Orca notification chat is busy or unverified", EXIT_REFUSED)
 
 
 def notification_command(executable, address, notice, output, sender, *, resume=False, guard=None, monitoring_body=None):
@@ -304,8 +306,6 @@ def notification_command(executable, address, notice, output, sender, *, resume=
             "sender_preflight(sys.argv[2],json.loads(sys.argv[3]),sys.argv[4],sys.argv[5],"
             f"event_driven={monitoring_body is not None})"
         )
-        if monitoring_body is not None:
-            entry += "; from logbook_cli.adapters.monitoring_wake import isolation; isolation()"
         checked = shlex.join([
             sys.executable, "-I", "-B", "-c", entry, str(source), executable,
             json.dumps(binding, separators=(",", ":")), selector, str(origin),

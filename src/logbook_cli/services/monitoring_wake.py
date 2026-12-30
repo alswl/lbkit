@@ -12,7 +12,7 @@ from uuid import uuid4
 from logbook_cli import observation, unified
 from logbook_cli.adapters import herdr, orca
 from logbook_cli.adapters import monitoring_wake as adapter
-from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError, safe_path
+from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError
 from logbook_cli.services import (
     agent_observation,
     async_monitoring,
@@ -20,12 +20,10 @@ from logbook_cli.services import (
     orca_claim,
     orca_peer,
     run_ownership,
-    task_authority,
 )
 from logbook_cli.services.common import load
 
 CHANNELS = ("tui-queue", "orca-mail", "orca-chat")
-NAMESPACE = "lbkit-monitoring-wake"
 
 
 def utc():
@@ -49,10 +47,8 @@ def register(root, log, input_file, token):
     value, current = async_monitoring.snapshot(doc)
     if current != token or not value:
         deny("configure targets and reread monitoring context")
-    if value.get("inbox", {}).get("state", "stopped") != "stopped" or any(
-        notice_open(event) for event in value["events"]
-    ):
-        deny("stop the inbox and reconcile original wake notices before registering")
+    if any(notice_open(event) for event in value["events"]):
+        deny("reconcile original wake notices before registering")
     payload = agent_observation._input(doc, input_file)
     if not isinstance(payload, dict):
         raise LbError("invalid native wake registration", EXIT_USAGE)
@@ -71,7 +67,6 @@ def register(root, log, input_file, token):
     expires = async_monitoring.date(payload["expires_at"])
     if not utc() < expires <= utc() + timedelta(hours=4):
         raise LbError("native wake lease must expire within four hours", EXIT_USAGE)
-    adapter.isolation()
     authority = async_monitoring.scope(async_monitoring.run_scope(doc))
     if not authority["coordinator"]:
         deny("native wake requires a signed Run coordinator term")
@@ -80,6 +75,8 @@ def register(root, log, input_file, token):
         deny("native wake recipient is on another machine")
     peer = adapter.anchor("codex")
     if channel == "tui-queue":
+        if value.get("inbox", {}).get("state", "stopped") != "stopped":
+            deny("register the native TUI before starting its inbox")
         identity = run_ownership.caller()
         if (
             identity != authority["coordinator"]["coordinator"]
@@ -108,8 +105,10 @@ def register(root, log, input_file, token):
             raise LbError("invalid Orca native descriptor", EXIT_USAGE) from exc
         if recipient["runtime_locator"]["recipient"]["kind"] != "chat":
             deny("Orca native wake requires a structured chat")
+        require_enrollment(value, channel, recipient, authority)
         orca_peer.require_anchor(peer, recipient)
         orca.inspect(recipient, exe["path"])
+        exclusive_orca(exe["path"], recipient)
         if orca.native_agent(recipient, exe["path"]) != "codex":
             deny("Orca registration requires a native Codex chat")
         transcript = orca.transcript(recipient, exe["path"])
@@ -133,25 +132,29 @@ def register(root, log, input_file, token):
     }
 
     def save(value):
-        if value.get("inbox", {}).get("state", "stopped") != "stopped" or any(
-            notice_open(event) for event in value["events"]
-        ):
-            deny("inbox or notice state changed")
-        value["wake_registration"] = registration
+        if any(notice_open(event) for event in value["events"]):
+            deny("original wake notice state changed")
+        if channel == "tui-queue":
+            if value.get("inbox", {}).get("state", "stopped") != "stopped":
+                deny("register the native TUI before starting its inbox")
+            value["wake_registration"] = registration
+        else:
+            enrollment = require_enrollment(value, channel, recipient, authority)
+            enrollment["registration"] = registration
 
-    # Same listener fence as start. Registration cannot race a different
-    # holder's detached worker or a foreground waiter.
-    with observation.listener_lock(doc):
-        _, version = observation._change(
-            doc,
-            token,
-            save,
-            guard=lambda run: async_monitoring.require_scope(run, authority),
-        )
+    def guard(run):
+        async_monitoring.require_scope(run, authority)
+
+    if channel == "tui-queue":
+        exclusive_tui(recipient["identity"], value["targets"])
+        with observation.listener_lock(doc):
+            _, version = observation._change(doc, token, save, guard=guard)
+    else:
+        current, version = observation._change(doc, token, save, guard=guard)
+        async_monitoring.control(current["inbox"], b"rescan", timeout=0.5)
     return {
         "lease_id": lease_id,
         "final_assistant_marker": marker(registration),
-        "signing_payload": signing_payload(registration).decode(),
         "version_token": version,
     }
 
@@ -160,14 +163,78 @@ def marker(registration):
     return "lb wake ready " + registration["id"]
 
 
-def signing_payload(registration):
-    return unified.encode(
-        {
-            "namespace": NAMESPACE,
-            "authorization": "dedicated background account; no draft, remote input or competing editor",
-            "registration": registration,
-        }
+def require_enrollment(value, channel, recipient, authority):
+    holder = value.get("inbox", {})
+    enrollment = holder.get("wake", {})
+    if (
+        holder.get("state") != "ready"
+        or holder.get("scope") != authority
+        or enrollment.get("channel") != channel
+        or enrollment.get("recipient") != recipient
+        or enrollment.get("registration") is not None
+    ):
+        deny("Orca chat requires its exact pre-armed coordinator enrollment")
+    return enrollment
+
+
+def workspace_lock(grant):
+    recipient = grant["recipient"]
+    if grant["channel"] == "tui-queue":
+        identity = recipient["identity"]
+        key = [
+            "herdr",
+            identity["machine_id"],
+            identity["socket"],
+            identity["workspace_id"],
+        ]
+    else:
+        locator = recipient["runtime_locator"]
+        key = [
+            "orca",
+            locator["environment"],
+            locator["runtime_id"],
+            locator["worktree_id"],
+        ]
+    return captain_handoff.lock(
+        captain_handoff.authority(create=True),
+        "monitoring-workspace-" + unified.digest(key),
     )
+
+
+def exclusive_tui(identity, targets):
+    snapshot = captain_handoff.snapshot(identity["server"])
+    workspace = identity["workspace_id"]
+    expected = {identity["pane_id"]} | {
+        item["binding"]["pane_id"]
+        for item in targets
+        if item["binding"]["workspace_id"] == workspace
+        and item["binding"]["server"] == identity["server"]
+        and item["binding"]["machine"] == "local"
+    }
+    panes = snapshot.get("panes")
+    if not isinstance(panes, list) or any(not isinstance(row, dict) for row in panes):
+        deny("TUI workspace inventory unavailable")
+    actual = [
+        row.get("pane_id") for row in panes if row.get("workspace_id") == workspace
+    ]
+    if set(actual) != expected or len(actual) != len(expected):
+        deny("TUI workspace contains unbound panes or is incomplete")
+
+
+def exclusive_orca(executable, recipient):
+    selector = orca.notification_selector(executable, recipient)
+    runtime, result = orca.request(executable, "agent", "list", "--worktree", selector)
+    agents = orca.rows(result, "agents")
+    expected = recipient["runtime_locator"]
+    if (
+        runtime != expected["runtime_id"]
+        or result.get("truncated") is not False
+        or len(agents) != 1
+        or agents[0].get("kind") != "chat"
+        or orca.identity(agents[0].get("orcaSessionId")) != recipient["session_id"]
+        or agents[0].get("worktreeId") != expected["worktree_id"]
+    ):
+        deny("Orca workspace must contain only the exact enrolled chat")
 
 
 def authenticate(registration, root, *, same_caller=False):
@@ -205,8 +272,7 @@ def authenticate(registration, root, *, same_caller=False):
     return path
 
 
-def ready(registration, doc, *, opening=False):
-    adapter.isolation()
+def ready(registration, doc, targets, *, opening=False):
     if async_monitoring.date(registration["expires_at"]) <= utc():
         deny("native wake authorization expired")
     path = authenticate(registration, doc.root)
@@ -218,19 +284,21 @@ def ready(registration, doc, *, opening=False):
         if active is not None or not last or not last["completed"]:
             deny("TUI is busy or its completed turn is unverified")
         identity = recipient["identity"]
+        exclusive_tui(identity, targets)
         native = herdr.invoke(
             "local",
             "agent",
             "get",
             identity["pane_id"],
             server=identity["server"],
-            explicit_default=True,
             process_timeout=4,
         )
-        if native.get("result", {}).get("agent", {}).get("agent_status") not in {
-            "idle",
-            "done",
-        }:
+        agent = native.get("result", {}).get("agent", {})
+        if (
+            agent.get("agent_status") not in {"idle", "done"}
+            or agent.get("launch_pending") is True
+            or agent.get("interactive_ready") is False
+        ):
             deny("TUI native idle state is unverified")
         if opening and (
             last["id"] != registration["baseline"]
@@ -238,6 +306,7 @@ def ready(registration, doc, *, opening=False):
         ):
             deny("original TUI registration turn did not complete with the marker")
         return path, None
+    exclusive_orca(path, recipient)
     snapshot = orca.transcript(recipient, path)
     if snapshot["state"] != "done":
         deny("Orca chat is busy or its completed turn is unverified")
@@ -251,58 +320,59 @@ def ready(registration, doc, *, opening=False):
     return path, orca_claim.prefix(snapshot)
 
 
-def authorize(doc, value, channel, signature):
-    registration = value.get("wake_registration")
-    if (
-        not registration
-        or registration["channel"] != channel
-        or not signature
-        or registration["revision"] != value["revision"]
-        or registration["build"] != async_monitoring.cli_identity().implementation
-        or registration["authority"]
-        != async_monitoring.scope(async_monitoring.run_scope(doc))
-    ):
-        deny("native delivery requires a fresh signed registration for this channel")
-    signers = signers_digest()
-    proof = task_authority.verify(
-        doc, signature, signing_payload(registration), namespace=NAMESPACE
-    )
-    ready(registration, doc, opening=True)
-    if signers_digest() != signers:
-        deny("native wake authority changed while verifying the authorization")
-    return {
-        "registration": registration,
-        "signature_sha256": proof,
-        "signers_sha256": signers,
-        "signature_file": safe_path(doc.root, signature)
-        .relative_to(doc.root)
-        .as_posix(),
-    }
-
-
-def signers_digest():
-    return hashlib.sha256(
-        captain_handoff.trusted_file(
-            captain_handoff.authority() / captain_handoff.SIGNERS
-        )
-    ).hexdigest()
+def authorize(doc, value, channel, recipient_file):
+    authority = async_monitoring.scope(async_monitoring.run_scope(doc))
+    if authority["coordinator"] is None:
+        deny("native wake requires the existing signed Run coordinator term")
+    if channel == "tui-queue":
+        registration = value.get("wake_registration")
+        if (
+            recipient_file is not None
+            or not registration
+            or registration["channel"] != channel
+            or registration["revision"] != value["revision"]
+            or registration["build"] != async_monitoring.cli_identity().implementation
+            or registration["authority"] != authority
+            or async_monitoring.date(registration["expires_at"]) <= utc()
+        ):
+            deny("native queue requires current registration from the original TUI")
+        recipient = registration["recipient"]
+        authenticate(registration, doc.root, same_caller=True)
+        exclusive_tui(recipient["identity"], value["targets"])
+        return {
+            "channel": channel,
+            "recipient": recipient,
+            "registration": registration,
+        }
+    if recipient_file is None:
+        deny("Orca native delivery requires the approved native recipient descriptor")
+    recipient = agent_observation._input(doc, recipient_file)
+    try:
+        orca.validate_binding(recipient)
+        if recipient["runtime_locator"]["recipient"]["kind"] != "chat":
+            deny("Orca enrollment requires an exact structured chat")
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise LbError("invalid Orca native recipient descriptor", EXIT_USAGE) from exc
+    exe = orca.configured_executable(doc.root)
+    orca.inspect(recipient, exe)
+    if orca.native_agent(recipient, exe) != "codex":
+        deny("Orca enrollment requires a native Codex chat")
+    exclusive_orca(exe, recipient)
+    return {"channel": channel, "recipient": recipient, "registration": None}
 
 
 def verify_grant(doc, holder):
     grant = holder["wake"]
-    lease = grant["registration"]
+    lease = grant.get("registration")
     if (
-        lease["authority"] != holder["scope"]
+        not lease
+        or lease["authority"] != holder["scope"]
         or lease["build"] != holder["build"]
         or lease["revision"] != holder["revision"]
-        or grant["signers_sha256"] != signers_digest()
+        or lease["channel"] != grant["channel"]
+        or lease["recipient"] != grant["recipient"]
     ):
-        deny("native wake authority changed")
-    verified = task_authority.verify(
-        doc, grant["signature_file"], signing_payload(lease), namespace=NAMESPACE
-    )
-    if verified != grant["signature_sha256"]:
-        deny("native wake authorization signature changed")
+        deny("original native wake registration is missing or changed")
 
 
 def location(grant, event_id, notice_id):
@@ -383,9 +453,12 @@ def send(doc, generation):
         value
     ):
         return
-    lease = holder["wake"]["registration"]
+    lease = holder["wake"].get("registration")
 
     def guard(run):
+        if lease is None:
+            async_monitoring.require_scope(run, holder["scope"])
+            return
         async_monitoring.require_scope(run, lease["authority"])
 
     with run_ownership.transport_fence(doc):
@@ -402,7 +475,9 @@ def send(doc, generation):
             return
         try:
             verify_grant(doc, holder)
-            path, baseline = ready(lease, doc)
+            path, baseline = ready(
+                lease, doc, value["targets"], opening=not holder["wake"].get("verified")
+            )
         except (LbError, OSError, ValueError, KeyError) as error:
             reason = (
                 error.message
@@ -423,6 +498,7 @@ def send(doc, generation):
             result = propose(value, generation, baseline, permitted)
             if result:
                 value["inbox"].pop("wake_blocked", None)
+                value["inbox"]["wake"]["verified"] = True
                 planned.append(result)
 
         def admit(run):
@@ -447,16 +523,13 @@ def send(doc, generation):
             )
 
         try:
-            adapter.isolation()
-            if (
-                holder["wake"]["signers_sha256"] != signers_digest()
-                or async_monitoring.date(lease["expires_at"]) <= utc()
-            ):
+            if async_monitoring.date(lease["expires_at"]) <= utc():
                 deny("native wake authorization changed")
             latest, _ = async_monitoring.snapshot(doc)
             if async_monitoring.owned(latest, generation)["state"] != "ready":
                 deny("native wake listener stopped before submission")
-        except (OSError, LbError):
+            path, _ = ready(lease, doc, latest["targets"])
+        except (OSError, ValueError, KeyError, LbError):
             observation._change(doc, None, not_submitted, guard=guard)
             return
         try:

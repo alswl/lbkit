@@ -404,7 +404,7 @@ async def invoke_bounded(machine, *args, deadline, output_limit, server=None):
     if os.environ.get("HERDR_ENV") != "1" or deadline <= time.monotonic():
         raise LbError("managed caller and unexpired deadline required", EXIT_REFUSED)
     command = ["herdr"] + (["--machine", machine] if machine != "local" else [])
-    if machine == "local" and server is not None:
+    if machine == "local" and server not in (None, "default"):
         command += ["--session", server]
 
     async def finish_owned(task):

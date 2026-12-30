@@ -85,7 +85,7 @@ binding and monitoring.
 
 A durable inbox or a native wake channel is opt-in. Use the
 [Herdr waiting procedure](references/herdr.md#wait-and-continue) to confirm
-the exact coordinator, signed isolation grant and channel before relying
+the exact coordinator, dedicated workspace and enrolled channel before relying
 on post-turn delivery. Preserve Events and original attempts when native
 delivery cannot be verified.
 

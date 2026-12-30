@@ -115,9 +115,7 @@ route(
         help="Explicit delivery mode.",
     ),
     click.option("--deadline-at", help="Optional absolute deadline with time zone."),
-    click.option(
-        "--signature-file", help="Detached Admiral signature for native delivery."
-    ),
+    click.option("--recipient-file", help="Authorized local Orca chat descriptor."),
     action="start",
 )
 for action in ("resume", "stop"):

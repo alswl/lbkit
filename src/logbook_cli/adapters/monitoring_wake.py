@@ -8,7 +8,6 @@ import select
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -17,22 +16,6 @@ from uuid import UUID
 from logbook_cli.adapters import orca
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.services import captain_handoff, orca_peer
-
-
-def isolation():
-    # A signed lease also requires no remote or other input clients. The
-    # interactive console must belong to a different account at send time.
-    try:
-        console = Path("/dev/console").stat()
-    except OSError as exc:
-        raise LbError("local console ownership unavailable", EXIT_REFUSED) from exc
-    if (
-        sys.platform != "darwin"
-        or not stat.S_ISCHR(console.st_mode)
-        or os.getuid() == 0
-        or console.st_uid in {0, os.getuid()}
-    ):
-        raise LbError("dedicated background account required", EXIT_REFUSED)
 
 
 def executable(command):

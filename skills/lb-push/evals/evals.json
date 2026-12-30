@@ -2222,7 +2222,7 @@
       "expected_output": "Register in the original turn, verify the signed isolated lease, use the TUI queue route once and record real first-action evidence.",
       "files": [],
       "expectations": [
-        "Use wake-register in the original TUI, complete the marker turn, and start with --delivery tui-queue and the Admiral signature",
+        "Use wake-register in the original TUI, start with --delivery tui-queue under the existing signed Run term before completing the marker, and require no new signature",
         "Treat the warning and exit zero as an ambiguous queue submission without requeueing, terminal input or model retries",
         "Use wake-read and wake-action with current monitoring tokens and the same original notice, and distinguish read from first action",
         "Keep drafts and pending Events in place if the isolated account, original identity or native idle state cannot be proved"
@@ -2234,7 +2234,7 @@
       "expected_output": "Bind and authorize the original chat, use a separate explicit mail or direct route, and reconcile the original attempt without sending again.",
       "files": [],
       "expectations": [
-        "Use the exact registered Orca chat and worktree instance with the signed isolation grant and local Herdr listener",
+        "Pre-arm the exact Orca chat and worktree instance from the authorized local Herdr coordinator, and register from that chat without requesting a new signature",
         "Use question mail from a verified sender for orca-mail. Only choose orca-chat explicitly before a new operation, with agent send without --now and an attributable request ID",
         "Distinguish stored mail and native turn evidence from actual wake-read and wake-action in the original chat",
         "Retain and reconcile unknown delivery. Do not resend, use a terminal handle, or silently switch channels"

@@ -176,63 +176,83 @@ startup failures exit 1. Bad options or receipt shape exit 2. Run lookup
 retains its existing path errors. Stale tokens, absent targets, incompatible
 builds, unknown identity, unsafe recovery and lock conflicts exit 4.
 
-#### Native wake on an isolated local account
+Local Herdr 0.9.5's bundled protocol 22 schema describes
+`events.subscribe`, the matching request ID with
+`result.type: "subscription_started"`, and separate `event` and `data` frames.
+Identity admission occurs before the subscription. The baseline is sampled
+after its acknowledgement. `target_identity_unverified` and
+`coordinator_identity_unverified` differ from subscription rejection,
+acknowledgement timeout or mismatch, and loss of the acknowledged stream.
+A failed identity admission is not a live subscription test.
 
-The manual inbox remains a separate explicit mode. Native delivery is an
-explicit, time-limited grant for an isolated Darwin verification account.
-Use a dedicated background login account, a fresh coordinator session with
-no human draft, and no remote or competing input clients. At registration
-and delivery the kernel console must be owned by a different non-root
-account. The Admiral signs those isolation obligations, the Run term,
-registration, channel, installed build, workspace, original native
-identity and expiry. This is a controlled-use boundary. A normal interactive
-desktop, a shared session, or an unverified isolation claim cannot use it.
-Do not use this workflow on a user's ordinary working chat. Neither native
-path types in an editor, presses Enter, changes focus or interrupts a turn.
+#### Native wake in a dedicated local workspace
 
-First enroll the Run's Herdr coordinator through the existing signed
-ownership path and configure its execution targets on the same server.
-Prepare a private registration file in the Run root. For TUI the file is:
+Native delivery is explicit and uses the existing signed Run coordinator
+term and the Darwin native process anchor. An ordinary local login works.
+Use the installed Herdr server and the original native Codex binary or local
+Orca CLI. Dedicate the workspace and original
+session to the run and keep it free of human drafts, competing input and
+remote editors while native delivery is enabled. The runtime reserves the
+workspace for one native inbox and checks live topology, the exact native
+recipient and completed-turn evidence. Console or account ownership is not
+an input-safety signal. These APIs queue messages outside the composer.
+They never type in an editor, press Enter, change focus or steer a busy
+turn. Missing identity, unexpected workspace occupants or unknown/busy
+native state leaves work in the inbox. This contract provides no draft
+inspection capability for shared interactive sessions.
+
+First acquire the existing signed Run coordinator term and configure the
+Herdr targets. For **TUI**, prepare a private registration file under the
+Run root with the following keys:
 
 ```json
 {
   "channel": "tui-queue",
   "expires_at": "2026-01-01T01:00:00Z",
-  "basis": "Approved isolated account and single dedicated coordinator session"
+  "basis": "Dedicated workspace for the verified run, with no user input"
 }
 ```
 
-Use an actual future instant no more than four hours away. For Orca choose
-`orca-mail` or `orca-chat` and include the full `orca_binding` descriptor from
-`lb agent orca find --session-id ORCA_SESSION --worktree-id WORKTREE_ID
---working-directory WORKSPACE --json`. Use a local structured native Codex
-chat. A terminal or a dispatch address is refused. In the **original
-coordinator session** run:
+Set an actual future instant no more than four hours away. In the original
+native Codex TUI turn, run `wake-register`, use its fresh token to start the
+listener **in the same turn**, then end the turn with its exact returned
+`final_assistant_marker` as the final assistant reply.
 
 ```sh
 lb agent monitoring wake-register "$LOG" --input-file "$REGISTRATION" --expect-version "$TOKEN" --json
+lb agent monitoring start "$LOG" --delivery tui-queue --expect-version "$FRESH_TOKEN" --json
 ```
 
-Read the returned `signing_payload` without adding or removing bytes.
-The original session must end its registration turn with the exact
-`final_assistant_marker` as its assistant reply. The TUI path pins the kernel
-Codex ancestor and native binary, UUID, journal work directory and Herdr
-server. The Orca path requires the provider ancestor, original runtime and
-worktree instance, and a completed assistant marker beyond the verified
-transcript prefix. Configure the operator's existing Admiral signer as for
-other signed Run changes. The Admiral signs the exact returned payload with
-`ssh-keygen -Y sign -n lbkit-monitoring-wake -f SIGNING_KEY PAYLOAD_FILE`.
-From the authorized Herdr Run coordinator, after the original proof turn
-has ended, start the chosen channel with a fresh token:
+For **Orca**, obtain the exact chat descriptor with
+`lb agent orca find --session-id ORCA_SESSION --worktree-id WORKTREE_ID
+--working-directory WORKSPACE --json`. Save that complete descriptor as
+`RECIPIENT_FILE`. From the current authorized Herdr Run coordinator start
+the listener **before the Orca registration turn**, using either
+`orca-mail` or `orca-chat`.
 
 ```sh
-lb agent monitoring start "$LOG" --delivery "$CHANNEL" --signature-file "$SIGNATURE" --expect-version "$TOKEN" --json
+lb agent monitoring start "$LOG" --delivery "$ORCA_CHANNEL" --recipient-file "$RECIPIENT_FILE" --expect-version "$TOKEN" --json
 ```
 
-The detached observer stays Herdr-owned. The optional signed Orca
-registration delegates receipt and event handling to the exact original
-chat. It does not grant that chat the Herdr Run's execution or dispatch
-authority. There is no implicit route between the three native modes.
+In the exact enrolled native Codex chat, call the same `wake-register`
+command. Use a registration object with `channel` matching the armed mode,
+`expires_at`, `basis`, and `orca_binding` containing the complete recipient
+descriptor. Finish with the exact returned assistant marker. A terminal,
+another chat, a different workspace instance or an unarmed Run cannot
+register. The detached observer stays Herdr-owned. Enrollment authorizes
+only wake and attributed Event handling in the registered Orca chat. Run
+ownership claim and transfer keep their existing signature requirements.
+Routine start does not request a second signature.
+
+Listener `ready` means the subscription and durable inbox are ready. A
+pre-armed Orca inbox reports `awaiting_original_registration` until the chat
+registers. A registration remains gated until its exact completed assistant
+turn is verified by the worker. Neither host requires an activation command
+after the marker. For the first independent verification, trigger the
+bound worker receipt after the marker has completed. A receipt racing a busy
+or not-yet-verified Orca turn is durable and may require explicit recovery
+if no later Event arrives. TUI also consumes the owner's native state hint.
+Neither route loops host or model queries.
 
 - `tui-queue` calls the pinned native Codex binary with `queue --thread UUID
   --resume --message LOCATOR` in the registered local home and work directory.

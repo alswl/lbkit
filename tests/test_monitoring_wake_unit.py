@@ -112,24 +112,6 @@ class NativeTransportTests(unittest.TestCase):
         )
         self.assertEqual(receipt["outcome"], "success")
 
-    def test_console_account_and_not_ps_env_isolation_gate(self):
-        with (
-            patch.object(transport.sys, "platform", "darwin"),
-            patch.object(transport.os, "getuid", return_value=501),
-            patch.object(
-                transport.Path,
-                "stat",
-                return_value=SimpleNamespace(
-                    st_mode=0o20600,
-                    st_uid=501,
-                ),
-            ) as console,
-        ):
-            with self.assertRaisesRegex(LbError, "background account"):
-                transport.isolation()
-            console.return_value.st_uid = 502
-            transport.isolation()
-
     def test_journal_requires_native_typed_user_record_not_assistant_quote(self):
         session = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
         rows = [
@@ -215,10 +197,8 @@ class WakeJournalTests(unittest.TestCase):
                 wake.run_ownership, "transport_fence", return_value=nullcontext()
             ),
             patch.object(wake.observation, "_change", side_effect=commit),
-            patch.object(wake, "signers_digest", return_value="signers"),
             patch.object(wake, "verify_grant"),
             patch.object(wake, "ready", return_value=("codex", None)),
-            patch.object(wake.adapter, "isolation"),
             patch.object(
                 wake.adapter, "queue", side_effect=subprocess.TimeoutExpired("codex", 1)
             ) as queue,
@@ -229,7 +209,7 @@ class WakeJournalTests(unittest.TestCase):
             wake.send(object(), 13)
             queue.assert_called_once()
 
-    def test_unverified_draft_boundary_leaves_events_unoffered(self):
+    def test_unverified_workspace_boundary_leaves_events_unoffered(self):
         state = value()
         with (
             patch.object(wake.async_monitoring, "snapshot", return_value=(state, "v")),
@@ -243,17 +223,18 @@ class WakeJournalTests(unittest.TestCase):
                 "_change",
                 side_effect=lambda d, v, mutate, **kw: mutate(state),
             ),
-            patch.object(wake, "signers_digest", return_value="signers"),
             patch.object(wake, "verify_grant"),
             patch.object(
                 wake,
                 "ready",
-                side_effect=LbError("isolation not verified", EXIT_REFUSED),
+                side_effect=LbError("workspace ownership unverified", EXIT_REFUSED),
             ),
             patch.object(wake.adapter, "queue") as queue,
         ):
             wake.send(object(), 12)
-        self.assertEqual(state["inbox"]["wake_blocked"], "isolation not verified")
+        self.assertEqual(
+            state["inbox"]["wake_blocked"], "workspace ownership unverified"
+        )
         self.assertFalse(any("notification" in row for row in state["events"]))
         queue.assert_not_called()
 
@@ -304,3 +285,106 @@ class WakeJournalTests(unittest.TestCase):
         )
         self.assertEqual(first["history"][0]["wake_attempt"], notice)
         self.assertEqual(state["events"][1]["notification"]["state"], "read")
+
+
+class SameAccountAdmissionTests(unittest.TestCase):
+    def test_tui_can_arm_during_registered_original_turn_without_fresh_signature(self):
+        authority = {"run_id": "run", "coordinator": {"term": 5}}
+        proposal = LEASE | {
+            "revision": 7,
+            "authority": authority,
+            "build": "build",
+            "baseline": "open-turn",
+        }
+        doc = SimpleNamespace(root=Path("/example/run"))
+        with (
+            patch.object(wake.async_monitoring, "run_scope", return_value={}),
+            patch.object(wake.async_monitoring, "scope", return_value=authority),
+            patch.object(
+                wake.async_monitoring,
+                "cli_identity",
+                return_value=SimpleNamespace(implementation="build"),
+            ),
+            patch.object(wake, "authenticate") as auth,
+            patch.object(wake, "exclusive_tui"),
+            patch.object(wake, "ready") as completed_turn,
+        ):
+            grant = wake.authorize(
+                doc,
+                {"revision": 7, "targets": [], "wake_registration": proposal},
+                "tui-queue",
+                None,
+            )
+        self.assertEqual(grant["registration"], proposal)
+        auth.assert_called_once_with(proposal, doc.root, same_caller=True)
+        completed_turn.assert_not_called()
+
+    def test_same_account_uses_live_topology_not_console_owner(self):
+        tty = {"workspace_id": "w1", "pane_id": "w1:p1", "server": "default"}
+        worker = {
+            "binding": {
+                "workspace_id": "w1",
+                "pane_id": "w1:p2",
+                "server": "default",
+                "machine": "local",
+            }
+        }
+        panes = [
+            {"workspace_id": "w1", "pane_id": "w1:p1"},
+            {"workspace_id": "w1", "pane_id": "w1:p2"},
+            {"workspace_id": "w3", "pane_id": "w3:p9"},
+        ]
+        with (
+            patch.object(
+                wake.captain_handoff, "snapshot", return_value={"panes": panes}
+            ),
+        ):
+            wake.exclusive_tui(tty, [worker])
+            panes.append({"workspace_id": "w1", "pane_id": "w1:p3"})
+            with self.assertRaisesRegex(LbError, "unbound panes"):
+                wake.exclusive_tui(tty, [worker])
+
+    def test_orca_registration_cannot_replace_prearmed_chat_or_run_term(self):
+        grant = {
+            "channel": "orca-mail",
+            "recipient": {"session_id": "orca_session_id:bound"},
+        }
+        authority = {"run_id": "run", "coordinator": {"term": 2}}
+        current = {"inbox": {"state": "ready", "scope": authority, "wake": grant}}
+        self.assertIs(
+            wake.require_enrollment(
+                current, "orca-mail", grant["recipient"], authority
+            ),
+            grant,
+        )
+        with self.assertRaisesRegex(LbError, "exact pre-armed"):
+            wake.require_enrollment(
+                current, "orca-mail", {"session_id": "orca_session_id:other"}, authority
+            )
+        with self.assertRaisesRegex(LbError, "exact pre-armed"):
+            wake.require_enrollment(current, "orca-chat", grant["recipient"], authority)
+        with self.assertRaisesRegex(LbError, "exact pre-armed"):
+            wake.require_enrollment(
+                current,
+                "orca-mail",
+                grant["recipient"],
+                authority | {"coordinator": {"term": 3}},
+            )
+
+    def test_workspace_reservation_is_shared_across_native_channels(self):
+        recipient = {
+            "runtime_locator": {
+                "environment": "local",
+                "runtime_id": "runtime",
+                "worktree_id": "worktree",
+            }
+        }
+        with (
+            patch.object(
+                wake.captain_handoff, "authority", return_value=Path("/example/private")
+            ),
+            patch.object(wake.captain_handoff, "lock") as lock,
+        ):
+            wake.workspace_lock({"channel": "orca-mail", "recipient": recipient})
+            wake.workspace_lock({"channel": "orca-chat", "recipient": recipient})
+        self.assertEqual(lock.call_args_list[0], lock.call_args_list[1])

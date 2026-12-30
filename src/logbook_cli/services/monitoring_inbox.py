@@ -6,7 +6,7 @@ import os
 import signal
 import tempfile
 import time
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -257,6 +257,7 @@ class Inbox:
         self.stopping = asyncio.Event()
         self.rescan = asyncio.Event()
         self.stop_connections = []
+        self.failure = "listener_setup_failed"
 
     async def modify(self, update, *, enforce_scope=True):
         def mutate(value):
@@ -294,6 +295,7 @@ class Inbox:
         return pane["result"]["pane"], agent["result"]["agent"]
 
     async def validate_owner(self):
+        self.failure = "coordinator_identity_unverified"
         async_monitoring.require_scope(
             async_monitoring.run_scope(self.doc), self.holder["scope"]
         )
@@ -319,10 +321,26 @@ class Inbox:
         ):
             raise LbError("Original coordinator is no longer bound", EXIT_REFUSED)
 
-    async def sample(self, index, *, initializing=False):
+    async def target_observation(self, index):
+        self.failure = "target_identity_unverified"
         binding = self.targets[index]["binding"]
         pane, agent = await self.native(binding["pane_id"])
-        observed = herdr.binding_observation(binding, pane, agent)
+        return herdr.binding_observation(binding, pane, agent)
+
+    async def verify_target(self, index):
+        observed = await self.target_observation(index)
+        if observed["binding"] != self.targets[index]["binding"]:
+            raise LbError("Observed target identity changed", EXIT_REFUSED)
+
+    async def for_targets(self, operation):
+        for start in range(0, len(self.targets), 8):
+            async with asyncio.TaskGroup() as group:
+                for index in range(start, min(start + 8, len(self.targets))):
+                    group.create_task(operation(index))
+
+    async def sample(self, index, *, initializing=False):
+        binding = self.targets[index]["binding"]
+        observed = await self.target_observation(index)
 
         def update(value, holder):
             if holder["state"] not in {"starting" if initializing else "ready"}:
@@ -407,6 +425,7 @@ class Inbox:
 
     async def pump(self, reader):
         while True:
+            self.failure = "subscription_lost"
             pane = herdr_events.pane_hint(await herdr_events.frame(reader), self.panes)
             await self.validate_owner()
             if (index := self.panes[pane]) is not None:
@@ -443,18 +462,22 @@ class Inbox:
         server = await asyncio.start_unix_server(self.handle, path=endpoint, limit=256)
         try:
             await self.validate_owner()
+            # Verify admission without moving the cursor. Take the actual
+            # observation baseline only after the subscription acknowledges.
+            await self.for_targets(self.verify_target)
+            self.failure = "subscription_startup_failed"
             async with herdr_events.subscribe(
                 self.holder["owner"]["socket"], self.panes
             ) as (reader, buffered):
-                for start in range(0, len(self.targets), 8):
-                    async with asyncio.TaskGroup() as group:
-                        for index in range(start, min(start + 8, len(self.targets))):
-                            group.create_task(self.sample(index, initializing=True))
+                await self.for_targets(
+                    lambda index: self.sample(index, initializing=True)
+                )
                 for pane in dict.fromkeys(buffered):
                     if (index := self.panes[pane]) is not None:
                         await self.sample(index, initializing=True)
                 if self.stopping.is_set():
                     return
+                self.failure = "listener_ready_not_persisted"
                 await self.transition_ready(endpoint)
                 os.write(1, b"ready\n")
                 with open(os.devnull, "wb") as sink:
@@ -519,8 +542,16 @@ class Inbox:
         loop.add_signal_handler(signal.SIGINT, self.stopping.set)
         failure = "listener_interrupted"
         try:
-            with tempfile.TemporaryDirectory(prefix="lb-inbox-") as directory:
-                await self.run(Path(directory) / "control")
+            from logbook_cli.services import monitoring_wake
+
+            grant = self.holder.get("wake")
+            if grant:
+                self.failure = "workspace_lock_unavailable"
+            with monitoring_wake.workspace_lock(grant) if grant else nullcontext():
+                with tempfile.TemporaryDirectory(prefix="lb-inbox-") as directory:
+                    await self.run(Path(directory) / "control")
+        except herdr_events.SubscriptionError as exc:
+            failure = exc.reason
         except (
             OSError,
             TimeoutError,
@@ -530,7 +561,7 @@ class Inbox:
             LbError,
             ExceptionGroup,
         ):
-            failure = "subscription_lost"
+            failure = self.failure
         ended = False
         try:
             await self.end(failure=failure)

@@ -97,11 +97,14 @@ lost. Before reconfiguration, stop this inbox with `monitoring stop` and
 verify it has exited. Stop leaves Events pending and does not stop a foreground
 wait or settle work.
 
-For an approved dedicated background login, choose exactly one of
+For an approved dedicated workspace, choose exactly one of
 `tui-queue`, `orca-mail` or `orca-chat`. Follow the
-[native wake contract](../../../docs/installable/lb-cli.md#native-wake-on-an-isolated-local-account)
-to register from the original session, finish the marker turn, verify the
-Admiral signature and start the chosen channel from the Herdr coordinator.
+[native wake contract](../../../docs/installable/lb-cli.md#native-wake-in-a-dedicated-local-workspace)
+to enroll the native recipient under the existing signed Run term. For TUI,
+register and start in the original turn before its final marker. For Orca,
+pre-arm the exact chat from the Herdr coordinator, then register and finish
+the marker from that chat. No additional signature or input is required after
+the marker.
 Do not reuse a foreground user's session, a terminal mail handle as an Orca
 chat identity, or proof from an Orca execution seat. An unavailable gate
 leaves Events pending. The producer must still publish each distinct

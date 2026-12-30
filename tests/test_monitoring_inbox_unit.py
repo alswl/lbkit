@@ -303,9 +303,9 @@ class HerdrSubscriptionTests(unittest.IsolatedAsyncioTestCase):
     async def test_disconnect_and_wrong_target_are_distinct_from_completion(self):
         conn = asyncio.StreamReader()
         conn.feed_eof()
-        with self.assertRaisesRegex(LbError, "subscription lost"):
+        with self.assertRaisesRegex(LbError, "subscription_lost"):
             await herdr_events.frame(conn)
-        with self.assertRaisesRegex(LbError, "Unexpected Herdr subscription frame"):
+        with self.assertRaisesRegex(LbError, "subscription_unexpected_pane"):
             herdr_events.pane_hint(
                 {"event": "pane.agent_status_changed", "data": {"pane_id": "wrong"}},
                 {"w1:p2"},
@@ -324,10 +324,17 @@ class HerdrSubscriptionTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
             inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
         inbox.validate_owner = AsyncMock()
-        inbox.sample = AsyncMock(side_effect=lambda *a, **k: phases.append("baseline"))
-        inbox.transition_ready = AsyncMock(
-            side_effect=lambda endpoint: phases.append("ready")
+        inbox.verify_target = AsyncMock(
+            side_effect=lambda index: phases.append("verify")
         )
+        inbox.sample = AsyncMock(side_effect=lambda *a, **k: phases.append("baseline"))
+        is_ready = asyncio.Event()
+
+        async def ready(endpoint):
+            phases.append("ready")
+            is_ready.set()
+
+        inbox.transition_ready = AsyncMock(side_effect=ready)
         server = Mock(wait_closed=AsyncMock())
         with (
             patch.object(asyncio, "start_unix_server", return_value=server),
@@ -336,11 +343,37 @@ class HerdrSubscriptionTests(unittest.IsolatedAsyncioTestCase):
             patch.object(monitoring_inbox.os, "dup2"),
         ):
             task = asyncio.create_task(inbox.run("/example/socket"))
-            for _ in range(5):
-                await asyncio.sleep(0)
+            await asyncio.wait_for(is_ready.wait(), 1)
             self.assertFalse(task.done())
-            self.assertEqual(phases, ["subscribe", "baseline", "ready"])
+            self.assertEqual(phases, ["verify", "subscribe", "baseline", "ready"])
             ready.assert_called_once_with(1, b"ready\n")
             inbox.stopping.set()
             await task
         inbox.sample.assert_awaited_once_with(0, initializing=True)
+
+
+class HerdrAckErrorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_protocol_22_distinguishes_request_rejection_mismatch_and_bad_ack(
+        self,
+    ):
+        for line, reason in (
+            (
+                b'{"id":"lb-monitoring","error":{"code":"invalid_argument","message":"private"}}\n',
+                "subscription_rejected",
+            ),
+            (
+                b'{"id":"another","result":{"type":"subscription_started"}}\n',
+                "subscription_ack_mismatch",
+            ),
+            (
+                b'{"id":"lb-monitoring","result":{"type":"pane"}}\n',
+                "subscription_invalid_ack",
+            ),
+        ):
+            with self.subTest(reason=reason):
+                stream = asyncio.StreamReader()
+                stream.feed_data(line)
+                with self.assertRaises(herdr_events.SubscriptionError) as raised:
+                    await herdr_events.acknowledge(stream, "lb-monitoring", {"w1:p2"})
+                self.assertEqual(raised.exception.reason, reason)
+                self.assertNotIn("private", str(raised.exception))

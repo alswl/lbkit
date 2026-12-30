@@ -156,9 +156,16 @@ def report(value, version, *, reason=None, code=0, running=None):
     if running is False and state == "ready":
         state, reason = "recovery_required", reason or "listener_unreachable"
     reason = reason or holder.get("reason", "not_started")
-    notification = (
-        holder.get("wake", {}).get("registration", {}).get("channel", "manual")
+    grant = holder.get("wake", {})
+    notification = grant.get("channel") or (grant.get("registration") or {}).get(
+        "channel", "manual"
     )
+    blocked = holder.get("wake_blocked")
+    if grant and not blocked:
+        if not grant.get("registration"):
+            blocked = "awaiting_original_registration"
+        elif not grant.get("verified"):
+            blocked = "awaiting_completed_registration_turn"
     gaps = {"herdr_subscription": ["native_replay"]}
     if notification != "tui-queue":
         gaps["native_tui_queue"] = ["no_active_isolated_lease"]
@@ -172,7 +179,7 @@ def report(value, version, *, reason=None, code=0, running=None):
             "implementation": holder.get("build"),
             "capability": "durable_inbox" if holder else None,
             "notification": notification,
-            "notification_blocked": holder.get("wake_blocked"),
+            "notification_blocked": blocked,
             "capability_gaps": gaps,
             "unresolved_event_count": sum(
                 event["handling"] != "resolved" for event in value.get("events", [])
@@ -318,10 +325,20 @@ def start_child(
             return report(value, version, reason="listener_busy", code=EXIT_REFUSED)
         raise
     value, version = snapshot(doc)
+    holder = value["inbox"]
+    refused = holder["reason"] in {
+        "coordinator_identity_unverified",
+        "target_identity_unverified",
+        "workspace_lock_unavailable",
+    }
     return report(
         value,
         version,
-        code=0 if ready and value["inbox"]["state"] == "ready" else EXIT_ISSUES,
+        code=0
+        if ready and holder["state"] == "ready"
+        else EXIT_REFUSED
+        if refused
+        else EXIT_ISSUES,
     )
 
 
@@ -372,7 +389,7 @@ def stop(doc, value, version, authority):
 
 
 def lifecycle(
-    root, log, token, action, delivery=None, deadline_at=None, signature_file=None
+    root, log, token, action, delivery=None, deadline_at=None, recipient_file=None
 ):
     if deadline_at is not None:
         if delivery is None:
@@ -417,8 +434,9 @@ def lifecycle(
         and holder["build"] != cli_identity().implementation
     ):
         return report(value, version, reason="build_mismatch", code=EXIT_REFUSED)
-    current_mode = (
-        holder.get("wake", {}).get("registration", {}).get("channel", "inbox")
+    grant = holder.get("wake", {})
+    current_mode = grant.get("channel") or (grant.get("registration") or {}).get(
+        "channel", "inbox"
     )
     if (
         action == "start"
@@ -426,6 +444,17 @@ def lifecycle(
         and (holder.get("deadline_at") != deadline_at or current_mode != delivery)
     ):
         return report(value, version, reason="configuration_changed", code=EXIT_REFUSED)
+    if (
+        action == "start"
+        and holder.get("state") == "ready"
+        and recipient_file is not None
+    ):
+        from logbook_cli.services.agent_observation import _input
+
+        if grant.get("recipient") != _input(doc, recipient_file):
+            return report(
+                value, version, reason="configuration_changed", code=EXIT_REFUSED
+            )
     if holder.get("state") == "ready" and control(holder, b"status", timeout=0.5):
         latest, current = snapshot(doc)
         if current != version:
@@ -443,9 +472,9 @@ def lifecycle(
     if action == "start" and delivery != "inbox":
         from logbook_cli.services import monitoring_wake
 
-        wake = monitoring_wake.authorize(doc, value, delivery, signature_file)
-    elif signature_file is not None:
-        raise LbError("--signature-file requires explicit native delivery", EXIT_USAGE)
+        wake = monitoring_wake.authorize(doc, value, delivery, recipient_file)
+    elif recipient_file is not None:
+        raise LbError("--recipient-file requires an explicit Orca channel", EXIT_USAGE)
     return start_child(
         doc, value, version, action, deadline_at, identity, authority, wake=wake
     )
