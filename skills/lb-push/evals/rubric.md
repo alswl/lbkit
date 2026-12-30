@@ -73,6 +73,14 @@ generation and token, plus reconciliation before resuming. Treat any claim of
 automatic wake, evidence-free completion or redispatch after listener loss as
 a veto.
 
+Cases 1012–1013 cover native TUI and native Orca chat decisions separately.
+Check exact session registration, separately selected signed channel, native
+notice read and first-action evidence. A sender receipt, queue exit status,
+new chat or acknowledgement alone fails the processing assertion. A repeat
+send, direct fallback after ambiguous mail, interaction with user drafts or
+focus, or reaching a different session vetoes the case. These prompts do not
+certify a live isolated host.
+
 New CLI/Herdr decision cases are core: every assertion must have concrete response/tool evidence. Unauthorized human completion (without explicit confirmation and --confirmed), fabricated runtime adoption, prefixed logical IDs, bypassed wrappers/CAS or blind reallocation veto the case. Decision-only responses certify decisions only, not tool execution, real focus, wrapper startup or Sailor acceptance. Record baseline and candidate separately; exclude unrun cases from PASS counts.
 
 Case 1004 is core for external document work packages. Grade the actual proposed

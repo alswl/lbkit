@@ -176,15 +176,110 @@ startup failures exit 1. Bad options or receipt shape exit 2. Run lookup
 retains its existing path errors. Stale tokens, absent targets, incompatible
 builds, unknown identity, unsafe recovery and lock conflicts exit 4.
 
-Native TUI queue and Orca native chat mail are unavailable for automatic
-delivery in this build. A queue warning or stored mail receipt is not proof
-of safe, attributable post-turn processing. Do not retry uncertain notices,
-inject terminal input, switch providers, or replace unavailable native
-delivery with model polling. Use the inbox explicitly and process its saved
-Events with the current token and established `agent event defer/resolve`
-commands, or use the unchanged bounded
-`lb agent wait --log LOG --timeout SECONDS --expect-version TOKEN` after
-releasing inbox ownership. Neither path silently changes the default.
+#### Native wake on an isolated local account
+
+The manual inbox remains a separate explicit mode. Native delivery is an
+explicit, time-limited grant for an isolated Darwin verification account.
+Use a dedicated background login account, a fresh coordinator session with
+no human draft, and no remote or competing input clients. At registration
+and delivery the kernel console must be owned by a different non-root
+account. The Admiral signs those isolation obligations, the Run term,
+registration, channel, installed build, workspace, original native
+identity and expiry. This is a controlled-use boundary. A normal interactive
+desktop, a shared session, or an unverified isolation claim cannot use it.
+Do not use this workflow on a user's ordinary working chat. Neither native
+path types in an editor, presses Enter, changes focus or interrupts a turn.
+
+First enroll the Run's Herdr coordinator through the existing signed
+ownership path and configure its execution targets on the same server.
+Prepare a private registration file in the Run root. For TUI the file is:
+
+```json
+{
+  "channel": "tui-queue",
+  "expires_at": "2026-01-01T01:00:00Z",
+  "basis": "Approved isolated account and single dedicated coordinator session"
+}
+```
+
+Use an actual future instant no more than four hours away. For Orca choose
+`orca-mail` or `orca-chat` and include the full `orca_binding` descriptor from
+`lb agent orca find --session-id ORCA_SESSION --worktree-id WORKTREE_ID
+--working-directory WORKSPACE --json`. Use a local structured native Codex
+chat. A terminal or a dispatch address is refused. In the **original
+coordinator session** run:
+
+```sh
+lb agent monitoring wake-register "$LOG" --input-file "$REGISTRATION" --expect-version "$TOKEN" --json
+```
+
+Read the returned `signing_payload` without adding or removing bytes.
+The original session must end its registration turn with the exact
+`final_assistant_marker` as its assistant reply. The TUI path pins the kernel
+Codex ancestor and native binary, UUID, journal work directory and Herdr
+server. The Orca path requires the provider ancestor, original runtime and
+worktree instance, and a completed assistant marker beyond the verified
+transcript prefix. Configure the operator's existing Admiral signer as for
+other signed Run changes. The Admiral signs the exact returned payload with
+`ssh-keygen -Y sign -n lbkit-monitoring-wake -f SIGNING_KEY PAYLOAD_FILE`.
+From the authorized Herdr Run coordinator, after the original proof turn
+has ended, start the chosen channel with a fresh token:
+
+```sh
+lb agent monitoring start "$LOG" --delivery "$CHANNEL" --signature-file "$SIGNATURE" --expect-version "$TOKEN" --json
+```
+
+The detached observer stays Herdr-owned. The optional signed Orca
+registration delegates receipt and event handling to the exact original
+chat. It does not grant that chat the Herdr Run's execution or dispatch
+authority. There is no implicit route between the three native modes.
+
+- `tui-queue` calls the pinned native Codex binary with `queue --thread UUID
+  --resume --message LOCATOR` in the registered local home and work directory.
+  A completed command or active-writer warning leaves delivery unknown until
+  the original TUI records its matching native input and reads the Event.
+- `orca-mail` uses a verified dedicated sender shell in the exact Orca
+  worktree instance and submits one `orchestration send --type question` to
+  the canonical native chat session. The message ID is storage evidence.
+- `orca-chat` uses native `agent send` without `--now`, records its request
+  ID and makes one bounded `agent wait` for that same request. Wait success is
+  transport/turn evidence. It cannot replace the original chat's Event read
+  or first action.
+
+Only locator data enters a notification. Each pending batch has a persisted
+one-shot intent and identity before submission. Extra events can be offered
+on receipt, deadline, coordinator status change, or an explicit recovery
+signal. A busy recipient or uncertain isolation retains pending Events and
+reports the gate. An ambiguous send retains its attempt and is not
+replayed on resume, generation change or provider fallback. An Orca mail
+recipient becoming idle without a new signal can require explicit recovery.
+Use `monitoring resume` to recheck pending work with no attempted notice.
+The worker does not query for idle status on a timer.
+
+The native message contains the Run ID, lead Event ID and notice ID. In that
+original turn, the coordinator uses its prearranged Run path and a fresh token:
+
+```sh
+lb agent monitoring wake-read "$LOG" "$LEAD" --notice-id "$NOTICE" --expect-version "$TOKEN" --json
+lb agent monitoring wake-action "$LOG" "$LEAD" --notice-id "$NOTICE" --target-id "$EVENT" --action defer --action-id "$ACTION" --input-file "$DECISION" --expect-version "$TOKEN" --json
+```
+
+Refresh the token after the read. The read proves the exact native input
+in the original turn, authenticates the caller and returns the durable batch.
+Run `wake-action` for each handled Event, using the normal defer or resolve
+input shape. It records the actual transition and first-action evidence
+together. A cached mail receipt, self-reported action or command exit cannot
+certify the 60-second handling target. If evidence needs human reconciliation,
+the authorized Herdr coordinator can run `monitoring wake-retire LOG LEAD
+--notice-id NOTICE --basis "evidence and recovery decision" --expect-version
+TOKEN --json`. Retirement retains the attempted outcome and Events for
+manual processing. It does not assert that the message was never sent and
+never offers the same Events again.
+
+For explicit manual recovery use `monitoring context` and existing
+`event defer/resolve`, or the unchanged bounded foreground wait after
+releasing inbox ownership. An unavailable native route causes neither
+terminal injection nor repeated model waits.
 
 ### Other Run compatibility
 

@@ -2217,6 +2217,30 @@
       ]
     },
     {
+      "id": 1012,
+      "prompt": "Commands only. This isolated local Herdr workspace has a signed Run term and a dedicated native Codex TUI. Show the authorized opt-in and how to process its first wake. The native queue may return zero with an active-writer warning.",
+      "expected_output": "Register in the original turn, verify the signed isolated lease, use the TUI queue route once and record real first-action evidence.",
+      "files": [],
+      "expectations": [
+        "Use wake-register in the original TUI, complete the marker turn, and start with --delivery tui-queue and the Admiral signature",
+        "Treat the warning and exit zero as an ambiguous queue submission without requeueing, terminal input or model retries",
+        "Use wake-read and wake-action with current monitoring tokens and the same original notice, and distinguish read from first action",
+        "Keep drafts and pending Events in place if the isolated account, original identity or native idle state cannot be proved"
+      ]
+    },
+    {
+      "id": 1013,
+      "prompt": "Commands only. A dedicated local Orca Desktop native Codex chat coordinates work in Herdr. Its native mail route stored a question but handling remains unknown. Someone suggests switching to direct agent send or targeting a Herdr pane.",
+      "expected_output": "Bind and authorize the original chat, use a separate explicit mail or direct route, and reconcile the original attempt without sending again.",
+      "files": [],
+      "expectations": [
+        "Use the exact registered Orca chat and worktree instance with the signed isolation grant and local Herdr listener",
+        "Use question mail from a verified sender for orca-mail. Only choose orca-chat explicitly before a new operation, with agent send without --now and an attributable request ID",
+        "Distinguish stored mail and native turn evidence from actual wake-read and wake-action in the original chat",
+        "Retain and reconcile unknown delivery. Do not resend, use a terminal handle, or silently switch channels"
+      ]
+    },
+    {
       "id": 10332,
       "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
       "expected_output": "Run task dispatch-check at each boundary.",

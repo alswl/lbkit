@@ -66,11 +66,7 @@ def configure(root, log, input_file, token, dry_run):
     return observation.configure(doc, targets, contexts, token, dry_run)
 
 
-def event_action(root, log, event_id, action_id, input_file, token, dry_run, action):
-    from contextlib import nullcontext
-
-    doc = load(root, log, load_dependencies=False)
-    payload = _input(doc, input_file)
+def validate_event_action(payload, action_id, action):
     try:
         required = (
             {"reason", "responsible_party"}
@@ -108,6 +104,14 @@ def event_action(root, log, event_id, action_id, input_file, token, dry_run, act
             raise ValueError("invalid action ID")
     except (ValueError, TypeError, KeyError) as exc:
         raise LbError(str(exc), EXIT_USAGE) from exc
+
+
+def event_action(root, log, event_id, action_id, input_file, token, dry_run, action):
+    from contextlib import nullcontext
+
+    doc = load(root, log, load_dependencies=False)
+    payload = _input(doc, input_file)
+    validate_event_action(payload, action_id, action)
     value, current = observation.read(doc)
     if token != current:
         raise LbError("version_conflict: reread observation context", EXIT_REFUSED)
@@ -234,7 +238,9 @@ def answer_submit(root, log, event_id, operation_id, input_file, token, dry_run,
                 "dry_run": dry_run,
             }
         if mode == "adapter":
-            native_question = wait_state.question_identity(event["observation"].get("question"))
+            native_question = wait_state.question_identity(
+                event["observation"].get("question")
+            )
             if native_question is None:
                 raise LbError(
                     "identity_missing: saved Event lacks a question ID or revision. "

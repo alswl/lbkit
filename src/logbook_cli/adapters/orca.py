@@ -228,19 +228,24 @@ def verify_selector(executable, binding, selector):
         raise LbError("Orca notification workspace instance changed", EXIT_REFUSED)
 
 
-def sender_preflight(executable, binding, selector, origin_path):
+def sender_preflight(executable, binding, selector, origin_path, *, event_driven=False):
     """Verify from the actual sender shell, immediately before inert mail."""
     from logbook_cli.services.captain_handoff import trusted_file
 
-    deadline = time.monotonic() + 5
-    while True:
-        try:
-            origin = json.loads(trusted_file(Path(origin_path)))
-            break
-        except FileNotFoundError:
-            if time.monotonic() >= deadline:
-                raise LbError("Orca sender creation was not recorded", EXIT_REFUSED)
-            time.sleep(0.05)
+    if event_driven:
+        from logbook_cli.adapters.monitoring_wake import wait_sender_origin
+
+        origin = wait_sender_origin(Path(origin_path))
+    else:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                origin = json.loads(trusted_file(Path(origin_path)))
+                break
+            except FileNotFoundError:
+                if time.monotonic() >= deadline:
+                    raise LbError("Orca sender creation was not recorded", EXIT_REFUSED)
+                time.sleep(0.05)
     handle = os.environ.get("ORCA_TERMINAL_HANDLE")
     expected_runtime = binding["runtime_locator"]["runtime_id"]
     if not handle or handle != origin.get("sender_handle") or origin.get("runtime_id") != expected_runtime:
@@ -258,11 +263,13 @@ def sender_preflight(executable, binding, selector, origin_path):
     inspect(binding, executable)
 
 
-def notification_command(executable, address, notice, output, sender, *, resume=False, guard=None):
+def notification_command(executable, address, notice, output, sender, *, resume=False, guard=None, monitoring_body=None):
     """Construct shell startup code with no work content or caller override."""
     import shlex
 
-    if resume == "bridge":
+    if monitoring_body is not None:
+        body = monitoring_body
+    elif resume == "bridge":
         body = (
             "Continue the prepared lb Herdr bridge challenge in this conversation. "
             "Use the original socket and challenge to authorize, then inspect and send "
@@ -281,7 +288,8 @@ def notification_command(executable, address, notice, output, sender, *, resume=
         )
     argv = [
         executable, "orchestration", "send", "--environment", "local", "--type",
-        "dispatch", "--to", address, "--subject",
+        "question" if monitoring_body is not None else "dispatch", "--to", address, "--subject",
+        "lb monitoring event" if monitoring_body is not None else
         "lb continue prepared operation" if resume else "lb task available",
         "--body", body, "--json", "--full",
     ]
@@ -293,8 +301,11 @@ def notification_command(executable, address, notice, output, sender, *, resume=
         entry = (
             "import json,sys; sys.path.insert(0,sys.argv[1]); "
             "from logbook_cli.adapters.orca import sender_preflight; "
-            "sender_preflight(sys.argv[2],json.loads(sys.argv[3]),sys.argv[4],sys.argv[5])"
+            "sender_preflight(sys.argv[2],json.loads(sys.argv[3]),sys.argv[4],sys.argv[5],"
+            f"event_driven={monitoring_body is not None})"
         )
+        if monitoring_body is not None:
+            entry += "; from logbook_cli.adapters.monitoring_wake import isolation; isolation()"
         checked = shlex.join([
             sys.executable, "-I", "-B", "-c", entry, str(source), executable,
             json.dumps(binding, separators=(",", ":")), selector, str(origin),
@@ -309,7 +320,7 @@ def notification_command(executable, address, notice, output, sender, *, resume=
     return "exec " + shlex.join(["/bin/sh", "-c", shell])
 
 
-def notification(executable, binding, notice, directory, record_sender, *, resume=False):
+def notification(executable, binding, notice, directory, record_sender, *, resume=False, monitoring_body=None):
     """Use a dedicated Orca shell and retain its original send receipt."""
     selector = notification_selector(executable, binding)
     output, sender = directory / "receipt", directory / "sender"
@@ -322,6 +333,7 @@ def notification(executable, binding, notice, directory, record_sender, *, resum
         notification_command(
             executable, binding["runtime_locator"]["recipient"]["address"],
             notice, output, sender, resume=resume, guard=(target, selector, directory / "origin"),
+            monitoring_body=monitoring_body,
         ),
     )
     terminal = result.get("terminal")

@@ -37,7 +37,7 @@ def validate_record(holder):
     }
     if (
         not isinstance(holder, dict)
-        or set(holder) != required
+        or not required <= set(holder) <= required | {"wake", "wake_blocked"}
         or any(
             type(holder[key]) is not int for key in ("generation", "epoch", "revision")
         )
@@ -156,6 +156,14 @@ def report(value, version, *, reason=None, code=0, running=None):
     if running is False and state == "ready":
         state, reason = "recovery_required", reason or "listener_unreachable"
     reason = reason or holder.get("reason", "not_started")
+    notification = (
+        holder.get("wake", {}).get("registration", {}).get("channel", "manual")
+    )
+    gaps = {"herdr_subscription": ["native_replay"]}
+    if notification != "tui-queue":
+        gaps["native_tui_queue"] = ["no_active_isolated_lease"]
+    if notification not in {"orca-mail", "orca-chat"}:
+        gaps["native_orca_chat"] = ["no_active_isolated_lease"]
     return Result(
         {
             "state": state,
@@ -163,19 +171,16 @@ def report(value, version, *, reason=None, code=0, running=None):
             "generation": holder.get("generation"),
             "implementation": holder.get("build"),
             "capability": "durable_inbox" if holder else None,
-            "notification": "manual",
-            "capability_gaps": {
-                "native_tui_queue": ["original_server_identity", "atomic_input_safety"],
-                "native_orca_mail": [
-                    "run_coordinator_authority",
-                    "atomic_input_safety",
-                ],
-                "herdr_subscription": ["native_replay"],
-            },
+            "notification": notification,
+            "notification_blocked": holder.get("wake_blocked"),
+            "capability_gaps": gaps,
             "unresolved_event_count": sum(
                 event["handling"] != "resolved" for event in value.get("events", [])
             ),
-            "unknown_delivery_count": 0,
+            "unknown_delivery_count": sum(
+                e.get("notification", {}).get("state") == "unknown"
+                for e in value.get("events", [])
+            ),
             "pending_answer_count": sum(
                 answer["status"] in {"unknown", "submitted"}
                 for answer in value.get("answers", [])
@@ -187,7 +192,7 @@ def report(value, version, *, reason=None, code=0, running=None):
             "version_token": version,
         },
         code=code,
-        text=f"Post-turn monitoring: {state} ({reason}); notification: manual\n",
+        text=f"Post-turn monitoring: {state} ({reason}); notification: {notification}\n",
     )
 
 
@@ -249,7 +254,9 @@ def spawn(doc, generation, lock_fd):
                 process.wait(timeout=2)
 
 
-def start_child(doc, value, version, action, deadline_at, identity, authority):
+def start_child(
+    doc, value, version, action, deadline_at, identity, authority, wake=None
+):
     old = value.get("inbox", {})
     resume = action == "resume"
     if resume and old.get("revision") != value["revision"]:
@@ -277,6 +284,10 @@ def start_child(doc, value, version, action, deadline_at, identity, authority):
         "endpoint": None,
         "established": resume and old["established"],
     }
+    if resume:
+        wake = old.get("wake")
+    if wake is not None:
+        record["wake"] = wake
     try:
         with observation.listener_lock(doc, create=True) as lock_fd:
             if lock_fd is None:
@@ -360,10 +371,12 @@ def stop(doc, value, version, authority):
     )
 
 
-def lifecycle(root, log, token, action, delivery=None, deadline_at=None):
+def lifecycle(
+    root, log, token, action, delivery=None, deadline_at=None, signature_file=None
+):
     if deadline_at is not None:
-        if delivery != "inbox":
-            raise LbError("--deadline-at requires --delivery inbox", EXIT_USAGE)
+        if delivery is None:
+            raise LbError("--deadline-at requires explicit --delivery", EXIT_USAGE)
         deadline_at = date(deadline_at).isoformat()
     doc = load(root, log, load_dependencies=False)
     value, version = snapshot(doc)
@@ -381,7 +394,7 @@ def lifecycle(root, log, token, action, delivery=None, deadline_at=None):
         return report(value, version, reason="already_stopped")
     if action != "stop" and not value.get("targets"):
         return report(value, version, reason="no_targets", code=EXIT_REFUSED)
-    if action == "start" and delivery != "inbox":
+    if action == "start" and delivery is None:
         return report(
             value, version, reason="capability_unavailable", code=EXIT_REFUSED
         )
@@ -404,16 +417,21 @@ def lifecycle(root, log, token, action, delivery=None, deadline_at=None):
         and holder["build"] != cli_identity().implementation
     ):
         return report(value, version, reason="build_mismatch", code=EXIT_REFUSED)
+    current_mode = (
+        holder.get("wake", {}).get("registration", {}).get("channel", "inbox")
+    )
     if (
         action == "start"
         and holder.get("state") == "ready"
-        and holder.get("deadline_at") != deadline_at
+        and (holder.get("deadline_at") != deadline_at or current_mode != delivery)
     ):
         return report(value, version, reason="configuration_changed", code=EXIT_REFUSED)
     if holder.get("state") == "ready" and control(holder, b"status", timeout=0.5):
         latest, current = snapshot(doc)
         if current != version:
             return report(latest, current, reason="version_conflict", code=EXIT_REFUSED)
+        if action == "resume" and holder.get("wake"):
+            control(holder, b"rescan", timeout=0.5)
         return report(latest, current)
     if action == "start" and holder.get("state", "stopped") != "stopped":
         return report(
@@ -421,4 +439,13 @@ def lifecycle(root, log, token, action, delivery=None, deadline_at=None):
         )
     if holder.get("state") == "stopping":
         return report(value, version, reason="stop_in_progress", code=EXIT_REFUSED)
-    return start_child(doc, value, version, action, deadline_at, identity, authority)
+    wake = None
+    if action == "start" and delivery != "inbox":
+        from logbook_cli.services import monitoring_wake
+
+        wake = monitoring_wake.authorize(doc, value, delivery, signature_file)
+    elif signature_file is not None:
+        raise LbError("--signature-file requires explicit native delivery", EXIT_USAGE)
+    return start_child(
+        doc, value, version, action, deadline_at, identity, authority, wake=wake
+    )

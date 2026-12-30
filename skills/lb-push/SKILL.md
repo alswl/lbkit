@@ -83,6 +83,12 @@ unnamed server. machine=`local` does not mean server=`local`; do not guess serve
 scope or substitute a pane/Agent ID. Use the same observed scope for execution
 binding and monitoring.
 
+A durable inbox or a native wake channel is opt-in. Use the
+[Herdr waiting procedure](references/herdr.md#wait-and-continue) to confirm
+the exact coordinator, signed isolation grant and channel before relying
+on post-turn delivery. Preserve Events and original attempts when native
+delivery cannot be verified.
+
 Use agent monitoring context/configure and managed wait for verified native
 sessions. Empty targets return no_targets; this is not business completion. Retain
 events, answers and old bindings while handling late results. Sync does not change
@@ -263,12 +269,13 @@ before retry; a new operation ID does not make an unknown send safe to repeat.
 Retain the in-flight binding and explicitly record that Captain owns its unresolved
 handling and late replies, including in the pause status and handoff report.
 
-Prefer foreground tool waiting and result handling within the current turn; this
-requires no new-turn wake. Preflight records actual inner/outer yield limits and
-model continuations over a long no-event window, plus working/tool-wait UI and
-steer/queue behavior. No automated post-turn wake injection is provided. A detached
-PID alone is insufficient; qualify that separate capability without rejecting a
-working same-turn path or claiming unmeasured zero model polling.
+Prefer foreground waiting within the current turn unless the verified opt-in
+path is ready. Preflight records actual inner/outer yield limits and model
+continuations over a long no-event window, plus working/tool-wait UI and
+steer/queue behavior. A native registration authorizes its chosen queue or
+mail channel only. A detached PID or stored receipt does not prove post-turn
+handling. Keep the same-turn route available and measure no-event behavior
+for each host independently.
 Installation, skill discovery, runtime integration and session readiness are
 separate observations. Missing/stale setup does not authorize personal hook updates.
 

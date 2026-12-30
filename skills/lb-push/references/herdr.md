@@ -97,11 +97,24 @@ lost. Before reconfiguration, stop this inbox with `monitoring stop` and
 verify it has exited. Stop leaves Events pending and does not stop a foreground
 wait or settle work.
 
-Keep exact Codex TUI and Orca native chat identities separate. This build
-does not enable native notification. A queue warning or stored mail receipt
-does not justify resending, switching providers or interacting with a user's
-input. If the user did not opt in to the inbox, preserve explicit manual
-recovery or the existing bounded foreground route.
+For an approved dedicated background login, choose exactly one of
+`tui-queue`, `orca-mail` or `orca-chat`. Follow the
+[native wake contract](../../../docs/installable/lb-cli.md#native-wake-on-an-isolated-local-account)
+to register from the original session, finish the marker turn, verify the
+Admiral signature and start the chosen channel from the Herdr coordinator.
+Do not reuse a foreground user's session, a terminal mail handle as an Orca
+chat identity, or proof from an Orca execution seat. An unavailable gate
+leaves Events pending. The producer must still publish each distinct
+bound receipt even when the native status stays the same.
+
+A native wake carries the durable locator. In the original returning turn,
+use `monitoring wake-read` followed by `monitoring wake-action` for each
+handled Event with fresh tokens. The latter records the real action for
+latency evidence. A queue warning or mail ID is not that evidence. Reconcile
+the original notice, or explicitly retire it for human recovery while
+retaining the attempted outcome. A busy, draft or unavailable gate never
+permits terminal input, transport switching, redispatch or repeated model
+waits.
 
 Claude Code prefers native Monitor running `lb agent wait --log LOG --stream
 --timeout SECONDS --expect-version TOKEN`. Without Monitor, run managed wait without

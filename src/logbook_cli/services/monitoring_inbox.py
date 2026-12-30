@@ -255,6 +255,7 @@ class Inbox:
         }
         self.panes.setdefault(self.holder["owner"]["pane_id"], None)
         self.stopping = asyncio.Event()
+        self.rescan = asyncio.Event()
         self.stop_connections = []
 
     async def modify(self, update, *, enforce_scope=True):
@@ -388,12 +389,14 @@ class Inbox:
                 self.stopping.set()
                 stop = True
             elif holder["state"] == "ready" and (
-                request == b"status\n"
+                request in {b"status\n", b"rescan\n"}
                 or request.startswith(b"receipt ")
                 and any(
                     event["id"].encode() == request[8:-1] for event in current["events"]
                 )
             ):
+                if request != b"status\n":
+                    self.rescan.set()
                 writer.write(b"ok\n")
                 await writer.drain()
         except (OSError, TimeoutError, ValueError, LbError):
@@ -408,6 +411,33 @@ class Inbox:
             await self.validate_owner()
             if (index := self.panes[pane]) is not None:
                 await self.sample(index)
+            else:
+                self.rescan.set()
+
+    async def deliver(self):
+        from logbook_cli.services import monitoring_wake
+
+        while True:
+            await self.rescan.wait()
+            self.rescan.clear()
+            task = asyncio.create_task(
+                asyncio.to_thread(
+                    monitoring_wake.send,
+                    self.doc,
+                    self.generation,
+                )
+            )
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # Do not acknowledge stop while an admitted native operation
+                # still owns the transport fence.
+                await asyncio.gather(task, return_exceptions=True)
+                raise
+            except (OSError, ValueError, LbError):
+                # The intent, if committed, remains fenced as unknown.
+                # A later event or explicit recovery may recheck pending work.
+                continue
 
     async def run(self, endpoint):
         server = await asyncio.start_unix_server(self.handle, path=endpoint, limit=256)
@@ -432,6 +462,10 @@ class Inbox:
 
                 pump = asyncio.create_task(self.pump(reader))
                 stop = asyncio.create_task(self.stopping.wait())
+                delivery = None
+                if self.holder.get("wake"):
+                    self.rescan.set()
+                    delivery = asyncio.create_task(self.deliver())
                 try:
                     deadline_at = self.holder["deadline_at"]
                     timeout = (
@@ -451,6 +485,7 @@ class Inbox:
                     )
                     if not done:
                         await self.deadline()
+                        self.rescan.set()
                         done, _ = await asyncio.wait(
                             tasks, return_when=asyncio.FIRST_COMPLETED
                         )
@@ -460,6 +495,9 @@ class Inbox:
                     for task in (pump, stop):
                         task.cancel()
                     await asyncio.gather(pump, stop, return_exceptions=True)
+                    if delivery is not None:
+                        delivery.cancel()
+                        await asyncio.gather(delivery, return_exceptions=True)
         finally:
             server.close()
             await server.wait_closed()

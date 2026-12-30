@@ -121,3 +121,16 @@ def live_anchor(stored):
         )
     except (LbError, OSError):
         return False
+
+
+def process_executable(pid):
+    if sys.platform != "darwin":
+        raise LbError("Native process executable requires Darwin proc_pidpath", EXIT_REFUSED)
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    lookup = libproc.proc_pidpath
+    lookup.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    lookup.restype = ctypes.c_int
+    result = ctypes.create_string_buffer(4096)
+    if lookup(pid, result, len(result)) <= 0 or not result.value:
+        raise LbError("Native process executable unavailable", EXIT_REFUSED)
+    return os.path.realpath(os.fsdecode(result.value))
