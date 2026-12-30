@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from logbook_cli.adapters import monitoring_wake as transport
 from logbook_cli.adapters import orca
@@ -44,6 +44,7 @@ def value():
         "inbox": {
             "state": "ready",
             "generation": 12,
+            "scope": LEASE["authority"],
             "wake": {"registration": LEASE, "signers_sha256": "signers"},
         },
     }
@@ -388,3 +389,117 @@ class SameAccountAdmissionTests(unittest.TestCase):
             wake.workspace_lock({"channel": "orca-mail", "recipient": recipient})
             wake.workspace_lock({"channel": "orca-chat", "recipient": recipient})
         self.assertEqual(lock.call_args_list[0], lock.call_args_list[1])
+
+
+class ReviewWakeTests(unittest.TestCase):
+    def test_pre_submit_refusal_can_reoffer_without_losing_the_original_intent(self):
+        state = value()
+        first, _ = wake.propose(state, 12, None, {"first"})
+        state["events"][0]["notification"]["state"] = "not_submitted"
+        second, _ = wake.propose(state, 12, None, {"first"})
+        self.assertNotEqual(first, second)
+        self.assertEqual(state["events"][0]["notification_history"][0]["id"], first)
+        self.assertIsNone(wake.propose(state, 12, None, {"first"}))
+
+    def test_gap_fences_bound_target_without_offering_the_gap(self):
+        state = value()
+        state["events"].append(event("gap", "herdr_subscription"))
+        state["events"][-1]["observation"]["kind"] = "observation_gap"
+        other = {"session_id": "other"}
+        state["targets"].append({"binding": other})
+        state["events"].append(event("other"))
+        state["events"][-1]["observation"]["binding"] = other
+        self.assertEqual([row["id"] for row in wake.eligible_events(state)], ["other"])
+
+    def test_matching_cwd_candidate_cannot_take_the_chat_lease(self):
+        grant = {"channel": "orca-mail", "registration": None, "recipient": {}}
+        original = LEASE | {"id": "original", "peer": {"pid": 2}, "cli": {}}
+        foreign = LEASE | {"id": "foreign", "peer": {"pid": 1}, "cli": {}}
+        wake.stage_candidate(grant, original)
+        wake.stage_candidate(grant, foreign)
+        self.assertIsNone(grant["registration"])
+        holder = {"wake": grant}
+        transcript = {
+            "state": "done",
+            "entries": [{"role": "assistant", "text": wake.marker(original)}],
+        }
+        with (
+            patch.object(wake.adapter, "verify_executable", return_value="orca"),
+            patch.object(wake.orca, "transcript", return_value=transcript),
+            patch.object(wake, "verify_grant"),
+            patch.object(wake, "ready", return_value=("orca", {})) as ready,
+        ):
+            registration, _, _ = wake.check_channel(Mock(), holder, [])
+            self.assertEqual(registration, original)
+            self.assertTrue(ready.call_args.kwargs["opening"])
+            transcript["entries"].append({"role": "user", "text": wake.marker(foreign)})
+            with self.assertRaisesRegex(LbError, "no completed registration challenge"):
+                wake.check_channel(Mock(), holder, [])
+            ready.assert_called_once()
+
+    def test_orca_mail_requires_exact_mailbox_and_message_id_in_native_input(self):
+        binding = {
+            "runtime_locator": {"recipient": {"address": "orca_session_id:chat"}}
+        }
+        mail = {
+            "id": "message-1",
+            "from_handle": "term_sender",
+            "to_handle": "orca_session_id:chat",
+            "body": "locator",
+        }
+        with patch.object(
+            transport, "exact_request", return_value={"messages": [mail]}
+        ):
+            self.assertEqual(
+                transport.mail_input(
+                    "orca",
+                    binding,
+                    "term_sender",
+                    "message-1",
+                    "Mail ID: message-1\nlocator",
+                    "locator",
+                ),
+                "message-1",
+            )
+            for sender, known, text in (
+                ("term_other", "message-1", "Mail ID: message-1\nlocator"),
+                ("term_sender", "message-2", "Mail ID: message-1\nlocator"),
+                ("term_sender", "message-1", "locator"),
+            ):
+                with (
+                    self.subTest(sender=sender, known=known, text=text),
+                    self.assertRaises(LbError),
+                ):
+                    transport.mail_input(
+                        "orca", binding, sender, known, text, "locator"
+                    )
+
+
+class WakeAdmissionFenceTests(unittest.TestCase):
+    def test_revocation_during_native_probe_prevents_any_intent_or_host_call(self):
+        state = value()
+
+        def probe(*args, **options):
+            state["inbox"]["state"] = "stopping"
+            return LEASE, "codex", "native-turn"
+
+        def change(doc, expected, update, **options):
+            update(state)
+            return state, "current"
+
+        with (
+            patch.object(
+                wake.async_monitoring, "snapshot", return_value=(state, "current")
+            ),
+            patch.object(wake.async_monitoring, "run_scope"),
+            patch.object(wake.async_monitoring, "require_scope"),
+            patch.object(
+                wake.run_ownership, "transport_fence", return_value=nullcontext()
+            ),
+            patch.object(wake.observation, "_change", side_effect=change),
+            patch.object(wake, "check_channel", side_effect=probe),
+            patch.object(wake.adapter, "queue") as queue,
+        ):
+            wake.send(Mock(), 12)
+        queue.assert_not_called()
+        self.assertFalse(any("notification" in row for row in state["events"]))

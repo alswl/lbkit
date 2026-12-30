@@ -149,23 +149,80 @@ def control(holder, command, timeout=CONTROL_TIMEOUT):
         return False
 
 
-def report(value, version, *, reason=None, code=0, running=None):
+def recovery_blockers(value):
+    """Per-binding gaps and uncertain native delivery survive listener generations."""
+    bindings = [target["binding"] for target in value.get("targets", [])]
+    return [
+        event
+        for event in value.get("events", [])
+        if (
+            event.get("notification", {}).get("state") in {"unknown", "submitted"}
+            or (
+                event.get("notification", {}).get("transport_conflict")
+                and not event["notification"].get("reconciliation")
+            )
+            or event["handling"] != "resolved"
+            and event.get("observation", {}).get("binding") in bindings
+            and event["observation"].get("source") == "herdr_subscription"
+            and event["observation"].get("kind") == "observation_gap"
+        )
+    ]
+
+
+def stop_blockers(value):
+    return [
+        event["notification"]
+        for event in value.get("events", [])
+        if event.get("notification", {}).get("sender", {}).get("cleanup")
+        not in {None, "absent"}
+    ]
+
+
+def report(value, version, *, reason=None, code=0, running=None, require_ready=False):
     holder = value.get("inbox", {})
     listener = value.get("listener")
     state = holder.get("state", "stopped")
     if running is False and state == "ready":
         state, reason = "recovery_required", reason or "listener_unreachable"
+    inbox_state = "unreachable" if running is False else holder.get("state", "stopped")
+    blockers = recovery_blockers(value)
+    sender_pending = stop_blockers(value)
+    if state == "ready" and (blockers or sender_pending):
+        state, reason = (
+            "recovery_required",
+            reason
+            or (
+                "sender_cleanup_unverified"
+                if sender_pending
+                else "original_evidence_unresolved"
+            ),
+        )
     reason = reason or holder.get("reason", "not_started")
+    if require_ready and state == "recovery_required" and not code:
+        code = EXIT_REFUSED
     grant = holder.get("wake", {})
     notification = grant.get("channel") or (grant.get("registration") or {}).get(
         "channel", "manual"
     )
     blocked = holder.get("wake_blocked")
     if grant and not blocked:
-        if not grant.get("registration"):
+        if not grant.get("registration") and not grant.get("candidates"):
             blocked = "awaiting_original_registration"
         elif not grant.get("verified"):
             blocked = "awaiting_completed_registration_turn"
+    channel_state = "manual"
+    if grant:
+        channel_state = "armed"
+        if inbox_state != "ready":
+            channel_state = "inactive"
+        elif blockers or sender_pending:
+            channel_state = "recovery_required"
+        elif grant.get("verified") and not blocked:
+            channel_state = "ready"
+        elif grant.get("verified"):
+            channel_state = "blocked"
+    if state == "ready" and channel_state in {"armed", "blocked"}:
+        state, reason = "armed", blocked or "native_channel_armed"
     gaps = {"herdr_subscription": ["native_replay"]}
     if notification != "tui-queue":
         gaps["native_tui_queue"] = ["no_active_isolated_lease"]
@@ -179,13 +236,23 @@ def report(value, version, *, reason=None, code=0, running=None):
             "implementation": holder.get("build"),
             "capability": "durable_inbox" if holder else None,
             "notification": notification,
+            "inbox_state": inbox_state,
+            "channel_state": channel_state,
             "notification_blocked": blocked,
+            "recovery_event_ids": [event["id"] for event in blockers],
+            "sender_cleanup_pending": len(sender_pending),
+            "channel_checked_at": grant.get("checked_at"),
+            "unconfirmed_receipt_count": sum(
+                event["handling"] != "resolved"
+                and event.get("attribution") in {"pending", "disputed"}
+                for event in value.get("events", [])
+            ),
             "capability_gaps": gaps,
             "unresolved_event_count": sum(
                 event["handling"] != "resolved" for event in value.get("events", [])
             ),
             "unknown_delivery_count": sum(
-                e.get("notification", {}).get("state") == "unknown"
+                e.get("notification", {}).get("state") in {"unknown", "submitted"}
                 for e in value.get("events", [])
             ),
             "pending_answer_count": sum(
@@ -291,8 +358,8 @@ def start_child(
         "endpoint": None,
         "established": resume and old["established"],
     }
-    if resume:
-        wake = old.get("wake")
+    if resume and old.get("wake"):
+        wake = old["wake"].copy()
     if wake is not None:
         record["wake"] = wake
     try:
@@ -339,6 +406,7 @@ def start_child(
         else EXIT_REFUSED
         if refused
         else EXIT_ISSUES,
+        require_ready=True,
     )
 
 
@@ -351,7 +419,12 @@ def stop(doc, value, version, authority):
 
     def transition(current, *, ended):
         active = owned(current, holder["generation"])
-        if ended and active["state"] in {"starting", "ready", "stopping"}:
+        ended = ended and not stop_blockers(current)
+        if (
+            ended
+            and active["established"]
+            and active["state"] in {"starting", "ready", "stopping"}
+        ):
             mark_gap(current, active["generation"])
         if active["established"]:
             record_due(current, active, datetime.now(timezone.utc))
@@ -365,20 +438,36 @@ def stop(doc, value, version, authority):
         require_scope(run, authority)
 
     try:
-        with observation.listener_lock(doc):
+        with run_ownership.transport_fence(doc, changing_owner=True):
+            from logbook_cli.services.monitoring_wake import reconcile_senders
+
+            if stop_blockers(value):
+                value, version = reconcile_senders(doc, value, version, guard)
+            try:
+                with observation.listener_lock(doc):
+                    value, version = observation._change(
+                        doc,
+                        version,
+                        lambda current: transition(current, ended=True),
+                        guard=guard,
+                    )
+                    return report(
+                        value,
+                        version,
+                        code=EXIT_REFUSED if stop_blockers(value) else 0,
+                    )
+            except LbError as exc:
+                if not str(exc.message).startswith("listener_busy:"):
+                    raise
             value, version = observation._change(
                 doc,
                 version,
-                lambda current: transition(current, ended=True),
+                lambda current: transition(current, ended=False),
                 guard=guard,
             )
-            return report(value, version)
-    except LbError as exc:
-        if not str(exc.message).startswith("listener_busy:"):
-            raise
-    value, version = observation._change(
-        doc, version, lambda current: transition(current, ended=False), guard=guard
-    )
+    except run_ownership.TransportInFlight:
+        value, version = snapshot(doc)
+        return report(value, version, reason="transport_in_flight", code=EXIT_REFUSED)
     confirmed = control(value["inbox"], b"stop")
     value, version = snapshot(doc)
     return report(
@@ -423,7 +512,8 @@ def lifecycle(
     if authority["coordinator"] and authority["coordinator"]["coordinator"] != identity:
         return report(value, version, reason="coordinator_changed", code=EXIT_REFUSED)
     if holder and (holder["owner"] != identity or holder["scope"] != authority):
-        if holder["state"] != "stopped" or action != "start":
+        allow_stop = action == "stop" and authority["coordinator"] is not None
+        if not allow_stop and (holder["state"] != "stopped" or action != "start"):
             return report(
                 value, version, reason="coordinator_changed", code=EXIT_REFUSED
             )
@@ -459,9 +549,25 @@ def lifecycle(
         latest, current = snapshot(doc)
         if current != version:
             return report(latest, current, reason="version_conflict", code=EXIT_REFUSED)
-        if action == "resume" and holder.get("wake"):
-            control(holder, b"rescan", timeout=0.5)
-        return report(latest, current)
+        if action == "resume":
+            if stop_blockers(latest):
+                from logbook_cli.services.monitoring_wake import reconcile_senders
+
+                try:
+                    with run_ownership.transport_fence(doc, changing_owner=True):
+                        latest, current = reconcile_senders(
+                            doc,
+                            latest,
+                            current,
+                            lambda run: require_scope(run, authority),
+                        )
+                except run_ownership.TransportInFlight:
+                    return report(
+                        latest, current, reason="transport_in_flight", code=EXIT_REFUSED
+                    )
+            if not control(holder, b"rescan", timeout=0.5):
+                return report(latest, current, running=False, code=EXIT_REFUSED)
+        return report(latest, current, require_ready=True)
     if action == "start" and holder.get("state", "stopped") != "stopped":
         return report(
             value, version, reason="resume_required", code=EXIT_REFUSED, running=False

@@ -80,44 +80,78 @@ commands for legacy documents under legacy authority. Supply the complete target
 set with verified full bindings and baselines. Read a fresh monitoring token
 before each mutation. Keep unchanged targets and their listener.
 
-The durable inbox is explicit opt-in. With authorization, an original local
+The durable inbox is explicit opt-in. With authorization, the original local
 Herdr coordinator can use `lb agent monitoring start LOG --delivery inbox
---expect-version TOKEN --json` to start one detached listener. Read
-`monitoring status` once to determine whether the current generation is ready.
-`capability: durable_inbox` and `notification: manual` mean that Events will
-be retained for human-triggered processing. They do not promise an automatic
-turn. Use the [monitoring contract](../../../docs/installable/lb-cli.md#post-turn-monitoring-admission)
-to give the bound execution seat the approved receipt shape and narrow write
-entry point for the original operation.
+--expect-version TOKEN --json`. Read `monitoring status LOG --json`: a ready
+inbox with manual notification stores Events for human-triggered processing.
+It does not wake an agent or complete a Task when a pane becomes idle.
+Arrange for the bound execution seat, using the matching CLI build, to publish
+`lb agent monitoring receipt LOG --generation N --input-file FILE
+--expect-version TOKEN --json` with the original operation and the current
+generation and token. Give each distinct same-state result or blocker its own
+receipt ID and each question its own ID and revision. Use the
+[receipt contract](../../../docs/installable/lb-cli.md#produce-a-durable-receipt)
+for source timestamps, early attribution and duplicate recovery.
 
-On explicit recovery read `monitoring context`, reconcile original receipts
-and any observation gap, then use `monitoring resume` with the current token
-if the listener was lost. Never redispatch work because a subscription was
-lost. Before reconfiguration, stop this inbox with `monitoring stop` and
-verify it has exited. Stop leaves Events pending and does not stop a foreground
-wait or settle work.
+If monitoring reports a disconnect, refusal or unknown attempt, read
+`monitoring context LOG --json` and `monitoring status LOG --json`. Preserve
+the original Run and coordinator term, exact native session/thread and server,
+Event, operation and any notice or message ID. Handle available Events
+manually and reconcile the original gap and attempt with actual evidence.
+Use `monitoring resume LOG --expect-version TOKEN --json` with a fresh token
+to recover the same listener or recheck a blocked channel. A recovery-required
+result keeps the affected scope fenced. Retire an ambiguous notice only for
+manual handling and retain its original outcome. Never repeat a business send
+or native notification because a listener failed or an exit status is ambiguous.
+Before transfer, reconfiguration or fallback to foreground, use
+`monitoring stop LOG --expect-version TOKEN --json` and verify exit. Stop keeps
+unresolved Events, cursors and original attempts, and leaves existing
+foreground waits alone. Continue manual recovery if an owned listener or
+sender cannot be proved stopped.
 
-For an approved dedicated workspace, choose exactly one of
-`tui-queue`, `orca-mail` or `orca-chat`. Follow the
-[native wake contract](../../../docs/installable/lb-cli.md#native-wake-in-a-dedicated-local-workspace)
-to enroll the native recipient under the existing signed Run term. For TUI,
-register and start in the original turn before its final marker. For Orca,
-pre-arm the exact chat from the Herdr coordinator, then register and finish
-the marker from that chat. No additional signature or input is required after
-the marker.
-Do not reuse a foreground user's session, a terminal mail handle as an Orca
-chat identity, or proof from an Orca execution seat. An unavailable gate
-leaves Events pending. The producer must still publish each distinct
-bound receipt even when the native status stays the same.
+For a dedicated local workspace with explicit native opt-in, follow the
+[native wake contract](../../../docs/installable/lb-cli.md#native-wake-in-a-dedicated-local-workspace).
+Choose exactly one route under the existing signed Run term:
 
-A native wake carries the durable locator. In the original returning turn,
-use `monitoring wake-read` followed by `monitoring wake-action` for each
-handled Event with fresh tokens. The latter records the real action for
-latency evidence. A queue warning or mail ID is not that evidence. Reconcile
-the original notice, or explicitly retire it for human recovery while
-retaining the attempted outcome. A busy, draft or unavailable gate never
-permits terminal input, transport switching, redispatch or repeated model
-waits.
+- **Codex TUI.** In the exact original Herdr coordinator turn, run
+  `monitoring wake-register LOG --input-file FILE --expect-version TOKEN --json`.
+  Use the returned token for `monitoring start LOG --delivery tui-queue
+  --expect-version TOKEN --json` in the same turn, then finish with the exact
+  returned assistant marker. The worker uses the native queue. Exit zero with
+  an active-writer warning leaves the original queue submission unknown.
+- **Orca native structured chat.** From the authorized Herdr coordinator,
+  resolve the exact chat and worktree instance using `lb agent orca find`,
+  then pre-arm with `monitoring start LOG --delivery orca-mail
+  --recipient-file FILE --expect-version TOKEN --json`. In the original chat,
+  register using that exact descriptor and finish with its marker. The worker
+  requires the completed marker in that chat's native history. A terminal mail
+  handle or an Orca execution seat proves no original chat identity. The
+  eligible scoped sender submits one question via native mail; compare the
+  exact message ID, sender and recipient with the live original-chat input.
+  Stored mail is not evidence of processing. The separately authorized
+  `orca-chat` option uses the original chat's native agent send without
+  `--now`, with a recorded request ID and bounded wait for that request.
+  Select it expressly at the start of a different authorized operation,
+  never as a retry or substitute for an existing mail attempt.
+
+Starting during registration can arm the inbox before the channel is ready.
+Use the distinct inbox and channel fields. No second signature or user input
+is needed after the marker when the worker gets a verified signal. A busy
+recipient, an unverified native identity, or a workspace with human input,
+drafts, or unverified isolation leaves the Events pending. Do not inspect
+composer text, submit it, send keys, steal focus or try another route. A
+later signal or an explicit `monitoring resume` can recheck eligibility.
+Orca idle alone supplies no verified signal. Preserve the manual path
+and do not imply unattended readiness while eligibility is unavailable.
+
+In the original returning turn, use
+`monitoring wake-read LOG LEAD --notice-id NOTICE --expect-version TOKEN --json`
+and then `monitoring wake-action LOG LEAD --notice-id NOTICE --target-id EVENT
+--action defer --action-id ID --input-file FILE --expect-version TOKEN --json`
+or the applicable resolve action. Refresh the token after reading and before
+each mutation. Reading establishes actual native input; the action records
+the first attributable handling. Receipt, queue exit, mail storage and a
+successful native turn do not establish that action.
 
 Claude Code prefers native Monitor running `lb agent wait --log LOG --stream
 --timeout SECONDS --expect-version TOKEN`. Without Monitor, run managed wait without

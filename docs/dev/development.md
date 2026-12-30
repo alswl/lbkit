@@ -108,6 +108,16 @@ identity is the binding evidence. Ordinary companion Markdown can remain
 without a Logbook projection. See the
 [workflow creation receipt contract](../installable/lifecycle-operations.md#workflow-creation-receipt).
 
+For the opt-in detached monitoring inbox, pin the coordinator and receipt
+producers to the same CLI build. The bound execution seat publishes a separate
+durable receipt for each distinct business result, blocker or question revision.
+The operator keeps the original operation identity, stops the inbox before
+ownership or configuration changes, and reconciles gaps or unknown delivery.
+Native opt-in additionally needs a dedicated original session and workspace
+without drafts, competing input or remote editors. Verify channel readiness
+separately from inbox admission and qualify each host on its own.
+See the [monitoring contract](../installable/lb-cli.md#post-turn-monitoring-admission).
+
 Keep template additions limited to verified local conventions and scope. Consumer
 decisions and incidents stay in their own records. Explicit legacy migration
 requires the consumer to quiesce affected runtime workflows and older clients

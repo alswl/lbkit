@@ -21,7 +21,6 @@ from logbook_cli.services import (
     captain_handoff,
 )
 from logbook_cli.services.common import load
-from logbook_cli.services.orca_ownership import active_binding
 from logbook_cli.services.task_coordination import native_binding
 
 RECEIPT_KINDS = {
@@ -151,32 +150,58 @@ def producer_binding(value):
     return matches[0], observed, caller["socket"]
 
 
-def require_operation(run, binding, operation_id):
+def operation_attribution(run, binding, operation_id):
     execution = run["execution"]
-    dispatch = execution.get("monitoring_dispatches", {}).get(
-        unified.digest(binding), {}
-    )
-    operation = execution["operations"].get(operation_id, {})
+    operation = execution.get("operations", {}).get(operation_id, {})
     request = operation.get("request", {})
-    task = execution["tasks"].get(request.get("task_id"), {})
-    assigned = active_binding(execution, request.get("task_id"))
+    task = execution.get("tasks", {}).get(request.get("task_id"), {})
+    original = task.get("execution_bindings", {}).get(request.get("binding_id"))
+    pickup = operation.get("herdr_pickup", {})
     if (
-        dispatch.get("operation_id") != operation_id
-        or operation.get("provenance") != "adapter"
-        or operation.get("outcome") != "submitted"
-        or operation.get("herdr_pickup", {}).get("revoked") is not None
-        or assigned is None
-        or request.get("binding_id") != assigned["id"]
-        or request.get("binding_digest") != unified.digest(assigned)
-        or assigned.get("assignment_revision") != task.get("assignment_revision")
-        or assigned.get("subject") != task.get("assignee")
-        or native_binding(assigned) != binding
-        or request.get("delivery") == "herdr_claim"
-        and not operation.get("herdr_pickup", {}).get("started")
+        operation.get("provenance") != "adapter"
+        or original is None
+        or request.get("run_id") != run.get("identity", {}).get("run_id")
+        or request.get("binding_digest") != unified.digest(original)
+        or request.get("session_id") != binding["session_id"]
+        or native_binding(original) != binding
     ):
         raise LbError(
             "receipt requires this target's submitted original operation", EXIT_REFUSED
         )
+    if operation.get("outcome") == "not_submitted" or pickup.get("revoked") is not None:
+        return "disputed"
+    if operation.get("outcome") != "submitted" or (
+        request.get("delivery") == "herdr_claim" and not pickup.get("started")
+    ):
+        return "pending"
+    return "confirmed"
+
+
+def require_operation(run, binding, operation_id):
+    if operation_attribution(run, binding, operation_id) != "confirmed":
+        raise LbError(
+            "receipt requires this target's submitted original operation", EXIT_REFUSED
+        )
+
+
+def refresh_receipts(value, run):
+    for event in value["events"]:
+        if event.get("attribution") != "pending":
+            continue
+        fact = event["observation"]
+        try:
+            event["attribution"] = operation_attribution(
+                run, fact["binding"], fact["operation_id"]
+            )
+        except LbError:
+            event["attribution"] = "disputed"
+
+
+def signal_receipts(doc, monitoring):
+    if monitoring and any(
+        event.get("attribution") == "pending" for event in monitoring["events"]
+    ):
+        async_monitoring.control(monitoring.get("inbox", {}), b"rescan", timeout=0.5)
 
 
 def receipt(root, log, input_file, token, generation):
@@ -195,9 +220,15 @@ def receipt(root, log, input_file, token, generation):
 
     def guard(run):
         async_monitoring.require_scope(run, holder["scope"])
-        require_operation(run, binding, payload["operation_id"])
+        latest = operation_attribution(run, binding, payload["operation_id"])
+        if attribution == "confirmed" and latest != "confirmed":
+            raise LbError(
+                "original operation changed; reread its evidence", EXIT_REFUSED
+            )
 
-    guard(async_monitoring.run_scope(doc))
+    run = async_monitoring.run_scope(doc)
+    async_monitoring.require_scope(run, holder["scope"])
+    attribution = operation_attribution(run, binding, payload["operation_id"])
 
     result = {}
 
@@ -226,14 +257,25 @@ def receipt(root, log, input_file, token, generation):
         event_id, added = append(
             current, index, key, kind, occurred_at=payload["occurred_at"], **facts
         )
-        result.update(event_id=event_id, replay=not added)
+        event = next(row for row in current["events"] if row["id"] == event_id)
+        if added or event.get("attribution") == "pending":
+            event["attribution"] = attribution
+        result.update(
+            event_id=event_id,
+            replay=not added,
+            attribution=event.get("attribution", attribution),
+        )
 
     value, version = observation._change(doc, token, commit, guard=guard)
     # This wake is only a hint to a local listener. If absent or lost, the
     # committed Event is already visible through monitoring context.
+    needs_signal = any(
+        event["id"] == result["event_id"] and event["handling"] == "pending"
+        for event in value["events"]
+    )
     return result | {
         "version_token": version,
-        "listener_notified": not result["replay"]
+        "listener_notified": needs_signal
         and async_monitoring.control(
             value["inbox"], b"receipt " + result["event_id"].encode(), timeout=0.5
         ),
@@ -358,13 +400,30 @@ class Inbox:
                 value["cursors"][index].update(reported="identity_changed", armed=False)
                 return
             state = wait_state.normalized(observed["state"])
-            observation.record_sample(
-                value,
-                index,
-                cursor
-                | {"state": state, "observed": True, "armed": state == "working"},
-                [],
-            )
+            updated = cursor | {
+                "state": state,
+                "observed": True,
+                "armed": state == "working",
+            }
+            position = wait_state.native_position(observed)
+            if position is not None:
+                previous = cursor.get("native_position")
+                if previous is not None and (
+                    previous["terminal_id"] != position["terminal_id"]
+                    or previous["state_change_seq"] > position["state_change_seq"]
+                ):
+                    append(
+                        value,
+                        index,
+                        f"native-position-gap:{holder['generation']}",
+                        "observation_gap",
+                        source="herdr_subscription",
+                    )
+                    updated["sequence"] = value["cursors"][index]["sequence"]
+                updated["native_position"] = position
+                if observed.get("completion_seq") == position["state_change_seq"] > 0:
+                    updated["native_completion"] = position
+            observation.record_sample(value, index, updated, [])
 
         await self.modify(update)
         if observed["binding"] != binding:
@@ -430,8 +489,7 @@ class Inbox:
             await self.validate_owner()
             if (index := self.panes[pane]) is not None:
                 await self.sample(index)
-            else:
-                self.rescan.set()
+            self.rescan.set()
 
     async def deliver(self):
         from logbook_cli.services import monitoring_wake
@@ -439,6 +497,8 @@ class Inbox:
         while True:
             await self.rescan.wait()
             self.rescan.clear()
+            run = async_monitoring.run_scope(self.doc)
+            await self.modify(lambda value, holder: refresh_receipts(value, run))
             task = asyncio.create_task(
                 asyncio.to_thread(
                     monitoring_wake.send,
@@ -472,7 +532,7 @@ class Inbox:
                 await self.for_targets(
                     lambda index: self.sample(index, initializing=True)
                 )
-                for pane in dict.fromkeys(buffered):
+                for pane in buffered:
                     if (index := self.panes[pane]) is not None:
                         await self.sample(index, initializing=True)
                 if self.stopping.is_set():
@@ -486,9 +546,8 @@ class Inbox:
                 pump = asyncio.create_task(self.pump(reader))
                 stop = asyncio.create_task(self.stopping.wait())
                 delivery = None
-                if self.holder.get("wake"):
-                    self.rescan.set()
-                    delivery = asyncio.create_task(self.deliver())
+                self.rescan.set()
+                delivery = asyncio.create_task(self.deliver())
                 try:
                     deadline_at = self.holder["deadline_at"]
                     timeout = (
@@ -502,7 +561,7 @@ class Inbox:
                             ).total_seconds(),
                         )
                     )
-                    tasks = {pump, stop}
+                    tasks = {pump, stop, delivery}
                     done, _ = await asyncio.wait(
                         tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
                     )
@@ -512,15 +571,18 @@ class Inbox:
                         done, _ = await asyncio.wait(
                             tasks, return_when=asyncio.FIRST_COMPLETED
                         )
-                    if pump in done and not self.stopping.is_set():
-                        pump.result()
+                    if not self.stopping.is_set():
+                        if pump in done:
+                            pump.result()
+                        if delivery in done:
+                            self.failure = "receipt_recovery_failed"
+                            delivery.result()
                 finally:
                     for task in (pump, stop):
                         task.cancel()
                     await asyncio.gather(pump, stop, return_exceptions=True)
-                    if delivery is not None:
-                        delivery.cancel()
-                        await asyncio.gather(delivery, return_exceptions=True)
+                    delivery.cancel()
+                    await asyncio.gather(delivery, return_exceptions=True)
         finally:
             server.close()
             await server.wait_closed()
@@ -528,9 +590,17 @@ class Inbox:
     async def end(self, *, failure):
         def finish(value, holder):
             if holder["state"] == "stopping":
-                holder.update(state="stopped", reason="cancelled", endpoint=None)
+                cleanup_pending = bool(async_monitoring.stop_blockers(value))
+                holder.update(
+                    state="stopping" if cleanup_pending else "stopped",
+                    reason="sender_cleanup_unverified"
+                    if cleanup_pending
+                    else "cancelled",
+                    endpoint=None,
+                )
             else:
-                mark_gap(value, self.generation)
+                if holder["established"]:
+                    mark_gap(value, self.generation)
                 holder.update(state="failed", reason=failure, endpoint=None)
 
         # Only record the end of our own generation if authority changed.
@@ -565,7 +635,8 @@ class Inbox:
         ended = False
         try:
             await self.end(failure=failure)
-            ended = True
+            value, _ = async_monitoring.snapshot(self.doc)
+            ended = value["inbox"]["state"] == "stopped"
         finally:
             os.close(self.lock_fd)
             for connection in self.stop_connections:

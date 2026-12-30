@@ -83,11 +83,15 @@ unnamed server. machine=`local` does not mean server=`local`; do not guess serve
 scope or substitute a pane/Agent ID. Use the same observed scope for execution
 binding and monitoring.
 
-A durable inbox or a native wake channel is opt-in. Use the
-[Herdr waiting procedure](references/herdr.md#wait-and-continue) to confirm
-the exact coordinator, dedicated workspace and enrolled channel before relying
-on post-turn delivery. Preserve Events and original attempts when native
-delivery cannot be verified.
+A durable inbox and every native wake route require explicit opt-in. Use the
+[Herdr waiting procedure](references/herdr.md#wait-and-continue) to distinguish
+inbox readiness from native channel eligibility. On a refused, busy, unsafe
+or ambiguous route, report the exact reason and keep the original coordinator,
+native session, server and operation. Preserve Events and drafts. Give the
+authorized manual recovery steps or a single bounded managed foreground wait
+with the current token and original handle. Never repeat the send, switch
+routes implicitly or schedule model polling. In a command-only plan, put
+critical conditions into shell comments and omit prohibited invocations.
 
 Use agent monitoring context/configure and managed wait for verified native
 sessions. Empty targets return no_targets; this is not business completion. Retain

@@ -1,4 +1,4 @@
-"""Owned native queue and mail transports for a controlled local test account."""
+"""Owned native queue and mail transports for a dedicated local workspace."""
 
 import hashlib
 import json
@@ -172,20 +172,74 @@ def wait_sender_origin(path):
         os.close(fd)
 
 
-def mail(path, binding, message, notice_id):
+def mail(path, binding, message, notice_id, persist):
     with tempfile.TemporaryDirectory(prefix="lb-notice-") as private:
         directory = Path(private)
+
+        def record(data):
+            persist({"cleanup": "unverified"} | data)
+            captain_handoff.save(directory, data, "origin")
+
         orca.notification(
             path,
             binding,
             notice_id,
             directory,
-            lambda data: captain_handoff.save(directory, data, "origin"),
+            record,
             monitoring_body=message,
+            before_create=lambda: persist({"cleanup": "creation_unverified"}),
         )
         origin = json.loads(captain_handoff.trusted_file(directory / "origin"))
+        try:
+            refused = captain_handoff.trusted_file(directory / "receipt.refused")
+        except FileNotFoundError:
+            refused = b""
+        if (
+            refused == b"preflight_refused\n"
+            and captain_handoff.trusted_file(directory / "sender").decode()
+            == origin["sender_handle"]
+        ):
+            return {"state": "not_submitted", "reason": "pre_send_gate_closed"}
         receipt = orca.notification_receipt(notice_id, directory, origin)
         return {"state": "submitted", "message_id": receipt["message_id"]}
+
+
+def mail_input(path, binding, sender, known_id, text, locator):
+    """Correlate the original message, its native recipient, and the live input."""
+    address = binding["runtime_locator"]["recipient"]["address"]
+    result = exact_request(
+        path,
+        binding,
+        "orchestration",
+        "inbox",
+        "--terminal",
+        address,
+        "--limit",
+        "100",
+        "--full",
+    )
+    rows = orca.rows(result, "messages")
+    header = "\n".join(line for line in text.splitlines() if line != locator)
+    matches = []
+    for row in rows:
+        identifier = row.get("messageId", row.get("message_id", row.get("id")))
+        if (
+            isinstance(identifier, str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}", identifier)
+            and row.get("from_handle") == sender
+            and row.get("to_handle") == address
+            and row.get("body") == locator
+            and (known_id is None or identifier == known_id)
+            and re.search(
+                r"(?<![\w:.-])" + re.escape(identifier) + r"(?![\w:.-])", header
+            )
+        ):
+            matches.append(identifier)
+    if len(matches) != 1:
+        raise LbError(
+            "original Orca mail ID is not correlated to chat input", EXIT_REFUSED
+        )
+    return matches[0]
 
 
 def exact_request(path, binding, *args):

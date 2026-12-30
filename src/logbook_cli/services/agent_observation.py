@@ -132,8 +132,26 @@ def event_action(root, log, event_id, action_id, input_file, token, dry_run, act
             observation.event_transition(fresh, event_id, action_id, action, payload)
         )
 
+    fact = event["observation"]
+    protected = (
+        fact.get("kind") == "observation_gap"
+        and fact.get("source") == "herdr_subscription"
+        or event.get("attribution") in {"pending", "disputed"}
+    )
+    guard = None
+    if action == "resolve" and protected:
+        from logbook_cli.services import run_ownership
+
+        if not payload.get("evidence") or "assessment" not in payload:
+            raise LbError(
+                "recovery resolution requires an assessment and evidence", EXIT_REFUSED
+            )
+        run_ownership.require_document_coordinator(doc)
+        guard = run_ownership.require_coordinator
     with lock:
-        _, version = observation._change(doc, token, mutate, dry_run=dry_run)
+        _, version = observation._change(
+            doc, token, mutate, dry_run=dry_run, guard=guard
+        )
     return {"event": results[0], "version_token": version, "dry_run": dry_run}
 
 

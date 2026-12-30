@@ -35,11 +35,10 @@ def deny(message):
 
 
 def notice_open(event):
-    return event.get("notification", {}).get("state") in {
-        "unknown",
-        "submitted",
-        "read",
-    }
+    record = event.get("notification", {})
+    return record.get("state") in {"unknown", "submitted", "read"} or (
+        record.get("transport_conflict") and not record.get("reconciliation")
+    )
 
 
 def register(root, log, input_file, token):
@@ -140,7 +139,7 @@ def register(root, log, input_file, token):
             value["wake_registration"] = registration
         else:
             enrollment = require_enrollment(value, channel, recipient, authority)
-            enrollment["registration"] = registration
+            stage_candidate(enrollment, registration)
 
     def guard(run):
         async_monitoring.require_scope(run, authority)
@@ -154,9 +153,24 @@ def register(root, log, input_file, token):
         async_monitoring.control(current["inbox"], b"rescan", timeout=0.5)
     return {
         "lease_id": lease_id,
+        "registration_state": "registered" if channel == "tui-queue" else "provisional",
         "final_assistant_marker": marker(registration),
         "version_token": version,
     }
+
+
+def stage_candidate(enrollment, registration):
+    # A caller with matching cwd supplies a challenge candidate, not a lease.
+    # Only the exact host transcript can promote it. A different local caller
+    # cannot reserve the enrollment by being first.
+    peers = enrollment.setdefault("candidates", [])
+    peers[:] = [
+        peer
+        for peer in peers
+        if peer["peer"] != registration["peer"]
+        and async_monitoring.date(peer["expires_at"]) > utc()
+    ][-7:]
+    peers.append(registration)
 
 
 def marker(registration):
@@ -228,13 +242,22 @@ def exclusive_orca(executable, recipient):
     expected = recipient["runtime_locator"]
     if (
         runtime != expected["runtime_id"]
-        or result.get("truncated") is not False
+        or result.get("truncated") is True
         or len(agents) != 1
         or agents[0].get("kind") != "chat"
         or orca.identity(agents[0].get("orcaSessionId")) != recipient["session_id"]
         or agents[0].get("worktreeId") != expected["worktree_id"]
     ):
         deny("Orca workspace must contain only the exact enrolled chat")
+    runtime, terminals = orca.request(
+        executable, "terminal", "list", "--worktree", selector, "--limit", "2"
+    )
+    if (
+        runtime != expected["runtime_id"]
+        or terminals.get("truncated") is True
+        or orca.rows(terminals, "terminals")
+    ):
+        deny("Orca workspace has other terminals or its topology is incomplete")
 
 
 def authenticate(registration, root, *, same_caller=False):
@@ -295,7 +318,11 @@ def ready(registration, doc, targets, *, opening=False):
         )
         agent = native.get("result", {}).get("agent", {})
         if (
-            agent.get("agent_status") not in {"idle", "done"}
+            any(
+                agent.get(key) != identity[key]
+                for key in ("workspace_id", "tab_id", "pane_id")
+            )
+            or agent.get("agent_status") not in {"idle", "done"}
             or agent.get("launch_pending") is True
             or agent.get("interactive_ready") is False
         ):
@@ -305,18 +332,23 @@ def ready(registration, doc, targets, *, opening=False):
             or last["final"] != marker(registration)
         ):
             deny("original TUI registration turn did not complete with the marker")
-        return path, None
+        return path, last["id"]
     exclusive_orca(path, recipient)
     snapshot = orca.transcript(recipient, path)
     if snapshot["state"] != "done":
         deny("Orca chat is busy or its completed turn is unverified")
     if opening:
-        orca_claim.require_reply(
+        proof = orca_claim.require_reply(
             snapshot,
             registration["baseline"],
             recipient["session_id"],
             marker(registration),
         )
+        if any(
+            row["role"] in {"user", "assistant"}
+            for row in snapshot["entries"][proof["position"] + 1 :]
+        ):
+            deny("Orca registration marker is not the exact final reply")
     return path, orca_claim.prefix(snapshot)
 
 
@@ -361,9 +393,10 @@ def authorize(doc, value, channel, recipient_file):
     return {"channel": channel, "recipient": recipient, "registration": None}
 
 
-def verify_grant(doc, holder):
+def verify_grant(doc, holder, lease=None):
     grant = holder["wake"]
-    lease = grant.get("registration")
+    if lease is None:
+        lease = grant.get("registration")
     if (
         not lease
         or lease["authority"] != holder["scope"]
@@ -388,20 +421,26 @@ def location(grant, event_id, notice_id):
     )
 
 
+def recovery_targets(value):
+    return [
+        event["observation"]["binding"]
+        for event in async_monitoring.recovery_blockers(value)
+        if event.get("observation", {}).get("kind") == "observation_gap"
+    ]
+
+
 def eligible_events(value):
     targets = [target["binding"] for target in value["targets"]]
+    gaps = recovery_targets(value)
     return [
         event
         for event in value["events"]
         if event["handling"] == "pending"
-        and "notification" not in event
+        and event.get("notification", {}).get("state") in {None, "not_submitted"}
+        and event.get("attribution") not in {"pending", "disputed"}
         and event["observation"].get("binding") in targets
-        and event["observation"].get("source")
-        in {
-            "bound_receipt",
-            "inbox_deadline",
-            "herdr_subscription",
-        }
+        and event["observation"].get("binding") not in gaps
+        and event["observation"].get("source") in {"bound_receipt", "inbox_deadline"}
     ]
 
 
@@ -438,10 +477,74 @@ def propose(value, generation, baseline, permitted):
     }
     # Only the lead Event owns the transcript prefix. Followers point at
     # this durable intent, so a large batch does not duplicate evidence.
-    eligible[0]["notification"] = record
-    for event in eligible[1:]:
-        event["notification"] = {k: v for k, v in record.items() if k != "baseline"}
+    for index, event in enumerate(eligible):
+        if previous := event.get("notification"):
+            event.setdefault("notification_history", []).append(previous)
+        event["notification"] = (
+            record
+            if index == 0
+            else {k: v for k, v in record.items() if k != "baseline"}
+        )
     return notice_id, message
+
+
+def check_channel(doc, holder, targets):
+    grant = holder["wake"]
+    lease = grant.get("registration")
+    if not lease:
+        choices = grant.get("candidates")
+        if not choices:
+            deny("awaiting_original_registration")
+        path = adapter.verify_executable(choices[-1]["cli"])
+        snapshot = orca.transcript(grant["recipient"], path)
+        if snapshot["state"] != "done":
+            deny("Orca chat is busy or its completed registration turn is unverified")
+        last = next(
+            (
+                row
+                for row in reversed(snapshot["entries"])
+                if row["role"] in {"user", "assistant"}
+            ),
+            {},
+        )
+        lease = next(
+            (
+                candidate
+                for candidate in choices
+                if last.get("role") == "assistant"
+                and last.get("text") == marker(candidate)
+            ),
+            None,
+        )
+        if not lease:
+            deny("the exact Orca chat has no completed registration challenge")
+    verify_grant(doc, holder, lease)
+    path, baseline = ready(lease, doc, targets, opening=not grant.get("verified"))
+    return lease, path, baseline
+
+
+def reconcile_senders(doc, value, version, guard):
+    lease = value["inbox"].get("wake", {}).get("registration")
+    if not lease:
+        return value, version
+    updated = {}
+    for record in async_monitoring.stop_blockers(value):
+        sender = record["sender"]
+        if sender.get("sender_handle"):
+            try:
+                path = adapter.verify_executable(lease["cli"])
+                cleanup = orca.sender_cleanup(path, lease["recipient"], sender)
+            except (LbError, OSError):
+                cleanup = "unverified"
+            updated[record["id"]] = sender | {"cleanup": cleanup}
+
+    def save(current):
+        for event in current["events"]:
+            record = event.get("notification", {})
+            if record.get("id") in updated and "sender" in record:
+                record["sender"] = updated[record["id"]]
+
+    return observation._change(doc, version, save, guard=guard)
 
 
 def send(doc, generation):
@@ -449,56 +552,59 @@ def send(doc, generation):
     holder = async_monitoring.owned(value, generation)
     if holder["state"] != "ready" or not holder.get("wake"):
         return
-    if any(notice_open(event) for event in value["events"]) or not eligible_events(
-        value
-    ):
+    if async_monitoring.stop_blockers(value):
         return
-    lease = holder["wake"].get("registration")
+    if holder["wake"].get("verified") and not eligible_events(value):
+        # TUI owner hints and explicit recovery can refresh a blocked channel.
+        if not holder.get("wake_blocked"):
+            return
 
     def guard(run):
-        if lease is None:
-            async_monitoring.require_scope(run, holder["scope"])
-            return
-        async_monitoring.require_scope(run, lease["authority"])
+        async_monitoring.require_scope(run, holder["scope"])
 
+    # Probes do not admit a send. Stop can fence the generation during them.
+    try:
+        lease, path, baseline = check_channel(doc, holder, value["targets"])
+    except (LbError, OSError, ValueError, KeyError) as error:
+        reason = (
+            error.message
+            if isinstance(error, LbError)
+            else "native wake evidence unavailable"
+        )
+
+        def blocked(current):
+            active = async_monitoring.owned(current, generation)
+            if active["state"] == "ready" and active["wake"] == holder["wake"]:
+                active["wake_blocked"] = reason
+                active["wake"]["checked_at"] = utc().isoformat()
+
+        observation._change(doc, None, blocked, guard=guard)
+        return
+
+    planned = []
+    permitted = {}
     with run_ownership.transport_fence(doc):
         run = async_monitoring.run_scope(doc)
         guard(run)
-        permitted = {}
         for event in eligible_events(value):
             try:
                 require_event_operation(run, event)
             except LbError:
                 continue
             permitted[event["id"]] = event
-        if not permitted:
-            return
-        try:
-            verify_grant(doc, holder)
-            path, baseline = ready(
-                lease, doc, value["targets"], opening=not holder["wake"].get("verified")
+
+        def intent(current):
+            active = async_monitoring.owned(current, generation)
+            if active["state"] != "ready" or active["wake"] != holder["wake"]:
+                return
+            active.pop("wake_blocked", None)
+            active["wake"].update(
+                registration=lease, verified=True, checked_at=utc().isoformat()
             )
-        except (LbError, OSError, ValueError, KeyError) as error:
-            reason = (
-                error.message
-                if isinstance(error, LbError)
-                else "native wake evidence unavailable"
-            )
-
-            def blocked(value):
-                current = async_monitoring.owned(value, generation)
-                if current["state"] == "ready":
-                    current["wake_blocked"] = reason
-
-            observation._change(doc, None, blocked, guard=guard)
-            return
-        planned = []
-
-        def intent(value):
-            result = propose(value, generation, baseline, permitted)
-            if result:
-                value["inbox"].pop("wake_blocked", None)
-                value["inbox"]["wake"]["verified"] = True
+            active["wake"].pop("candidates", None)
+            if async_monitoring.stop_blockers(current):
+                return
+            if result := propose(current, generation, baseline, permitted):
                 planned.append(result)
 
         def admit(run):
@@ -513,42 +619,85 @@ def send(doc, generation):
         notice_id, message = planned[0]
         recipient = lease["recipient"]
 
-        def not_submitted(value):
-            for event in value["events"]:
+        def not_submitted(current):
+            for event in current["events"]:
                 record = event.get("notification", {})
                 if record.get("id") == notice_id and record["state"] == "unknown":
                     record.update(state="not_submitted", reason="pre_send_gate_closed")
-            async_monitoring.owned(value, generation)["wake_blocked"] = (
-                "pre_send_gate_closed"
-            )
+            active = async_monitoring.owned(current, generation)
+            active["wake_blocked"] = "pre_send_gate_closed"
+            active["wake"]["checked_at"] = utc().isoformat()
 
         try:
-            if async_monitoring.date(lease["expires_at"]) <= utc():
-                deny("native wake authorization changed")
             latest, _ = async_monitoring.snapshot(doc)
             if async_monitoring.owned(latest, generation)["state"] != "ready":
                 deny("native wake listener stopped before submission")
-            path, _ = ready(lease, doc, latest["targets"])
+            path, current_baseline = ready(lease, doc, latest["targets"])
+            if current_baseline != baseline:
+                deny("native turn changed before submission")
+
+            def admit_invocation(current):
+                active = async_monitoring.owned(current, generation)
+                gaps = recovery_targets(current)
+                batch = [
+                    row
+                    for row in current["events"]
+                    if row.get("notification", {}).get("id") == notice_id
+                ]
+                if (
+                    active["state"] != "ready"
+                    or not batch
+                    or any(
+                        row["handling"] != "pending"
+                        or row["observation"]["binding"] in gaps
+                        for row in batch
+                    )
+                ):
+                    deny("native invocation was fenced before submission")
+                for row in batch:
+                    row["notification"]["phase"] = "admitted"
+
+            observation._change(doc, None, admit_invocation, guard=admit)
+            # Stop takes the exclusive side after this shared fence releases.
         except (OSError, ValueError, KeyError, LbError):
             observation._change(doc, None, not_submitted, guard=guard)
             return
+
+        def save_sender(sender):
+            def save(current):
+                for event in current["events"]:
+                    record = event.get("notification", {})
+                    if record.get("id") == notice_id and record["lead"] == event["id"]:
+                        record["sender"] = sender
+
+            observation._change(doc, None, save, guard=guard)
+
         try:
             transport = {
                 "tui-queue": adapter.queue,
                 "orca-chat": adapter.direct,
                 "orca-mail": lambda path, target, body: adapter.mail(
-                    path, target, body, notice_id
+                    path, target, body, notice_id, save_sender
                 ),
             }[lease["channel"]]
             outcome = transport(path, recipient, message)
         except (OSError, subprocess.SubprocessError, LbError, ValueError, KeyError):
             return  # Durable unknown, no retry on lost or ambiguous outcome.
 
-        def admitted(value):
-            for event in value["events"]:
+        def admitted(current):
+            if outcome["state"] == "not_submitted":
+                active = async_monitoring.owned(current, generation)
+                active["wake_blocked"] = "pre_send_gate_closed"
+                active["wake"]["checked_at"] = utc().isoformat()
+            for event in current["events"]:
                 record = event.get("notification", {})
                 if record.get("id") == notice_id:
                     if record["state"] in {"read", "handled"}:
+                        if record.get("mail_id") not in {
+                            None,
+                            outcome.get("message_id"),
+                        }:
+                            record["transport_conflict"] = True
                         record["transport"] = outcome
                     else:
                         record.update(state=outcome["state"], transport=outcome)
@@ -601,7 +750,21 @@ def read_notice(doc, lease, record):
         or message not in inputs[-1]["text"].splitlines()
     ):
         deny("the original native chat turn has no matching notice input")
-    return unified.digest(inputs[-1])
+    turn = unified.digest(inputs[-1])
+    if lease["channel"] == "orca-mail":
+        sender = record.get("sender", {}).get("sender_handle")
+        if not sender:
+            deny("original Orca mail sender has not been recorded")
+        message_id = adapter.mail_input(
+            path,
+            recipient,
+            sender,
+            record.get("mail_id") or record.get("transport", {}).get("message_id"),
+            inputs[-1]["text"],
+            message,
+        )
+        return turn, message_id
+    return turn
 
 
 def consume(
@@ -628,6 +791,7 @@ def consume(
     if (
         not lease
         or record.get("state") in {"retired", "not_submitted"}
+        or record.get("transport_conflict")
         or any(
             (record.get(k) != v)
             for k, v in (
@@ -638,7 +802,8 @@ def consume(
         )
     ):
         deny("original native notice not found")
-    turn = read_notice(doc, lease, record)
+    proof = read_notice(doc, lease, record)
+    turn, mail_id = proof if isinstance(proof, tuple) else (proof, None)
     selected = []
     if action_id is not None:
         target = rows.get(target_id)
@@ -663,6 +828,10 @@ def consume(
                 continue
             if note.get("turn") not in (None, turn):
                 deny("notice was already claimed by a different turn")
+            if mail_id is not None:
+                if note.get("transport", {}).get("message_id", mail_id) != mail_id:
+                    deny("Orca mailbox evidence differs from the stored send receipt")
+                note["mail_id"] = mail_id
             if action_id is None:
                 if note["state"] != "handled":
                     note.setdefault("read_at", utc().isoformat())
@@ -728,6 +897,8 @@ def retire(root, log, event_id, notice_id, token, basis):
         if not rows:
             deny("unknown native notice")
         for record in rows:
+            if record.get("transport_conflict"):
+                record["reconciliation"] = basis
             if record["state"] in {"unknown", "submitted", "read"}:
                 record.update(
                     state="retired",

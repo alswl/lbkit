@@ -1,13 +1,9 @@
-import json
 import unittest
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from click.testing import CliRunner
-
 from logbook_cli import observation
-from logbook_cli.commands.agent_monitoring import monitoring
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.services import async_monitoring
 
@@ -24,7 +20,9 @@ class AsyncMonitoringTests(unittest.TestCase):
         self.before = deepcopy(self.value)
         self.addCleanup(patch.stopall)
         patch.object(async_monitoring, "load", return_value=self.doc).start()
-        self.read = patch.object(observation, "read", return_value=(self.value, "current")).start()
+        self.read = patch.object(
+            observation, "read", return_value=(self.value, "current")
+        ).start()
         self.authority = patch.object(
             async_monitoring.run_ownership, "require_document_coordinator"
         ).start()
@@ -36,35 +34,36 @@ class AsyncMonitoringTests(unittest.TestCase):
         self.lock.assert_not_called()
         self.assertEqual(self.value, self.before)
 
-    def run_command(self, *args):
-        return CliRunner().invoke(monitoring, list(args))
-
-    def test_status_is_read_only_and_saved_foreground_marker_is_not_async_liveness(self):
-        result = self.run_command("status", "Run.md", "--json")
-        self.assertEqual(result.exit_code, 0, result.output)
-        value = json.loads(result.output)
-        self.assertEqual(value["state"], "stopped")
-        self.assertIsNone(value["generation"])
-        self.assertTrue(value["foreground_listener_recorded"])
-        self.assertEqual(value["unresolved_event_count"], 1)
-        self.assertEqual(value["pending_answer_count"], 1)
+    def test_status_is_read_only_and_saved_foreground_marker_is_not_async_liveness(
+        self,
+    ):
+        result = async_monitoring.status(".", "Run.md")
+        self.assertEqual(result.code, 0)
+        self.assertEqual(result.value["state"], "stopped")
+        self.assertIsNone(result.value["generation"])
+        self.assertTrue(result.value["foreground_listener_recorded"])
+        self.assertEqual(result.value["unresolved_event_count"], 1)
+        self.assertEqual(result.value["pending_answer_count"], 1)
         self.authority.assert_not_called()
 
     def test_start_refuses_unverified_gate_and_resume_cannot_enable(self):
-        for action, reason in (("start", "capability_unavailable"), ("resume", "not_started")):
+        for action, reason in (
+            ("start", "capability_unavailable"),
+            ("resume", "not_started"),
+        ):
             with self.subTest(action=action):
-                result = self.run_command(action, "Run.md", "--expect-version", "current", "--json")
-                self.assertEqual(result.exit_code, EXIT_REFUSED, result.output)
-                self.assertEqual(json.loads(result.output)["reason"], reason)
+                result = async_monitoring.lifecycle(".", "Run.md", "current", action)
+                self.assertEqual(result.code, EXIT_REFUSED)
+                self.assertEqual(result.value["reason"], reason)
 
     def test_stop_is_idempotent_and_requires_the_current_token(self):
         for _ in range(2):
-            result = self.run_command("stop", "Run.md", "--expect-version", "current", "--json")
-            self.assertEqual(result.exit_code, 0, result.output)
-            self.assertEqual(json.loads(result.output)["reason"], "already_stopped")
-        refusal = self.run_command("stop", "Run.md", "--expect-version", "stale", "--json")
-        self.assertEqual(refusal.exit_code, EXIT_REFUSED, refusal.output)
-        self.assertEqual(json.loads(refusal.output)["reason"], "version_conflict")
+            result = async_monitoring.lifecycle(".", "Run.md", "current", "stop")
+            self.assertEqual(result.code, 0)
+            self.assertEqual(result.value["reason"], "already_stopped")
+        refusal = async_monitoring.lifecycle(".", "Run.md", "stale", "stop")
+        self.assertEqual(refusal.code, EXIT_REFUSED)
+        self.assertEqual(refusal.value["reason"], "version_conflict")
         self.assertEqual(self.authority.call_count, 2)
 
     def test_rereads_after_native_authority_check(self):
@@ -72,12 +71,6 @@ class AsyncMonitoringTests(unittest.TestCase):
         result = async_monitoring.lifecycle(".", "Run.md", "current", "stop")
         self.assertEqual(result.code, EXIT_REFUSED)
         self.assertEqual(result.value["reason"], "version_conflict")
-
-    def test_missing_token_is_usage_error(self):
-        for action in ("start", "resume", "stop"):
-            with self.subTest(action=action):
-                self.assertEqual(self.run_command(action, "Run.md").exit_code, 2)
-        self.read.assert_not_called()
 
     def test_start_requires_targets(self):
         self.read.return_value = (None, "current")

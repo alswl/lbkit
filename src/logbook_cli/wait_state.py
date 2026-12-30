@@ -56,7 +56,7 @@ def question_identity(question):
 
 def cursor_fields_valid(cursor, target):
     required = set(initial(target))
-    optional = {"dispatch_id", "working_dispatch", "last_completion", "question_identity"}
+    optional = {"dispatch_id", "working_dispatch", "last_completion", "question_identity", "native_position", "native_completion"}
     if not required <= cursor.keys() <= required | optional:
         return False
     if "question_identity" in cursor and (
@@ -68,12 +68,10 @@ def cursor_fields_valid(cursor, target):
         isinstance(cursor[key], str) and bool(cursor[key])
         for key in ("dispatch_id", "working_dispatch")
         if key in cursor
-    ) and (
-        "last_completion" not in cursor
-        or (
-            isinstance(cursor["last_completion"], dict)
-            and native_position(cursor["last_completion"]) == cursor["last_completion"]
-        )
+    ) and all(
+        isinstance(cursor[key], dict) and native_position(cursor[key]) == cursor[key]
+        for key in ("last_completion", "native_position", "native_completion")
+        if key in cursor
     )
 
 

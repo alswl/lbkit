@@ -261,8 +261,22 @@ def sender_preflight(executable, binding, selector, origin_path, *, event_driven
         raise LbError("Orca sender terminal placement changed", EXIT_REFUSED)
     verify_selector(executable, binding, selector)
     inspect(binding, executable)
-    if event_driven and transcript(binding, executable)["state"] != "done":
-        raise LbError("Orca notification chat is busy or unverified", EXIT_REFUSED)
+    if event_driven:
+        scope, inventory_result = request(
+            executable, "terminal", "list", "--worktree", selector, "--limit", "2"
+        )
+        terminals = rows(inventory_result, "terminals")
+        if (
+            scope != expected_runtime
+            or inventory_result.get("truncated") is True
+            or len(terminals) != 1
+            or terminals[0].get("handle") != handle
+            or terminal_identity(terminals[0], binding) != actual
+            or transcript(binding, executable)["state"] != "done"
+        ):
+            raise LbError(
+                "Orca notification chat or sender isolation is unverified", EXIT_REFUSED
+            )
 
 
 def notification_command(executable, address, notice, output, sender, *, resume=False, guard=None, monitoring_body=None):
@@ -306,10 +320,15 @@ def notification_command(executable, address, notice, output, sender, *, resume=
             "sender_preflight(sys.argv[2],json.loads(sys.argv[3]),sys.argv[4],sys.argv[5],"
             f"event_driven={monitoring_body is not None})"
         )
+        refused = shlex.quote(str(output) + ".refused")
+        on_refusal = (
+            f"{{ printf '%s\\n' preflight_refused > {refused}; exit 1; }}; "
+            if monitoring_body is not None else "exit 1; "
+        )
         checked = shlex.join([
             sys.executable, "-I", "-B", "-c", entry, str(source), executable,
             json.dumps(binding, separators=(",", ":")), selector, str(origin),
-        ]) + " || exit 1; "
+        ]) + " || " + on_refusal
     shell = (
         'test -n "$ORCA_TERMINAL_HANDLE" || exit 1; '
         f'printf "%s" "$ORCA_TERMINAL_HANDLE" > {shlex.quote(str(sender))} || exit 1; '
@@ -320,7 +339,7 @@ def notification_command(executable, address, notice, output, sender, *, resume=
     return "exec " + shlex.join(["/bin/sh", "-c", shell])
 
 
-def notification(executable, binding, notice, directory, record_sender, *, resume=False, monitoring_body=None):
+def notification(executable, binding, notice, directory, record_sender, *, resume=False, monitoring_body=None, before_create=None):
     """Use a dedicated Orca shell and retain its original send receipt."""
     selector = notification_selector(executable, binding)
     output, sender = directory / "receipt", directory / "sender"
@@ -328,6 +347,8 @@ def notification(executable, binding, notice, directory, record_sender, *, resum
         key: binding[key] for key in ("adapter", "machine", "session_id", "runtime_locator")
     }
     target["work_context"] = {"working_directory": binding["work_context"]["working_directory"]}
+    if before_create is not None:
+        before_create()
     runtime, result = request(
         executable, "terminal", "create", "--worktree", selector, "--command",
         notification_command(

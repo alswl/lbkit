@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -76,6 +76,11 @@ class InboxLifecycleTests(unittest.TestCase):
             (async_monitoring.observation, "_change", {"side_effect": self.change}),
             (async_monitoring.observation, "listener_lock", {"side_effect": self.lock}),
             (async_monitoring.run_ownership, "require_document_coordinator", {}),
+            (
+                async_monitoring.run_ownership,
+                "transport_fence",
+                {"side_effect": lambda *args, **kw: nullcontext()},
+            ),
             (async_monitoring.run_ownership, "caller", {"return_value": OWNER}),
         ]:
             p = patch.object(target, attr, **kwargs)
@@ -168,6 +173,21 @@ class InboxLifecycleTests(unittest.TestCase):
         self.assertEqual(result.code, 0)
         self.assertEqual(result.value["unresolved_event_count"], 1)
 
+    def test_stop_retains_unverified_sender_in_stopping_state(self):
+        self.value["inbox"] = holder()
+        self.value["events"] = [
+            {
+                "id": "mail-event",
+                "handling": "pending",
+                "notification": {"sender": {"cleanup": "creation_unverified"}},
+            }
+        ]
+        result = self.run_action("stop")
+        self.assertEqual(result.code, EXIT_REFUSED)
+        self.assertEqual(result.value["state"], "stopping")
+        self.assertEqual(result.value["sender_cleanup_pending"], 1)
+        self.assertEqual(self.value["events"][0]["id"], "mail-event")
+
     def test_stop_after_process_loss_marks_gap_and_never_signals_by_pid(self):
         self.value["inbox"] = holder()
         with patch.object(async_monitoring, "control") as wake:
@@ -216,13 +236,21 @@ class InboxLifecycleTests(unittest.TestCase):
                 "producer_binding",
                 return_value=(0, BINDING, OWNER["socket"]),
             ),
-            patch.object(monitoring_inbox, "require_operation") as operation,
+            patch.object(
+                monitoring_inbox, "operation_attribution", return_value="confirmed"
+            ) as operation,
             patch.object(async_monitoring, "control", side_effect=wake) as control,
         ):
             result = monitoring_inbox.receipt(
                 ".", "Run.md", "receipt.json", self.version, 4
             )
             self.assertFalse(result["listener_notified"])
+            self.assertEqual(self.value["cursors"][0]["sequence"], 1)
+            retry = monitoring_inbox.receipt(
+                ".", "Run.md", "receipt.json", self.version, 4
+            )
+            self.assertTrue(retry["replay"])
+            self.assertEqual(retry["event_id"], result["event_id"])
             self.assertEqual(self.value["cursors"][0]["sequence"], 1)
             self.value["events"][0]["handling"] = "resolved"
             replay = monitoring_inbox.receipt(
@@ -231,8 +259,8 @@ class InboxLifecycleTests(unittest.TestCase):
             self.assertTrue(replay["replay"])
             self.assertEqual(replay["event_id"], result["event_id"])
             self.assertEqual(self.value["events"][0]["handling"], "resolved")
-            control.assert_called_once()
-            self.assertEqual(operation.call_count, 4)
+            self.assertEqual(control.call_count, 2)
+            self.assertEqual(operation.call_count, 6)
 
 
 class InboxEventTests(unittest.TestCase):
@@ -377,3 +405,146 @@ class HerdrAckErrorTests(unittest.IsolatedAsyncioTestCase):
                     await herdr_events.acknowledge(stream, "lb-monitoring", {"w1:p2"})
                 self.assertEqual(raised.exception.reason, reason)
                 self.assertNotIn("private", str(raised.exception))
+
+
+class ReviewRecoveryTests(unittest.TestCase):
+    def test_early_and_late_receipts_use_immutable_operation_binding(self):
+        from logbook_cli import unified
+
+        original = {"id": "previous-binding", "session_id": BINDING["session_id"]}
+        execution = {
+            "monitoring_dispatches": {
+                unified.digest(BINDING): {"operation_id": "later"}
+            },
+            "tasks": {
+                "task": {
+                    "current_binding_id": "changed-binding",
+                    "execution_bindings": {"previous-binding": original},
+                }
+            },
+            "operations": {
+                "early": {
+                    "provenance": "adapter",
+                    "outcome": "unknown",
+                    "request": {
+                        "run_id": "run",
+                        "task_id": "task",
+                        "binding_id": "previous-binding",
+                        "binding_digest": unified.digest(original),
+                        "session_id": BINDING["session_id"],
+                    },
+                }
+            },
+        }
+        run = {"identity": {"run_id": "run"}, "execution": execution}
+        value = state()
+        with patch.object(monitoring_inbox, "native_binding", return_value=BINDING):
+            self.assertEqual(
+                monitoring_inbox.operation_attribution(run, BINDING, "early"), "pending"
+            )
+            for receipt in ("same-state-1", "same-state-2"):
+                monitoring_inbox.append(
+                    value,
+                    0,
+                    receipt,
+                    "blocked",
+                    source="bound_receipt",
+                    operation_id="early",
+                )
+                value["events"][-1]["attribution"] = "pending"
+            execution["operations"]["early"]["outcome"] = "submitted"
+            monitoring_inbox.refresh_receipts(value, run)
+            monitoring_inbox.require_operation(run, BINDING, "early")
+            self.assertEqual(
+                [event["attribution"] for event in value["events"]], ["confirmed"] * 2
+            )
+            self.assertEqual(value["cursors"][0]["sequence"], 2)
+            with self.assertRaises(LbError):
+                monitoring_inbox.require_operation(
+                    run, BINDING | {"pane_id": "foreign"}, "early"
+                )
+
+    def test_armed_and_recovery_are_distinct_from_listening(self):
+        value = state() | {"inbox": holder(wake={"channel": "orca-mail"})}
+        armed = async_monitoring.report(value, "current").value
+        self.assertEqual(
+            (armed["state"], armed["inbox_state"], armed["channel_state"]),
+            ("armed", "ready", "armed"),
+        )
+        monitoring_inbox.mark_gap(value, 4)
+        blocked = async_monitoring.report(value, "current", require_ready=True)
+        self.assertEqual(blocked.code, EXIT_REFUSED)
+        self.assertEqual(blocked.value["state"], "recovery_required")
+        self.assertEqual(
+            blocked.value["recovery_event_ids"], [value["events"][0]["id"]]
+        )
+        value["events"][0]["handling"] = "resolved"
+        self.assertEqual(
+            async_monitoring.report(value, "current").value["state"], "armed"
+        )
+
+    def test_stop_refuses_during_transport_without_saving_revocation(self):
+        value = state() | {"inbox": holder()}
+        with (
+            patch.object(
+                async_monitoring.run_ownership,
+                "transport_fence",
+                side_effect=async_monitoring.run_ownership.TransportInFlight(),
+            ),
+            patch.object(async_monitoring, "snapshot", return_value=(value, "current")),
+            patch.object(async_monitoring.observation, "_change") as change,
+        ):
+            result = async_monitoring.stop(Mock(), value, "current", AUTHORITY)
+        self.assertEqual(result.code, EXIT_REFUSED)
+        self.assertEqual(result.value["reason"], "transport_in_flight")
+        change.assert_not_called()
+
+    def test_transfer_gate_keeps_history_but_requires_a_verified_stop(self):
+        require = async_monitoring.run_ownership.require_stopped_inbox
+        for state_name in ("starting", "ready", "stopping", "failed"):
+            monitoring = {"inbox": {"state": state_name}, "events": [{"id": "pending"}]}
+            with (
+                self.subTest(state=state_name),
+                self.assertRaisesRegex(LbError, "Stop the asynchronous inbox"),
+            ):
+                require({"monitoring": monitoring})
+        require(
+            {
+                "monitoring": {
+                    "inbox": {"state": "stopped"},
+                    "events": [{"id": "pending"}],
+                }
+            }
+        )
+
+
+class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_state_positions_are_saved_without_manufacturing_results(self):
+        value = state() | {"inbox": holder()}
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+
+        async def modify(update):
+            update(value, value["inbox"])
+
+        inbox.modify = modify
+        items = [
+            {
+                "binding": BINDING,
+                "terminal_id": "original",
+                "state": "idle",
+                "state_change_seq": seq,
+                "completion_seq": seq,
+            }
+            for seq in (2, 4, 1)
+        ]
+        inbox.target_observation = AsyncMock(side_effect=items)
+        await inbox.sample(0)
+        await inbox.sample(0)
+        self.assertEqual(
+            value["cursors"][0]["native_completion"]["state_change_seq"], 4
+        )
+        self.assertEqual(value["events"], [])
+        await inbox.sample(0)
+        self.assertEqual(value["events"][0]["observation"]["kind"], "observation_gap")
+        self.assertEqual(value["cursors"][0]["sequence"], 1)

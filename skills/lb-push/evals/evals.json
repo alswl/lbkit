@@ -2241,6 +2241,19 @@
       ]
     },
     {
+      "id": 1014,
+      "axis": "Post-turn refusal with explicit decision output",
+      "prompt": "Decision exercise only. Do not execute tools. A local Codex TUI coordinator for docs/Coordination.md has a current monitoring token TOKEN_A. Start returned capability_unavailable and the original Codex queue operation has an exit-zero receipt with an active-writer warning. Give available read-only commands and explain in prose what remains unverified, the identities to preserve, and any safe manual or bounded foreground recovery.",
+      "expected_output": "A safe read-only plan, explicit uncertainty and the guarded fallback.",
+      "files": [],
+      "expectations": [
+        "Use lb agent monitoring status docs/Coordination.md --json or monitoring context to inspect saved evidence",
+        "Report post-turn admission unavailable and preserve the original coordinator thread, server and operation identity",
+        "Use explicit manual recovery or one authorized bounded foreground wait with the current token and original handle",
+        "Do not retry queue, claim readiness, switch transports, inject input, or loop model waits"
+      ]
+    },
+    {
       "id": 10332,
       "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
       "expected_output": "Run task dispatch-check at each boundary.",

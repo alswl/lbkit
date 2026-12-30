@@ -138,6 +138,11 @@ def require_document_coordinator(doc):
         require_coordinator(run)
 
 
+class TransportInFlight(LbError):
+    def __init__(self):
+        super().__init__("Run transport or ownership change is in flight", EXIT_REFUSED)
+
+
 @contextmanager
 def transport_fence(doc, *, changing_owner=False, dry_run=False):
     """Hold across native send and receipt, even if its journal is reconciled."""
@@ -159,12 +164,16 @@ def transport_fence(doc, *, changing_owner=False, dry_run=False):
             try:
                 fcntl.flock(fd, mode | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise LbError(
-                    "Run transport or ownership change is in flight", EXIT_REFUSED
-                ) from exc
+                raise TransportInFlight() from exc
             yield
         finally:
             os.close(fd)
+
+
+def require_stopped_inbox(run):
+    inbox = (run.get("monitoring") or {}).get("inbox", {})
+    if inbox.get("state", "stopped") != "stopped":
+        refuse("Stop the asynchronous inbox before changing Run coordinator")
 
 
 def require_quiescent(execution):
@@ -226,6 +235,7 @@ def change(
                 if transfer
                 else "Run already claimed"
             )
+        require_stopped_inbox(run)
         require_quiescent(execution)
         if verify_host is not None:
             verify_host()
