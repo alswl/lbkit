@@ -453,8 +453,12 @@ class Inbox:
             for index, collector in enumerate(self.collectors)
             if not collector.failed and collector.mode in ("auto", "subscribe")
         }
-        if self.panes or self.holder.get("wake"):
-            self.panes.setdefault(self.holder["owner"]["pane_id"], None)
+        owner_pane = self.holder["owner"]["pane_id"]
+        if self.panes or self.holder.get("wake") or any(
+            c.mode == "subscribe" and c.binding["pane_id"] == owner_pane
+            for c in self.collectors
+        ):
+            self.panes.setdefault(owner_pane, None)
         self.retry = [asyncio.Event() for _ in self.collectors]
         self.reopen = asyncio.Event()
         self.disconnected = False
@@ -628,6 +632,10 @@ class Inbox:
         if terminal and "watch_policy" in self.holder:
             self.fence_binding(binding)
             self.terminal.add(index)
+            # A shared pane still carries owner checks after its target retires.
+            pane = binding["pane_id"]
+            if pane == self.holder["owner"]["pane_id"] and self.panes.get(pane) == index:
+                self.panes[pane] = None
 
         def update(value, holder):
             if holder["state"] == "ready" and not self.faulted.is_set():

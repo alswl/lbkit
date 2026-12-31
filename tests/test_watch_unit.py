@@ -544,3 +544,72 @@ class WatchTests(IsolatedAsyncioTestCase):
         self.assertEqual(inbox.hints.get_nowait(), "w1:p4")
         self.assertEqual(inbox.hints.get_nowait(), "w1:p1")
         self.assertTrue(inbox.hints.empty())
+
+    async def test_coordinator_hints_survive_overlapping_target_retirement(self):
+        for cold in (False, True):
+            for healthy in (False, True):
+                with self.subTest(cold=cold, healthy=healthy):
+                    await self.check_owner_overlap(cold, healthy)
+
+    async def check_owner_overlap(self, cold, healthy):
+        _, value = self.mixed(watch_modes=["subscribe", "poll"])
+        pane = BINDING["pane_id"]
+        config = value["inbox"]
+        config["owner"] = config["owner"] | {"pane_id": pane}
+        expected = {pane}
+        if healthy:
+            third = {"binding": BINDING | {"session_id": "c", "pane_id": "w1:p4"}}
+            value["targets"].append(third)
+            value["cursors"].append(wait_state.initial(third))
+            config["watch_modes"].append("subscribe")
+            expected.add("w1:p4")
+        if cold:
+            value["cursors"][0]["reported"] = "identity_changed"
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+        if not cold:
+            inbox.modify = AsyncMock()
+            inbox.target_observation = AsyncMock(
+                return_value={"binding": BINDING | {"agent_id": "new"}, "state": "idle"}
+            )
+            with self.assertRaises(monitoring_inbox.TerminalBinding):
+                await inbox.sample(0)
+            await inbox.fail_target(0)
+        self.assertIn(0, inbox.terminal)
+        subscribed = set()
+
+        @asynccontextmanager
+        async def subscribe(path, panes, **kwargs):
+            subscribed.update(panes)
+            reader = asyncio.StreamReader()
+            reader.feed_data(
+                b'{"event":"pane.agent_status_changed","data":{"pane_id":"w1:p2"}}\n'
+            )
+            reader.feed_eof()
+            yield reader, [pane]
+
+        with patch.object(herdr_events, "subscribe", subscribe):
+            async with inbox.stream() as (reader, buffered):
+                self.assertEqual(subscribed, expected)
+                self.assertEqual(buffered, [pane])
+                with self.assertRaises(herdr_events.SubscriptionError):
+                    await inbox.consume_frames(reader, inbox.hints)
+        self.assertEqual(inbox.hints.qsize(), 1)
+        inbox.sample = AsyncMock()
+        inbox.validate_owner = AsyncMock()
+        inbox.rescan.clear()
+        pump = asyncio.create_task(inbox.pump(inbox.hints))
+        try:
+            await asyncio.wait_for(inbox.rescan.wait(), 1)
+            inbox.validate_owner.assert_awaited_once()
+            inbox.sample.assert_not_awaited()
+            self.assertTrue(inbox.collectors[0].failed)
+            self.assertFalse(inbox.collectors[1].failed)
+            if healthy:
+                inbox.hints.put_nowait("w1:p4")
+                inbox.rescan.clear()
+                await asyncio.wait_for(inbox.rescan.wait(), 1)
+                inbox.sample.assert_awaited_once_with(2)
+        finally:
+            pump.cancel()
+            await asyncio.gather(pump, return_exceptions=True)
