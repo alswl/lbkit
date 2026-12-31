@@ -47,8 +47,11 @@ Do not claim any observed status or completed operation in a query plan.
 
 ## Guidance handoff hold
 
-Check `lb agent guidance-handoff inspect --json` before advancing a Captain
-that may be in a [legacy signed guidance handoff](../../docs/installable/lb-cli.md#legacy-signed-guidance-records). During
+When an actual signed guidance handoff may restrict this Captain, verify the
+bound Logbook and inspection authority, then use
+`lb agent guidance-handoff inspect --log LOG --json`. Do not enumerate the
+operator's registry for synthetic, routine read-only or unrelated recovery.
+Follow the [legacy signed guidance handoff](../../docs/installable/lb-cli.md#legacy-signed-guidance-records). During
 the hold, read and reconcile within the permitted recovery flow. Do not
 progress any task for this Captain, including work authorized earlier.
 
@@ -82,6 +85,25 @@ machine: read top-level server.session, using lb scope `default` for a running
 unnamed server. machine=`local` does not mean server=`local`; do not guess server
 scope or substitute a pane/Agent ID. Use the same observed scope for execution
 binding and monitoring.
+
+A durable inbox and every native wake route require explicit opt-in. Begin a
+monitoring explanation with the observed inbox and channel status. If explaining
+the lifecycle of an already enabled inbox, give the first-enable command as
+setup only, then show saved-context inspection, gap and attempt reconciliation
+before resume, and stop with unresolved Events preserved. An Orca structured
+chat ID identifies the original conversation. State that a terminal handle
+identifies a shell or mail sender and cannot substitute for that chat whenever
+recovering mail or comparing mail and direct chat. Use the
+[Herdr waiting procedure](references/herdr.md#wait-and-continue) to distinguish
+inbox readiness from native channel eligibility. On a refused, busy, unsafe
+or ambiguous route, report the exact reason and keep the original coordinator,
+native session, server and operation. Preserve Events and drafts. Give the
+authorized manual recovery steps from the saved context through the guarded
+Event action, or give a single bounded managed foreground command with a
+current token and the original listener handle. Include the exact server scope
+and stable operation identifier in the preservation instructions. Never repeat the send, switch
+routes implicitly or schedule model polling. In a command-only plan, put
+critical conditions into shell comments and omit prohibited invocations.
 
 Use agent monitoring context/configure and managed wait for verified native
 sessions. Empty targets return no_targets; this is not business completion. Retain
@@ -222,8 +244,11 @@ an executor returned or the user asked for status.
    without resend. Separately authorized external UI handling uses prepare before
    the action and caller-evidence reconcile afterward. Follow the exact commands
    in [Herdr collaboration](references/herdr.md). Receipt, handling and business
-   completion remain separate. For missing input, inspect authorized sources first,
-   then ask the responsible person the smallest concrete missing decision.
+   completion remain separate. Open the exact attention target and read its
+   request. For input missing from authorized sources that the current user can
+   supply, ask the user directly for the exact item, pointer or decision. Keep
+   the affected work open and preserve other workers' pending work. Route the
+   question elsewhere only when the saved authority requires a different respondent.
 7. Handle each worker return in this order.
    1. Receive and correlate the return with its dispatch receipt. Keep the result
       pending review. Receipt of a return does not accept the result.
@@ -247,9 +272,12 @@ an executor returned or the user asked for status.
    finished responsibility. Preserve broader takeover scope and any real pending
    owner or in-flight work; a checked Task must not hide those obligations.
 8. Continue with the next authorized action until the endpoint, explicit pause,
-   real blocker or human gate. Answer an intervening status question read-only,
-   then check the current facts and take the next action within the existing
-   authorization. Reuse an already-cleared gate while its scope and evidence
+   real blocker or human gate. For an intervening status question, first read the
+   minimum saved status and give the user the concrete current state and pending
+   work **before opening the raw return or its attachments**. An announcement of
+   the checks you will run does not give status. Then open the original return, reconcile it, and take the
+   next already-authorized action in the same turn. A pause ends advancement,
+   with any in-flight responsibility reported separately. Reuse an already-cleared gate while its scope and evidence
    still apply. Resolve any new gate before its affected
    action. A standalone status request authorizes no execution. Explicit
    stop/read-only steering wins.
@@ -263,12 +291,13 @@ before retry; a new operation ID does not make an unknown send safe to repeat.
 Retain the in-flight binding and explicitly record that Captain owns its unresolved
 handling and late replies, including in the pause status and handoff report.
 
-Prefer foreground tool waiting and result handling within the current turn; this
-requires no new-turn wake. Preflight records actual inner/outer yield limits and
-model continuations over a long no-event window, plus working/tool-wait UI and
-steer/queue behavior. No automated post-turn wake injection is provided. A detached
-PID alone is insufficient; qualify that separate capability without rejecting a
-working same-turn path or claiming unmeasured zero model polling.
+Prefer foreground waiting within the current turn unless the verified opt-in
+path is ready. Preflight records actual inner/outer yield limits and model
+continuations over a long no-event window, plus working/tool-wait UI and
+steer/queue behavior. A native registration authorizes its chosen queue or
+mail channel only. A detached PID or stored receipt does not prove post-turn
+handling. Keep the same-turn route available and measure no-event behavior
+for each host independently.
 Installation, skill discovery, runtime integration and session readiness are
 separate observations. Missing/stale setup does not authorize personal hook updates.
 

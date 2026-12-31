@@ -7,6 +7,7 @@ import os
 import stat
 import uuid
 from contextlib import contextmanager
+from copy import deepcopy
 
 from logbook_cli import state
 from logbook_cli.document import EXIT_PATH, EXIT_REFUSED, LbError
@@ -64,6 +65,15 @@ def validate(value):
         value.get("answers"), list
     ):
         raise ValueError("invalid event/answer collections")
+    if "inbox" in value:
+        from logbook_cli.services.async_monitoring import validate_record
+
+        validate_record(value["inbox"])
+        holder = value["inbox"]
+        if "watch_policy" in holder and holder["revision"] == value["revision"]:
+            from logbook_cli.adapters import watch
+
+            watch.collectors(holder, targets)
 
 
 def decode_for_migration(data):
@@ -230,6 +240,8 @@ def _configure(doc, targets, contexts, expected, dry_run):
     value, current, before = _snapshot(doc)
     if expected != current:
         raise LbError("version_conflict: reread observation context", EXIT_REFUSED)
+    if value and value.get("inbox", {}).get("state", "stopped") != "stopped":
+        raise LbError("stop the asynchronous inbox before configuring targets", EXIT_REFUSED)
     path = scope(doc)
     value = value or {
         "format": "lb-observation",
@@ -237,6 +249,7 @@ def _configure(doc, targets, contexts, expected, dry_run):
         "events": [],
         "answers": [],
     }
+    normalize_source_positions(value)
     bindings = [item["binding"] for item in targets]
     for answer in value["answers"]:
         if (
@@ -308,7 +321,24 @@ def encode(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True) + "\n").encode()
 
 
-def admit(value, *, new_work=True):
+def compact_gap_reconciled(value):
+    from logbook_cli import unified
+
+    compact = value.get("saturated_exit", {})
+    reconciliation = value.get("saturated_exit_reconciliation", {})
+    return bool(compact.get("gap")) and (
+        reconciliation.get("generation") == compact.get("generation")
+        and reconciliation.get("exit_sha256") == unified.digest(compact)
+    )
+
+
+def compact_gap_pending(value):
+    return bool(
+        value.get("saturated_exit", {}).get("gap")
+    ) and not compact_gap_reconciled(value)
+
+
+def admit(value, *, new_work=True, terminal=False):
     """Account for actual bytes and every outstanding completion before a write.
 
     Reservations are derived from protected durable state, never a caller quota.
@@ -317,6 +347,7 @@ def admit(value, *, new_work=True):
     """
     events, answers = value["events"], value["answers"]
     batch = len(value["targets"]) if new_work else 0
+    lifecycle = lifecycle_slots(value)
     pending = sum(event.get("handling") != "resolved" for event in events)
     steps = sum(
         {"unknown": 2, "submitted": 1, "confirmed": 0, "not_submitted": 0}.get(
@@ -325,18 +356,33 @@ def admit(value, *, new_work=True):
         for answer in answers
     )
     history = sum(len(row.get("history", [])) for row in [*events, *answers])
-    reserved_history = pending + steps + batch
+    reserved_history = pending + steps + batch + lifecycle
     # One batch event plus its conclusion/history; one conclusion and one history
     # record per pending Event; receipt plus history per remaining Answer step.
     reserved_bytes = LIFECYCLE_RESERVE + RECORD_LIMIT * (
-        3 * batch + 2 * pending + 2 * steps
+        3 * (batch + lifecycle) + 2 * pending + 2 * steps
     )
-    if (
-        len(events) + batch > EVENT_LIMIT
+    exhausted = (
+        len(events) + batch + lifecycle > EVENT_LIMIT
         or len(answers) > ANSWER_LIMIT
         or history + reserved_history > HISTORY_LIMIT
         or len(encode(value)) + reserved_bytes > STATE_LIMIT
-    ):
+    )
+    holder = value.get("inbox", {})
+    compact_exit = (
+        terminal
+        and not new_work
+        and holder.get("state") == "stopped"
+        and (
+            value.get("saturated_exit", {}).get("generation") == holder.get("generation")
+            or compact_gap_reconciled(value)
+        )
+        and len(events) <= EVENT_LIMIT
+        and len(answers) <= ANSWER_LIMIT
+        and history <= HISTORY_LIMIT
+        and len(encode(value)) <= STATE_LIMIT
+    )
+    if exhausted and not compact_exit:
         raise LbError(
             "capacity_exceeded: completion space must remain available", EXIT_REFUSED
         )
@@ -352,6 +398,27 @@ def admit(value, *, new_work=True):
                 raise LbError(
                     "capacity_exceeded: completion record exceeds 16 KiB", EXIT_REFUSED
                 )
+
+
+def lifecycle_slots(value):
+    holder = value.get("inbox", {})
+    if holder.get("state") not in {"starting", "ready", "stopping", "failed"}:
+        return 0
+    from logbook_cli import unified
+
+    keys = {f"herdr-gap:{holder['generation']}"}
+    if holder.get("deadline_at") is not None:
+        keys.add(f"deadline:{holder['epoch']}")
+    observed = {
+        (fact["event_id"], unified.digest(fact["binding"]))
+        for row in value["events"]
+        if (fact := row["observation"]).get("event_id") in keys
+    }
+    return sum(
+        (key, unified.digest(target["binding"])) not in observed
+        for key in keys
+        for target in value["targets"]
+    )
 
 
 def _evidence_bounds(value):
@@ -376,7 +443,7 @@ def _evidence_bounds(value):
             _evidence_bounds(item)
 
 
-def _publish(doc, data, before, *, create=False):
+def _publish(doc, data, before, *, create=False, guard=None):
     from logbook_cli.services.workflow_pairs import guard_structural_write
 
     guard_structural_write(doc.root, doc.path)
@@ -385,6 +452,8 @@ def _publish(doc, data, before, *, create=False):
 
         with unified.writer(doc.root, doc.path):
             target, value = unified.locate(doc.root, doc.path, required=True)
+            if guard is not None:
+                guard(value)
             current = (
                 None if value["monitoring"] is None else encode(value["monitoring"])
             )
@@ -445,12 +514,58 @@ def listener_lock(doc, *, create=False):
                 raise LbError(
                     "listener_busy: observation already has a listener", EXIT_REFUSED
                 ) from exc
-            yield
+            yield fd
         finally:
             os.close(fd)
 
 
-def _change(doc, expected, mutate, *, new_work=False, dry_run=False):
+def source_position(value, binding):
+    from logbook_cli import unified
+
+    return value.get("source_positions", {}).get(unified.digest(binding), {})
+
+
+def save_source_position(value, binding, **position):
+    from logbook_cli import unified
+
+    value.setdefault("source_positions", {}).setdefault(unified.digest(binding), {}).update(position)
+
+
+def stored_cursors(value):
+    yield from value.get("cursors", ())
+    for row in value.get("retired", {}).values():
+        yield row["context"]
+
+
+def normalize_source_positions(value):
+    for cursor in stored_cursors(value):
+        sources = {}
+        for field in ("native_position", "native_completion"):
+            if field in cursor:
+                sources[field] = cursor.pop(field)
+        if sources:
+            current = source_position(value, cursor["binding"])
+            save_source_position(value, cursor["binding"], **(sources | current))
+
+
+def change_with_run(doc, mutate):
+    """Reduce against observation and execution from the same authoritative image."""
+    from logbook_cli import unified
+
+    with writer(doc), unified.writer(doc.root, doc.path):
+        path, run = unified.locate(doc.root, doc.path, required=True)
+        value = run["monitoring"]
+        if value is None:
+            raise LbError("observation_not_configured", EXIT_REFUSED)
+        before = encode(value)
+        normalize_source_positions(value)
+        mutate(value, run)
+        if encode(value) != before:
+            admit(value, new_work=False)
+            unified.publish_run(doc.root, path, run, requires_dependencies=False)
+
+
+def _change(doc, expected, mutate, *, new_work=False, dry_run=False, guard=None, terminal=False):
     """Apply an owned delta to fresh protected state; never save a stale snapshot."""
     with writer(doc):
         value, token, before = _snapshot(doc)
@@ -461,14 +576,74 @@ def _change(doc, expected, mutate, *, new_work=False, dry_run=False):
         if expected is not None and token != expected:
             raise LbError("version_conflict: reread observation context", EXIT_REFUSED)
         canonical_before = encode(value)
+        normalize_source_positions(value)
         mutate(value)
         data = encode(value)
         if data == canonical_before:
             return value, token
-        admit(value, new_work=new_work)
+        admit(value, new_work=new_work, terminal=terminal)
         if not dry_run and data != before:
-            _publish(doc, data, before)
+            _publish(doc, data, before, guard=guard)
         return value, token if dry_run else version_token(scope(doc), data)
+
+
+def mark_possible_native_overlap(value, rows):
+    """Keep ambiguous cross-source evidence separate and hold automatic delivery."""
+    for row in rows:
+        fact = row["observation"]
+        if fact.get("kind") != "settled" or not fact.get("operation_id"):
+            continue
+        for other in value["events"]:
+            evidence = other["observation"]
+            if (
+                other is row or evidence.get("kind") != "settled"
+                or evidence.get("operation_id") != fact["operation_id"]
+                or evidence.get("binding") != fact.get("binding")
+            ):
+                continue
+            if fact.get("source") == "bound_receipt" and evidence.get("native_completion"):
+                receipt, observed = row, other
+            elif evidence.get("source") == "bound_receipt" and fact.get("native_completion"):
+                receipt, observed = other, row
+            else:
+                continue
+            peers = receipt.setdefault("possible_native_overlap", [])
+            if observed["id"] not in peers:
+                peers.append(observed["id"])
+
+
+def record_sample(value, index, cursor, events):
+    """Merge a sample inside the listener's existing protected state transaction."""
+    current = value["cursors"][index]
+    binding = value["targets"][index]["binding"]
+    if cursor["binding"] != binding or any(e["binding"] != binding for e in events):
+        raise LbError("invalid_transition: sample binding changed", EXIT_REFUSED)
+    if cursor["sequence"] < current["sequence"]:
+        raise LbError("invalid_transition: sample cursor moved backwards", EXIT_REFUSED)
+
+    cursor = deepcopy(cursor)
+    # Durable event evidence owns the question revision. Older readers expect
+    # the persisted cursor without this transient observation field.
+    cursor.pop("question_identity", None)
+    value["cursors"][index] = cursor
+    existing = {event["id"] for event in value["events"]}
+    canonical_binding = json.dumps(binding, separators=(",", ":"), sort_keys=True)
+    key_prefix = value["id"] + ":" + hashlib.sha256(canonical_binding.encode()).hexdigest()
+    added = []
+    for event in events:
+        key = key_prefix + ":" + event["event_id"]
+        if key not in existing:
+            saved = {
+                "id": key,
+                "observation": deepcopy(event),
+                "handling": "pending",
+                "history": [],
+            }
+            value["events"].append(saved)
+            existing.add(key)
+            added.append(saved)
+    mark_possible_native_overlap(value, added)
+    return added
 
 
 @contextmanager

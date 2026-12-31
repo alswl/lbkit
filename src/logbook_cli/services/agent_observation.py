@@ -66,11 +66,7 @@ def configure(root, log, input_file, token, dry_run):
     return observation.configure(doc, targets, contexts, token, dry_run)
 
 
-def event_action(root, log, event_id, action_id, input_file, token, dry_run, action):
-    from contextlib import nullcontext
-
-    doc = load(root, log, load_dependencies=False)
-    payload = _input(doc, input_file)
+def validate_event_action(payload, action_id, action):
     try:
         required = (
             {"reason", "responsible_party"}
@@ -108,6 +104,14 @@ def event_action(root, log, event_id, action_id, input_file, token, dry_run, act
             raise ValueError("invalid action ID")
     except (ValueError, TypeError, KeyError) as exc:
         raise LbError(str(exc), EXIT_USAGE) from exc
+
+
+def event_action(root, log, event_id, action_id, input_file, token, dry_run, action):
+    from contextlib import nullcontext
+
+    doc = load(root, log, load_dependencies=False)
+    payload = _input(doc, input_file)
+    validate_event_action(payload, action_id, action)
     value, current = observation.read(doc)
     if token != current:
         raise LbError("version_conflict: reread observation context", EXIT_REFUSED)
@@ -128,8 +132,31 @@ def event_action(root, log, event_id, action_id, input_file, token, dry_run, act
             observation.event_transition(fresh, event_id, action_id, action, payload)
         )
 
+    fact = event["observation"]
+    protected = (
+        fact.get("kind") == "observation_gap"
+        and fact.get("source") == "herdr_subscription"
+        or event.get("attribution") in {"pending", "disputed"}
+        or bool(event.get("possible_native_overlap"))
+    )
+    guard = None
+    if action == "resolve" and protected:
+        from logbook_cli.services import run_ownership
+
+        evidence_field = (
+            "obsolete" if fact.get("kind") == "needs_input" else "assessment"
+        )
+        if not payload.get("evidence") or evidence_field not in payload:
+            raise LbError(
+                f"recovery resolution requires {evidence_field} and evidence",
+                EXIT_REFUSED,
+            )
+        run_ownership.require_document_coordinator(doc)
+        guard = run_ownership.require_coordinator
     with lock:
-        _, version = observation._change(doc, token, mutate, dry_run=dry_run)
+        _, version = observation._change(
+            doc, token, mutate, dry_run=dry_run, guard=guard
+        )
     return {"event": results[0], "version_token": version, "dry_run": dry_run}
 
 
@@ -234,7 +261,9 @@ def answer_submit(root, log, event_id, operation_id, input_file, token, dry_run,
                 "dry_run": dry_run,
             }
         if mode == "adapter":
-            native_question = wait_state.question_identity(event["observation"].get("question"))
+            native_question = wait_state.question_identity(
+                event["observation"].get("question")
+            )
             if native_question is None:
                 raise LbError(
                     "identity_missing: saved Event lacks a question ID or revision. "

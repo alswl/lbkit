@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import nullcontext
+from datetime import datetime
 from pathlib import Path
 from threading import Thread
 
@@ -237,6 +238,56 @@ def authorize(doc, run, task_id, cwd, identity, term, binding_id, assignment_rev
         refuse(f"Managed edit refused by Task authority ({code})")
 
 
+def local_edit(root, log, task_id, input_file, ownership_id):
+    """Publish one version-checked file under an explicit local takeover."""
+    from logbook_cli.services.agent_observation import _input
+
+    doc = load(root, log)
+    _, _, current = execution.read(doc)
+    _, envelope = unified.locate(doc.root, doc.path, required=True)
+    projected = execution.projection(current, envelope["execution"], task_id=task_id)
+    scope = (projected.get("takeover") or {}).get("local_scope")
+    if not scope or not doc.markdown_authority:
+        refuse("Local edit requires an explicit scoped takeover")
+    cwd = Path(scope["directory"])
+    verify_local(doc, task_id, cwd, ownership_id)
+    return edit(
+        root,
+        log,
+        cwd,
+        cwd,
+        task_id,
+        None,
+        None,
+        None,
+        _input(doc, input_file),
+        local_owner=ownership_id,
+    )
+
+
+def verify_local(doc, task_id, cwd, ownership_id):
+    _, _, current = execution.read(doc)
+    _, envelope = unified.locate(doc.root, doc.path, required=True)
+    projected = execution.projection(current, envelope["execution"], task_id=task_id)
+    scope = (projected.get("takeover") or {}).get("local_scope")
+    if (
+        not scope
+        or Path(scope["directory"]) != cwd
+        or cwd.resolve() != cwd
+        or (projected.get("ownership") or {}).get("id") != ownership_id
+    ):
+        refuse("Local ownership or directory changed")
+    result = task_authority.query(
+        str(doc.root), str(doc.path), task_id, "captain", "edit", check=True
+    )
+    if (
+        result.code
+        or result.value["decision"].get("basis") != "explicit_local_takeover"
+    ):
+        refuse("Local takeover no longer authorizes this edit")
+    return datetime.fromisoformat(scope["expires_at"])
+
+
 def edit(
     root,
     log,
@@ -249,6 +300,7 @@ def edit(
     request,
     *,
     verify_host=None,
+    local_owner=None,
 ):
     if not isinstance(request, dict) or set(request) != {
         "path",
@@ -276,6 +328,11 @@ def edit(
             verify_host()
         current_doc = load(root, log)
         _, run = unified.locate(current_doc.root, current_doc.path, required=True)
+        if local_owner is not None:
+            expiry = verify_local(current_doc, task_id, cwd, local_owner)
+            if business_target(cwd, write_dir, request["path"]) != destination:
+                refuse("Local edit target changed")
+            return expiry
         if binding_id is None:
             # A new protected Agent has no native session until it starts.
             # Resolve its first binding under the writer lock and retain it
@@ -300,13 +357,38 @@ def edit(
             ) from exc
         verify()
         with state.open_directory(write_dir, destination.parent) as parent_fd:
+            expires_at = None
 
             def before_replace():
-                verify()
+                nonlocal expires_at
+                expires_at = verify()
+                if local_owner is None:
+                    verify_directories()
+
+            def verify_directories():
                 if not os.path.samestat(os.fstat(worktree_fd), cwd.stat()):
                     refuse("Managed worktree changed before publication")
                 if not os.path.samestat(os.fstat(parent_fd), destination.parent.stat()):
                     refuse("Managed edit parent directory changed before publication")
+
+            def publication_check():
+                with (
+                    state.open_directory(cwd, cwd) as current_worktree,
+                    state.open_directory(
+                        write_dir, destination.parent
+                    ) as current_parent,
+                ):
+                    if not (
+                        os.path.samestat(
+                            os.fstat(worktree_fd), os.fstat(current_worktree)
+                        )
+                        and os.path.samestat(
+                            os.fstat(parent_fd), os.fstat(current_parent)
+                        )
+                    ):
+                        refuse("Local edit directories changed before publication")
+                if expires_at is None or task_authority.policy.now() >= expires_at:
+                    refuse("Local edit expired before publication")
 
             try:
                 with state.open_regular(write_dir, destination) as handle:
@@ -331,12 +413,18 @@ def edit(
                 previous,
                 mode=mode & 0o777,
                 before_replace=before_replace,
+                publication_check=publication_check
+                if local_owner is not None
+                else None,
             )
     return {
         "path": request["path"],
         "sha256": hashlib.sha256(desired).hexdigest(),
-        "binding_id": binding_id,
-        "assignment_revision": revision,
+        **(
+            {"ownership_id": local_owner}
+            if local_owner is not None
+            else {"binding_id": binding_id, "assignment_revision": revision}
+        ),
     }
 
 

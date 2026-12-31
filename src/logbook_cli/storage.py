@@ -289,7 +289,7 @@ def recover(root: Path, path: Path, expected: str | None, dry_run: bool) -> dict
 
 def replace_bytes_at(
     directory: int, name: str, data: bytes, expected: bytes | None, *,
-    mode: int = 0o600, before_replace=None,
+    mode: int = 0o600, before_replace=None, publication_check=None,
 ) -> None:
     """Atomic single-file CAS relative to a pinned, caller-locked directory.
 
@@ -315,6 +315,8 @@ def replace_bytes_at(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if publication_check is not None and before_replace is not None:
+            before_replace()
         try:
             current_fd = os.open(
                 name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
@@ -323,12 +325,17 @@ def replace_bytes_at(
             current = None
         else:
             with os.fdopen(current_fd, "rb") as handle:
-                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode) or (
+                    publication_check is not None and info.st_nlink != 1
+                ):
                     raise LbError("unsafe atomic file target", EXIT_REFUSED)
                 current = handle.read(len(expected or b"") + 1)
         if current != expected:
             raise LbError("version_conflict: atomic file changed", EXIT_REFUSED)
-        if before_replace is not None:
+        if publication_check is not None:
+            publication_check()
+        elif before_replace is not None:
             before_replace()
         if expected is None:
             os.link(

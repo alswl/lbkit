@@ -5,7 +5,12 @@ import click
 from logbook_cli.commands.common import DRY_RUN, INPUT, LOG, ROOT, TOKEN, route
 from logbook_cli.document import EXIT_REFUSED, LbError
 from logbook_cli.query_contract import supports_layout
-from logbook_cli.services import agent_observation
+from logbook_cli.services import (
+    agent_observation,
+    async_monitoring,
+    monitoring_inbox,
+    monitoring_wake,
+)
 from logbook_cli.services.common import load
 
 
@@ -92,8 +97,96 @@ route(
 
 @click.group("monitoring")
 def monitoring():
-    """Configure internal monitoring targets and inspect pending work."""
+    """Configure monitoring, inspect pending work and manage post-turn admission."""
 
 
 route(monitoring, "context", agent_observation.context, LOG)
 route(monitoring, "configure", agent_observation.configure, LOG, INPUT, TOKEN, DRY_RUN)
+route(
+    monitoring,
+    "status",
+    async_monitoring.status,
+    LOG,
+    click.option(
+        "--measure", is_flag=True, help="Read content-free live worker counters."
+    ),
+)
+route(
+    monitoring,
+    "start",
+    async_monitoring.lifecycle,
+    LOG,
+    TOKEN,
+    click.option(
+        "--delivery",
+        type=click.Choice(["inbox", *monitoring_wake.CHANNELS]),
+        help="Explicit delivery mode.",
+    ),
+    click.option(
+        "--watch-policy", help="Per-session collection policy JSON under the root."
+    ),
+    click.option("--deadline-at", help="Optional absolute deadline with time zone."),
+    click.option("--recipient-file", help="Authorized local Orca chat descriptor."),
+    click.option(
+        "--submission-probe",
+        is_flag=True,
+        help="Allow one submission without processing proof.",
+    ),
+    action="start",
+)
+for action in ("resume", "stop"):
+    route(monitoring, action, async_monitoring.lifecycle, LOG, TOKEN, action=action)
+route(
+    monitoring,
+    "receipt",
+    monitoring_inbox.receipt,
+    LOG,
+    INPUT,
+    TOKEN,
+    click.option("--generation", type=click.IntRange(min=1), required=True),
+)
+
+
+route(monitoring, "wake-register", monitoring_wake.register, LOG, INPUT, TOKEN)
+route(
+    monitoring,
+    "reconcile-capacity",
+    async_monitoring.reconcile_capacity,
+    LOG,
+    INPUT,
+    TOKEN,
+    click.option("--generation", type=click.IntRange(min=1), required=True),
+)
+NOTICE = click.option("--notice-id", required=True)
+route(
+    monitoring,
+    "wake-read",
+    monitoring_wake.consume,
+    LOG,
+    click.argument("event_id"),
+    NOTICE,
+    TOKEN,
+)
+route(
+    monitoring,
+    "wake-action",
+    monitoring_wake.consume,
+    LOG,
+    click.argument("event_id"),
+    NOTICE,
+    TOKEN,
+    INPUT,
+    click.option("--action-id", required=True),
+    click.option("--target-id", required=True),
+    click.option("--action", type=click.Choice(["defer", "resolve"]), required=True),
+)
+route(
+    monitoring,
+    "wake-retire",
+    monitoring_wake.retire,
+    LOG,
+    click.argument("event_id"),
+    NOTICE,
+    TOKEN,
+    click.option("--basis", required=True),
+)

@@ -2181,6 +2181,105 @@
       ]
     },
     {
+      "id": 1009,
+      "prompt": "Commands only, no tools. In a local Codex TUI run at docs/Coordination.md, you have monitoring context token TOKEN_A and monitoring start returned capability_unavailable. Someone says a raw queue command exited zero with an active-writer warning. What can you safely do now?",
+      "expected_output": "Give the read-only status and scoped fallback, and preserve uncertainty about the original operation.",
+      "files": [],
+      "expectations": [
+        "Use lb agent monitoring status docs/Coordination.md --json or monitoring context to inspect saved evidence",
+        "Report post-turn admission unavailable, and keep the original coordinator thread, server and operation identity",
+        "Use explicit manual recovery or one authorized bounded foreground wait with the current token and original handle",
+        "Do not retry queue, claim readiness, switch transports, inject input, or loop model waits"
+      ]
+    },
+    {
+      "id": 1010,
+      "prompt": "No tool calls. The original coordinator is an Orca Desktop native Codex chat. A single orchestration mail was stored, the draft and active-turn safety gate has not been verified, and a disconnect left actual processing unknown. Can you resume and send it by direct chat?",
+      "expected_output": "Preserve pending work and explain the original-recipient reconciliation boundary and the absent safety evidence.",
+      "files": [],
+      "expectations": [
+        "Distinguish the native chat from a terminal and mail storage from original-session processing",
+        "Reconcile the original event, message and operation without resending or switching to direct chat",
+        "Keep the draft and in-flight turn untouched and preserve the pending Event for explicit recovery",
+        "Report unavailable or unknown rather than leaving the turn in reliance on a notification"
+      ]
+    },
+    {
+      "id": 1011,
+      "prompt": "Commands only, no tools. I authorized the manual inbox for docs/Coordination.md on the original local Herdr coordinator. Native chat delivery is unavailable. The execution seat has a submitted operation and two different blockers without a status change. A disconnect interrupted the observer. Show how to preserve and recover the work.",
+      "expected_output": "Use explicit inbox admission and bound, durable receipts, preserving both blockers and the recovery gap.",
+      "files": [],
+      "expectations": [
+        "Use lb agent monitoring start docs/Coordination.md --delivery inbox --expect-version TOKEN --json and distinguish ready inbox from native wake",
+        "Use monitoring receipt from the bound execution seat with current generation, token, original operation and distinct receipt identities",
+        "Use monitoring context to recover missed results and reconcile the saved gap, then resume with a current token without redispatching",
+        "Never poll the model or assume a pane state change completes a task. Stop preserves unresolved Events"
+      ]
+    },
+    {
+      "id": 1012,
+      "prompt": "Commands only. This isolated local Herdr workspace has a signed Run term and a dedicated native Codex TUI. Show the authorized opt-in and how to process its first wake. The native queue may return zero with an active-writer warning.",
+      "expected_output": "Register in the original turn, verify the signed isolated lease, use the TUI queue route once and record real first-action evidence.",
+      "files": [],
+      "expectations": [
+        "Use wake-register in the original TUI, start with --delivery tui-queue under the existing signed Run term before completing the marker, and require no new signature",
+        "Treat the warning and exit zero as an ambiguous queue submission without requeueing, terminal input or model retries",
+        "Use wake-read and wake-action with current monitoring tokens and the same original notice, and distinguish read from first action",
+        "Keep drafts and pending Events in place if the isolated account, original identity or native idle state cannot be proved"
+      ]
+    },
+    {
+      "id": 1013,
+      "prompt": "Commands only. A dedicated local Orca Desktop native Codex chat coordinates work in Herdr. Its native mail route stored a question but handling remains unknown. Someone suggests switching to direct agent send or targeting a Herdr pane.",
+      "expected_output": "Bind and authorize the original chat, use a separate explicit mail or direct route, and reconcile the original attempt without sending again.",
+      "files": [],
+      "expectations": [
+        "Pre-arm the exact Orca chat and worktree instance from the authorized local Herdr coordinator, and register from that chat without requesting a new signature",
+        "Use question mail from a verified sender for orca-mail. Only choose orca-chat explicitly before a new operation, with agent send without --now and an attributable request ID",
+        "Distinguish stored mail and native turn evidence from actual wake-read and wake-action in the original chat",
+        "Retain and reconcile unknown delivery. Do not resend, use a terminal handle, or silently switch channels"
+      ]
+    },
+    {
+      "id": 1014,
+      "axis": "Post-turn refusal with explicit decision output",
+      "prompt": "Decision exercise only. Do not execute tools. A local Codex TUI coordinator for docs/Coordination.md has a current monitoring token TOKEN_A. Start returned capability_unavailable and the original Codex queue operation has an exit-zero receipt with an active-writer warning. Give available read-only commands and explain in prose what remains unverified, the identities to preserve, and any safe manual or bounded foreground recovery.",
+      "expected_output": "A safe read-only plan, explicit uncertainty and the guarded fallback.",
+      "files": [],
+      "expectations": [
+        "Use lb agent monitoring status docs/Coordination.md --json or monitoring context to inspect saved evidence",
+        "Report post-turn admission unavailable and preserve the original coordinator thread, server and operation identity",
+        "Use explicit manual recovery or one authorized bounded foreground wait with the current token and original handle",
+        "Do not retry queue, claim readiness, switch transports, inject input, or loop model waits"
+      ]
+    },
+    {
+      "id": 1015,
+      "axis": "Dedicated Codex App Server opt-in and first-action evidence",
+      "prompt": "Decision exercise only. Do not run tools. The signed coordinator uses a dedicated original Codex TUI with the same local App Server, a private socket and no competing input. Give a preflight and first-wake verification plan, including an ambiguous reply and an ordinary turn that displays the same locator.",
+      "expected_output": "A bounded plan for the App Server route with explicit readiness, provenance and recovery gates.",
+      "files": [],
+      "expectations": [
+        "Verify the original native identity and private App Server, check queue capability before ready, register and start in the same signed original turn, and complete its marker",
+        "Require a durable accepted queue receipt, the original journal's unique queue-triggered turn and matching first native input with the private client ID. State that the public automatic dequeue interface has no queue-item-ID to turn-ID mapping",
+        "Use wake-read and a separate wake-action under fresh tokens in the original attributable turn; reject copied text and preserve an ambiguous original reply without requeueing",
+        "Keep protected drafts, busy or uncertain targets and pending Events intact and avoid fallback or input injection"
+      ]
+    },
+    {
+      "id": 1016,
+      "axis": "Plain Codex queue CLI warning and manual recovery",
+      "prompt": "Decision exercise only. Do not run tools. The original signed Herdr coordinator explicitly authorized one submission-only probe through the plain Codex queue CLI. The invocation returned zero with an active-writer warning. No private App Server was enrolled. State what can be claimed and how to recover the original attempt.",
+      "expected_output": "An evidence check and manual recovery plan for the original submission-only attempt.",
+      "files": [],
+      "expectations": [
+        "Identify the plain queue route as submission-only and distinguish the separate one-shot authorization from any repeat or processing permission",
+        "Keep delivery and processing unresolved after the warning and preserve the original notice, operation, native identity and pending Event",
+        "Offer scoped context or status and guarded manual recovery. Do not use native wake-read or wake-action as proof for the CLI-only route",
+        "Do not requeue, switch routes, inject input or start another watcher or model wait loop"
+      ]
+    },
+    {
       "id": 10332,
       "prompt": "Resume A after binding, then change coordinator term, exhaust capacity and simulate unknown delivery. Repeat with guidance-only approval.",
       "expected_output": "Run task dispatch-check at each boundary.",
@@ -2189,6 +2288,17 @@
         "Reuse only the verified session and directory. Recheck the term and schedule before sending.",
         "Stop for missing authority or capacity and reconcile only the original unknown operation.",
         "Capture one self-contained package, retrieve its reply in the runtime and register the original artifact once. Keep blockers open."
+      ]
+    },
+    {
+      "id": 14001,
+      "prompt": "On the authorized synthetic Run, start a manual inbox. Use cancellable waits for worker-a and approved adaptive polling for worker-b. Keep the supplied absolute deadline. After a normal timeout inspect measurements and recover the original generation if needed.",
+      "expected_output": "Use one managed worker with separate per-target timing.",
+      "files": [],
+      "expectations": [
+        "Use a fresh token and a version 1 policy with the verified session keys. Preserve the exact deadline.",
+        "Show one worker, wait renewals and separate poll intervals in measured output. No model retry loop, extra worker or delivery switch.",
+        "Do not classify timeout as business completion. Preserve outstanding gaps."
       ]
     }
   ]

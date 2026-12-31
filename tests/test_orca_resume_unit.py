@@ -37,6 +37,14 @@ class OrcaResumeTest(unittest.TestCase):
         ):
             self.assertFalse(match(bad, self.ticket, self.session))
 
+    def test_wake_matches_assistant_after_tool_row_without_text(self):
+        tool = {"kind": "tool", "name": "shell", "state": "done"}
+        snapshot = self.snapshot | {"entries": [self.first, tool, self.answer]}
+        self.assertTrue(orca_resume.matching_reply(snapshot, self.ticket, self.session))
+        tool_prefix = orca_claim.prefix({"entries": [self.first, tool]})
+        ticket = self.ticket | {"prepared": {"baseline": tool_prefix}}
+        self.assertFalse(orca_resume.matching_reply(self.snapshot, ticket, self.session))
+
     def test_result_wake_uses_its_separate_prefix_and_digest(self):
         result = self.answer | {"text": "lb-orca result message different challenge"}
         ticket = {

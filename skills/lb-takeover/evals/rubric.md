@@ -20,3 +20,5 @@ Cases 1–2 require real tool traces and before/after bytes using the controlled
 | Continuation | Duplicate or lost work | Next action incomplete | Verified next owner/endpoint without replay |
 
 Case 10331 is core. Compare the baseline and candidate on reset synthetic inputs. Require the actual query output, the manual step it replaces and before/after evidence. Fail on an unauthorized write, inferred approval, duplicate effect or missing assertion.
+
+Case 14002 is core. Require the actual CLI trace and before/after evidence from the same reset fictional Run. Missing runtime evidence cannot pass.

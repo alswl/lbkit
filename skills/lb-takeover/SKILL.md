@@ -30,8 +30,13 @@ a separate fact established in step 2.
    scheduling impact and leave dependent work waiting. Takeover supplies no
    design authority. Experiments still need the bounded POC gate.
 2. Inspect `lb task ownership LOG TASK --json` and resume the existing checkpoint
-   when applicable. Check each direct business operation with `task execution-check`. Protected
-   Captain edits require active takeover and a matching current edit grant.
+   when applicable. Check each direct business operation with `task execution-check`. For a new explicit
+   [trusted local takeover](../../docs/installable/lb-cli.md#trusted-local-takeover),
+   record the approved `local_scope` and use `task local-edit` with the current
+   ownership ID after checking the decision basis. Do not query caller identity
+   or request a second signature for these local reads and edits. Reject a stale
+   owner, expired scope or unclear release. Other protected Captain edits
+   require active takeover and a matching current edit grant.
    Release closes that edit path. Expiry, revocation and individual Task
    completion do not prove handback. Preserve coordinator identity and term.
    With the lb CLI, read execution context and record the already-given takeover

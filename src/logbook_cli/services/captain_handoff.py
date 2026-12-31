@@ -125,13 +125,21 @@ def delivery_scope(base, identity, enabled):
 
 
 @contextmanager
-def admission(*, track_delivery=False):
+def admission(*, track_delivery=False, local_edit=False):
     base = authority(create=track_delivery)
     if not base.exists():
         with home_lock(base.parent, shared=True):
             if not authority().exists():
                 yield
                 return
+    if local_edit:
+        with lock(base, "unattributed.lock", shared=True):
+            if any(
+                entry["phase"] != "released" for entry in durable_state(base).values()
+            ):
+                refuse("Local edit held by guidance handoff")
+            yield
+        return
     try:
         identity = caller()
     except (LbError, OSError):

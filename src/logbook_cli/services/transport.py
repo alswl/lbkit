@@ -630,6 +630,10 @@ def send_task(
                 EXIT_REFUSED,
             )
     clear_recorded_delivery(index_path)
+    if value.get("monitoring"):
+        from logbook_cli.services.monitoring_inbox import signal_receipts
+
+        signal_receipts(doc, value["monitoring"])
     return Result(
         result | {"record_saved": True, "operation": op, "version_token": token,
                   "verified_skills": verified_skills}

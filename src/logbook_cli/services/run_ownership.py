@@ -8,7 +8,7 @@ import re
 import stat
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from uuid import UUID
 
@@ -138,6 +138,11 @@ def require_document_coordinator(doc):
         require_coordinator(run)
 
 
+class TransportInFlight(LbError):
+    def __init__(self):
+        super().__init__("Run transport or ownership change is in flight", EXIT_REFUSED)
+
+
 @contextmanager
 def transport_fence(doc, *, changing_owner=False, dry_run=False):
     """Hold across native send and receipt, even if its journal is reconciled."""
@@ -159,12 +164,16 @@ def transport_fence(doc, *, changing_owner=False, dry_run=False):
             try:
                 fcntl.flock(fd, mode | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise LbError(
-                    "Run transport or ownership change is in flight", EXIT_REFUSED
-                ) from exc
+                raise TransportInFlight() from exc
             yield
         finally:
             os.close(fd)
+
+
+def require_stopped_inbox(run):
+    inbox = (run.get("monitoring") or {}).get("inbox", {})
+    if inbox.get("state", "stopped") != "stopped":
+        refuse("Stop the asynchronous inbox before changing Run coordinator")
 
 
 def require_quiescent(execution):
@@ -212,6 +221,7 @@ def change(
     with (
         transport_fence(doc, changing_owner=True, dry_run=dry_run),
         unified.writer(doc.root, doc.path, dry_run),
+        ExitStack() as recovery,
     ):
         path, run = unified.locate(doc.root, doc.path, required=True)
         if state.section(doc.path, doc.root) != run["identity"]["log_path"]:
@@ -226,6 +236,29 @@ def change(
                 if transfer
                 else "Run already claimed"
             )
+        monitoring = run.get("monitoring") or {}
+        inbox = monitoring.get("inbox", {})
+        abandoned = None
+        if not transfer and inbox.get("state", "stopped") != "stopped":
+            from logbook_cli import observation
+            from logbook_cli.services.async_monitoring import stop_blockers
+
+            if (
+                inbox["scope"]["coordinator"] is not None
+                or inbox["scope"]["run_id"] != run["identity"]["run_id"]
+                or inbox.get("wake")
+                or stop_blockers(monitoring)
+            ):
+                refuse("Stop the asynchronous inbox before claiming Run coordination")
+            lock_fd = recovery.enter_context(observation.listener_lock(doc))
+            if lock_fd is None and inbox["established"]:
+                refuse("Abandoned inbox lock identity is unavailable")
+            abandoned = {
+                "generation": inbox["generation"],
+                "digest": unified.digest(inbox),
+            }
+        else:
+            require_stopped_inbox(run)
         require_quiescent(execution)
         if verify_host is not None:
             verify_host()
@@ -241,6 +274,7 @@ def change(
                 "action": "transfer" if transfer else "claim",
                 "previous": history[-1] if history else None,
                 "event": event,
+                **({"abandoned_inbox": abandoned} if abandoned else {}),
             }
         )
         if dry_run:
@@ -256,6 +290,20 @@ def change(
             refuse("Native coordinator changed during authorization")
         if verify_host is not None:
             verify_host()
+        if abandoned:
+            from logbook_cli import observation
+            from logbook_cli.services.async_monitoring import subscribed_generation
+            from logbook_cli.services.monitoring_inbox import finish_lifecycle
+
+            observation.normalize_source_positions(monitoring)
+            finish_lifecycle(
+                monitoring,
+                inbox,
+                gap=subscribed_generation(monitoring, inbox) == inbox["generation"],
+                state="stopped",
+                reason="reconciled_before_claim",
+            )
+            observation.admit(monitoring, new_work=False, terminal=True)
         execution["coordinator_history"] = [
             *history,
             event | {"signature_sha256": signature},

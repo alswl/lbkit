@@ -80,6 +80,182 @@ commands for legacy documents under legacy authority. Supply the complete target
 set with verified full bindings and baselines. Read a fresh monitoring token
 before each mutation. Keep unchanged targets and their listener.
 
+The durable inbox is explicit opt-in. With authorization, the original local
+Herdr coordinator can use `lb agent monitoring start LOG --delivery inbox
+--expect-version TOKEN --json`. Read `monitoring status LOG --json`: a ready
+inbox with manual notification stores Events for human-triggered processing.
+It does not wake an agent or complete a Task when a pane becomes idle.
+For mixed target capabilities, apply the approved [Watch policy](../../../docs/installable/lb-cli.md#choose-how-each-target-is-observed)
+at start. Keep the same CLI worker across turns. Only select poll with explicit
+approval. Let the worker renew wait timeouts internally. Keep the business
+deadline independent and inspect `status --measure` for recovery evidence.
+Do not loop model calls or change transport after a failure.
+
+Arrange for the bound execution seat, using the matching CLI build, to publish
+`lb agent monitoring receipt LOG --generation N --input-file FILE
+--expect-version TOKEN --json` with the original operation and the current
+generation and token. Give each distinct same-state result or blocker its own
+receipt ID and each question its own ID and revision. Use the
+[receipt contract](../../../docs/installable/lb-cli.md#produce-a-durable-receipt)
+for source timestamps, early attribution and duplicate recovery.
+
+If monitoring reports a disconnect, refusal or unknown attempt, read
+`monitoring context LOG --json` and `monitoring status LOG --json`. Preserve
+the original Run and coordinator term, exact native session/thread and server,
+Event, operation and any notice or message ID. Handle available Events
+manually and reconcile the original gap and attempt with actual evidence.
+Distinguish enabling a new inbox from recovering an already established
+one. Put `monitoring start LOG --delivery inbox --expect-version TOKEN --json`
+in a first-enable section when explaining the lifecycle. Put the existing
+inbox's recovery in its own section. Never call start to replace a disconnected generation. Inspect
+the saved gap and reconcile it against original evidence before resuming.
+Use `monitoring resume LOG --expect-version TOKEN --json` with a fresh token
+to recover the same listener or recheck a blocked channel. A live native
+recheck can return 4 while the verification is pending. Read the subsequent
+status, its channel check timestamp and any blocker. A recovery-required
+result keeps the affected scope fenced. Retire an ambiguous notice only for
+manual handling and retain its original outcome. Never repeat a business send
+or native notification because a listener failed or an exit status is ambiguous.
+End the recovery plan with an explicit stop step for when observation is
+finished, or before transfer, reconfiguration or foreground fallback. In a
+commands-only plan, include the command as a separate conditional step:
+
+```sh
+# Run when observation is finished or before transferring the Run.
+lb agent monitoring stop "$LOG" --expect-version "$TOKEN" --json
+# Confirm stopped and preserve unresolved Events, cursors and original attempts.
+lb agent monitoring status "$LOG" --json
+```
+
+A pane change cannot complete business work. Do not schedule model polling.
+Stop leaves existing foreground waits alone. Continue manual recovery if
+the owned listener or sender cannot be proved stopped.
+
+For a dedicated local workspace with explicit native opt-in, follow the
+[native wake contract](../../../docs/installable/lb-cli.md#native-wake-in-a-dedicated-local-workspace).
+Choose exactly one route under the existing signed Run term:
+
+- **Codex TUI.** In the exact original Herdr coordinator turn, choose the
+  explicit trusted local registration for a dedicated TUI on a trusted
+  machine, or register the private App Server socket. Run
+  `monitoring wake-register LOG --input-file FILE --expect-version TOKEN --json`.
+  Use the returned token for `monitoring start LOG --delivery tui-queue
+  --expect-version TOKEN --json` in the same turn, then finish with the exact
+  returned assistant marker. The App Server route requires affirmative queue
+  capability, the saved server queue receipt, and a unique queue-triggered
+  original turn with the matching private client ID and native first input.
+  The public App Server interface lacks a mapping from an automatically
+  dequeued server queue item ID to its turn ID. Other clients can set the
+  client ID and trigger. Require exclusive control of the dedicated daemon
+  and original workspace, and preserve unknown delivery if the receipt or
+  combined turn evidence is missing. A scoped probe passing still leaves
+  per-thread admission and composer safety as separate checks.
+  Before offering a wake, independently prove exclusive account isolation,
+  the original client and thread, native idle, and an empty, safe composer.
+  On busy, draft or missing evidence, keep the draft and Events intact.
+  Include this stop condition even in a commands-only answer.
+  Only the returning turn can use wake-read and wake-action. For the
+  normal logged-in TUI, set `"trusted_local": true` and omit
+  `codex_socket`. Start without a submission probe. The registered
+  session must present the exact admitted locator as the first input of
+  one active turn after the baseline. Record the resulting local notice
+  evidence and actual first action. The plain queue without either
+  registration only supports a separately authorized one-shot probe.
+  Preserve ambiguous delivery for manual reconciliation.
+- **Orca enrollment.** From the authorized Herdr coordinator, resolve the
+  exact native chat and worktree instance with
+  `lb agent orca find --session-id CHAT --worktree-id WORKTREE --working-directory DIRECTORY --json`.
+  Save the complete JSON descriptor as RECIPIENT_FILE. Use the current
+  signed Run term. Routine arming and original-chat registration require
+  no additional coordinator signature. A terminal handle identifies a shell
+  and an Orca execution seat is a different role.
+- **Orca mail setup and recovery.** For the original authorized setup,
+  pre-arm an independently authorized one-shot mail probe with
+  `monitoring start LOG --delivery orca-mail --submission-probe
+  --recipient-file FILE --expect-version TOKEN --json`. In the original chat,
+  run `monitoring wake-register LOG --input-file REGISTRATION --expect-version
+  TOKEN --json`. The registration must carry the same channel, a bounded
+  expiry, the authorization basis and the full descriptor in `orca_binding`.
+  Finish with its exact returned marker. The worker
+  requires the completed marker in the exact public chat and its pinned
+  native Codex journal turn. In a historical setup plan, explicitly name the
+  verified, eligible local sender shell in the pinned Orca worktree. The
+  listener sends one `orchestration send --environment local --type question
+  --to RECIPIENT` from that sender, using the canonical enrolled chat
+  address from the descriptor. This is a description of the original send
+  and grants no authority to submit it during recovery.
+  For an existing attempt, limit read-only inbox inspection to
+  `orca orchestration inbox --terminal RECIPIENT --limit 100 --full`.
+  Match the saved message ID, the recorded sender handle and that canonical
+  recipient; never substitute the caller's default inbox.
+  Stored mail is not evidence of processing. If the native history projects
+  only text, a matching locator and message ID remain insufficient for an
+  attributed wake action. Keep that mail attempt and Events for manual handling.
+  For an already attempted mail operation, explain pre-arm, original-chat
+  registration and qualified question sender as historical setup without
+  issuing those commands again. Keep the original message, notice and Events
+  for manual recovery. A native read/action requires a verified link from
+  the exact original message to an input in the original native chat turn.
+  The text-only interface lacks that source link. Preserve unknown handling
+  even when the original message, sender and recipient match.
+  State where the positive path would run if that evidence were available.
+  Only the original receiving chat can use `wake-read` with the original notice
+  and current token, then `wake-action` with a fresh token and evidence of the
+  first actual action. Leave both steps unexecuted for unattributed mail.
+  When asked about a stored mail attempt and another proposed route, put
+  first-enrollment commands in a historical section, give the original
+  attempt's read-only inspection and guarded manual recovery separately,
+  and show the independent route only as an authorized future case. A
+  commands-only answer can label these boundaries in shell comments.
+- **Orca direct setup and processing.** Select `orca-chat` expressly for a
+  separate authorized operation. Use the same exact enrollment and original
+  chat registration for that route. Native `agent send` omits `--now` and
+  records the exact request ID. Check the corresponding `agent wait`
+  receipt for the exact request and chat, an own turn, and success. In the
+  original returning chat, run the separate `wake-read` and `wake-action`
+  steps below. `wake-read` associates the saved notice with the original
+  chat and turn. It does not process an Event. `wake-action` records the first
+  guarded action with a fresh token, pending attribution until the exact
+  request and unique native input evidence are verified. Keep the existing
+  mail attempt in its own recovery path.
+
+If an operator reports a nonempty draft, stop native delivery for the exact
+owned generation using a current token. Verify it stopped before starting an
+explicitly authorized manual inbox. A stop that reports an in-flight
+transport leaves the original attempt to reconcile. Preserve every
+`observation_gap`, pending Event, and unknown notice across stop, manual
+start, and refusal. Starting a replacement listener gives no evidence that
+closes a gap. Reconcile gaps only against the original source evidence.
+Leave the draft, cursor, and focus with the operator.
+
+Starting during registration can arm the inbox before the channel is ready.
+Use the distinct inbox and channel fields. Exit 4 with an armed channel and
+a ready inbox means only the inbox has been armed. Finish the original marker
+without starting another listener. Keep drafts and pending Events intact
+whenever the original identity, exact placement, or native idle gate is unknown. No second signature or user input
+is needed after the marker when the worker gets a verified signal. A busy
+recipient, an unverified native identity, or a workspace with human input,
+drafts, or unverified isolation leaves the Events pending. Do not inspect
+composer text, submit it, send keys, steal focus or try another route. A
+later signal from the pinned journal, or an explicit `monitoring resume`, can
+recheck eligibility. Report all required gates, including native idle, exact
+original identity and exclusive placement. If any gate is unknown, keep the
+Events pending. Preserve the manual path
+and do not imply unattended readiness while eligibility is unavailable.
+
+For an explicitly selected attributable TUI or Orca direct operation, in the original returning turn use
+`monitoring wake-read LOG LEAD --notice-id NOTICE --expect-version TOKEN --json`
+and then `monitoring wake-action LOG LEAD --notice-id NOTICE --target-id EVENT
+--action defer --action-id ID --input-file FILE --expect-version TOKEN --json`
+or the applicable resolve action. Refresh the token after reading and before
+each mutation. The TUI read requires the persisted queue receipt and the
+original queue-triggered first input with its matching private client ID.
+For Orca direct, the read associates the chat and native turn, and the action
+waits for its own-turn receipt and unique matching native inputs. A later Event
+decision supersedes the staged action. Where native source
+evidence is unavailable, use the authorized manual workflow. Mail storage,
+queue exit and a successful native turn are separate from handling.
+
 Claude Code prefers native Monitor running `lb agent wait --log LOG --stream
 --timeout SECONDS --expect-version TOKEN`. Without Monitor, run managed wait without
 --stream in the foreground and reuse its live handle across host yields. Keep a
@@ -112,7 +288,10 @@ it checks evidence and never resends. Same operation is replay; a new ID cannot
 bypass unknown/submitted delivery. Editing, input sent, idle and working are not
 question-specific confirmation.
 
-For separately authorized external UI handling, first call `lb agent answer prepare
+If native question identity or confirmation is unavailable, explicitly report
+`capability_unavailable` for automatic native answering. Keep the Event unresolved
+when transport reports input sent. For separately authorized external UI handling,
+first call `lb agent answer prepare
 LOG EVENT --operation-id ID --input-file FILE --expect-version TOKEN` with answer_digest,
 execution_owner, evidence and optional question_id. Prepare sends nothing. After the
 authorized action, reconcile with --input-file RECEIPT and a fresh token, preserving

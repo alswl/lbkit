@@ -112,6 +112,71 @@ class RunOwnershipTests(unittest.TestCase):
         with self.assertRaisesRegex(LbError, "not the current"):
             owner.require_coordinator(self.run)
 
+    def test_first_claim_can_reconcile_only_a_released_unsigned_generation(self):
+        from logbook_cli import observation
+
+        self.run["monitoring"] = {
+            "events": [], "targets": [], "cursors": [], "answers": [],
+            "inbox": {"state": "failed", "scope": {"coordinator": None, "run_id": "example"},
+                      "generation": 5, "endpoint": None, "established": False},
+        }
+        with patch.object(observation, "listener_lock", side_effect=LbError("listener_busy")):
+            with self.assertRaisesRegex(LbError, "listener_busy"):
+                self.change()
+        self.verify.assert_not_called()
+        with patch.object(observation, "listener_lock", return_value=nullcontext()):
+            preview = self.change(dry_run=True, signature=None)
+            self.assertIn('"abandoned_inbox"', preview["signing_payload"])
+            self.assertEqual(self.run["monitoring"]["inbox"]["state"], "failed")
+            self.change()
+        self.assertEqual(self.run["monitoring"]["inbox"]["state"], "stopped")
+        self.assertEqual(self.run["monitoring"]["inbox"]["reason"], "reconciled_before_claim")
+        self.assertEqual(self.run["monitoring"]["inbox"]["generation"], 5)
+
+    def test_first_claim_retires_released_full_legacy_inbox_without_removing_events(
+        self,
+    ):
+        from logbook_cli import observation, wait_state
+
+        targets = [{"binding": {"pane_id": f"worker-{n}"}} for n in range(3)]
+        old_event = {
+            "id": "original",
+            "handling": "resolved",
+            "observation": {
+                "event_id": "original",
+                "binding": targets[0]["binding"],
+                "kind": "settled",
+            },
+        }
+        self.run["monitoring"] = {
+            "id": "old-observation",
+            "events": [old_event],
+            "targets": targets,
+            "cursors": [wait_state.initial(target) for target in targets],
+            "answers": [],
+            "inbox": {
+                "state": "ready",
+                "reason": "listener_ready",
+                "scope": {"coordinator": None, "run_id": "example"},
+                "generation": 5,
+                "revision": 1,
+                "epoch": 5,
+                "endpoint": "/example/control",
+                "established": True,
+                "deadline_at": "2020-01-01T00:00:00Z",
+            },
+        }
+        with (
+            patch.object(observation, "listener_lock", return_value=nullcontext(7)),
+            patch.object(observation, "EVENT_LIMIT", 1),
+        ):
+            self.change()
+        monitoring = self.run["monitoring"]
+        self.assertEqual(monitoring["events"], [old_event])
+        self.assertEqual(monitoring["inbox"]["state"], "stopped")
+        self.assertEqual(monitoring["saturated_exit"]["due_at"], "2020-01-01T00:00:00Z")
+        self.assertEqual(len(monitoring["saturated_exit"]["positions"]), 3)
+
     def test_native_host_fence_is_rechecked_after_signature_verification(self):
         from unittest.mock import Mock
 

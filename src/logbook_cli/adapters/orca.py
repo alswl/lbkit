@@ -60,6 +60,10 @@ def configured_executable(root=None):
     return configured if configured is not None else "orca"
 
 
+class CommandNotStarted(LbError):
+    """The pinned local CLI could not be executed."""
+
+
 def request(executable, *arguments):
     try:
         response = subprocess.run(
@@ -76,6 +80,8 @@ def request(executable, *arguments):
             and isinstance(result, dict)
         ):
             return runtime_id, result
+    except (FileNotFoundError, PermissionError) as exc:
+        raise CommandNotStarted("Orca CLI could not be executed", EXIT_REFUSED) from exc
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         pass
     raise LbError("Orca CLI metadata unavailable", EXIT_REFUSED)
@@ -228,19 +234,24 @@ def verify_selector(executable, binding, selector):
         raise LbError("Orca notification workspace instance changed", EXIT_REFUSED)
 
 
-def sender_preflight(executable, binding, selector, origin_path):
+def sender_preflight(executable, binding, selector, origin_path, *, event_driven=False):
     """Verify from the actual sender shell, immediately before inert mail."""
     from logbook_cli.services.captain_handoff import trusted_file
 
-    deadline = time.monotonic() + 5
-    while True:
-        try:
-            origin = json.loads(trusted_file(Path(origin_path)))
-            break
-        except FileNotFoundError:
-            if time.monotonic() >= deadline:
-                raise LbError("Orca sender creation was not recorded", EXIT_REFUSED)
-            time.sleep(0.05)
+    if event_driven:
+        from logbook_cli.adapters.monitoring_wake import wait_sender_origin
+
+        origin = wait_sender_origin(Path(origin_path))
+    else:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                origin = json.loads(trusted_file(Path(origin_path)))
+                break
+            except FileNotFoundError:
+                if time.monotonic() >= deadline:
+                    raise LbError("Orca sender creation was not recorded", EXIT_REFUSED)
+                time.sleep(0.05)
     handle = os.environ.get("ORCA_TERMINAL_HANDLE")
     expected_runtime = binding["runtime_locator"]["runtime_id"]
     if not handle or handle != origin.get("sender_handle") or origin.get("runtime_id") != expected_runtime:
@@ -256,13 +267,31 @@ def sender_preflight(executable, binding, selector, origin_path):
         raise LbError("Orca sender terminal placement changed", EXIT_REFUSED)
     verify_selector(executable, binding, selector)
     inspect(binding, executable)
+    if event_driven:
+        scope, inventory_result = request(
+            executable, "terminal", "list", "--worktree", selector, "--limit", "2"
+        )
+        terminals = rows(inventory_result, "terminals")
+        if (
+            scope != expected_runtime
+            or inventory_result.get("truncated") is not False
+            or len(terminals) != 1
+            or terminals[0].get("handle") != handle
+            or terminal_identity(terminals[0], binding) != actual
+            or transcript(binding, executable)["state"] != "done"
+        ):
+            raise LbError(
+                "Orca notification chat or sender isolation is unverified", EXIT_REFUSED
+            )
 
 
-def notification_command(executable, address, notice, output, sender, *, resume=False, guard=None):
+def notification_command(executable, address, notice, output, sender, *, resume=False, guard=None, monitoring_body=None):
     """Construct shell startup code with no work content or caller override."""
     import shlex
 
-    if resume == "bridge":
+    if monitoring_body is not None:
+        body = monitoring_body
+    elif resume == "bridge":
         body = (
             "Continue the prepared lb Herdr bridge challenge in this conversation. "
             "Use the original socket and challenge to authorize, then inspect and send "
@@ -281,7 +310,8 @@ def notification_command(executable, address, notice, output, sender, *, resume=
         )
     argv = [
         executable, "orchestration", "send", "--environment", "local", "--type",
-        "dispatch", "--to", address, "--subject",
+        "question" if monitoring_body is not None else "dispatch", "--to", address, "--subject",
+        "lb monitoring event" if monitoring_body is not None else
         "lb continue prepared operation" if resume else "lb task available",
         "--body", body, "--json", "--full",
     ]
@@ -293,12 +323,18 @@ def notification_command(executable, address, notice, output, sender, *, resume=
         entry = (
             "import json,sys; sys.path.insert(0,sys.argv[1]); "
             "from logbook_cli.adapters.orca import sender_preflight; "
-            "sender_preflight(sys.argv[2],json.loads(sys.argv[3]),sys.argv[4],sys.argv[5])"
+            "sender_preflight(sys.argv[2],json.loads(sys.argv[3]),sys.argv[4],sys.argv[5],"
+            f"event_driven={monitoring_body is not None})"
+        )
+        refused = shlex.quote(str(output) + ".refused")
+        on_refusal = (
+            f"{{ printf '%s\\n' preflight_refused > {refused}; exit 1; }}; "
+            if monitoring_body is not None else "exit 1; "
         )
         checked = shlex.join([
             sys.executable, "-I", "-B", "-c", entry, str(source), executable,
             json.dumps(binding, separators=(",", ":")), selector, str(origin),
-        ]) + " || exit 1; "
+        ]) + " || " + on_refusal
     shell = (
         'test -n "$ORCA_TERMINAL_HANDLE" || exit 1; '
         f'printf "%s" "$ORCA_TERMINAL_HANDLE" > {shlex.quote(str(sender))} || exit 1; '
@@ -309,7 +345,15 @@ def notification_command(executable, address, notice, output, sender, *, resume=
     return "exec " + shlex.join(["/bin/sh", "-c", shell])
 
 
-def notification(executable, binding, notice, directory, record_sender, *, resume=False):
+def sender_title(notice):
+    return "lb-monitoring-" + notice
+
+
+class SenderNotStarted(LbError):
+    """The local terminal-create CLI never started."""
+
+
+def notification(executable, binding, notice, directory, record_sender, *, resume=False, monitoring_body=None, before_create=None):
     """Use a dedicated Orca shell and retain its original send receipt."""
     selector = notification_selector(executable, binding)
     output, sender = directory / "receipt", directory / "sender"
@@ -317,13 +361,20 @@ def notification(executable, binding, notice, directory, record_sender, *, resum
         key: binding[key] for key in ("adapter", "machine", "session_id", "runtime_locator")
     }
     target["work_context"] = {"working_directory": binding["work_context"]["working_directory"]}
-    runtime, result = request(
-        executable, "terminal", "create", "--worktree", selector, "--command",
-        notification_command(
-            executable, binding["runtime_locator"]["recipient"]["address"],
-            notice, output, sender, resume=resume, guard=(target, selector, directory / "origin"),
-        ),
-    )
+    if before_create is not None:
+        before_create()
+    title = ("--title", sender_title(notice)) if monitoring_body is not None else ()
+    try:
+        runtime, result = request(
+            executable, "terminal", "create", "--worktree", selector, *title, "--command",
+            notification_command(
+                executable, binding["runtime_locator"]["recipient"]["address"],
+                notice, output, sender, resume=resume, guard=(target, selector, directory / "origin"),
+                monitoring_body=monitoring_body,
+            ),
+        )
+    except CommandNotStarted as exc:
+        raise SenderNotStarted("Orca sender create was not invoked", EXIT_REFUSED) from exc
     terminal = result.get("terminal")
     handle = terminal.get("handle") if isinstance(terminal, dict) else None
     if (
@@ -356,6 +407,24 @@ def terminal_identity(terminal, binding):
     ):
         return {key: terminal[key] for key in keys}
     return None
+
+
+def locate_sender(executable, binding, origin):
+    """Recover a lost create receipt only from a uniquely identified native shell."""
+    if not origin.get("launch_title"):
+        return None
+    selector = notification_selector(executable, binding)
+    runtime, result = request(executable, "terminal", "list", "--worktree", selector)
+    if runtime != origin.get("runtime_id") or result.get("truncated") is not False:
+        return None
+    found = [row for row in rows(result, "terminals") if row.get("title") == origin["launch_title"]]
+    if len(found) != 1:
+        return None
+    identity = terminal_identity(found[0], binding)
+    handle = found[0].get("handle")
+    if not identity or not isinstance(handle, str) or not handle.startswith("term_"):
+        return None
+    return {"terminal_identity": identity, "sender_handle": handle}
 
 
 def sender_cleanup(executable, binding, origin):
@@ -478,13 +547,7 @@ def transcript_snapshot(result, session_id):
     ):
         raise LbError("Orca transcript window is invalid or from another session", EXIT_REFUSED)
     entries = rows(result, "entries")
-    if len(entries) > 100 or any(
-        not isinstance(entry.get("kind"), str)
-        or not isinstance(entry.get("role"), str)
-        or not isinstance(entry.get("text"), str)
-        or ("tools" in entry and not isinstance(entry["tools"], list))
-        for entry in entries
-    ):
+    if len(entries) > 100 or any(not transcript_entry(entry) for entry in entries):
         raise LbError("Orca transcript entries cannot be authenticated", EXIT_REFUSED)
     if result["limited"] and not entries:
         raise LbError("Orca transcript window is empty and limited", EXIT_REFUSED)
@@ -494,7 +557,26 @@ def transcript_snapshot(result, session_id):
     }
 
 
+def transcript_entry(entry):
+    if entry.get("kind") == "tool" and "role" not in entry:
+        return (
+            isinstance(entry.get("name"), str)
+            and isinstance(entry.get("state"), str)
+            and "text" not in entry
+        )
+    return (
+        isinstance(entry.get("kind"), str)
+        and isinstance(entry.get("role"), str)
+        and isinstance(entry.get("text"), str)
+        and ("tools" not in entry or isinstance(entry["tools"], list))
+    )
+
+
 def native_agent(binding, executable):
+    return native_place(binding, executable)["agent"]
+
+
+def native_place(binding, executable):
     session = binding["session_id"]
     locator = binding["runtime_locator"]
     runtime, shown = request(executable, "agent", "show", session)
@@ -510,4 +592,4 @@ def native_agent(binding, executable):
         or not places[0]["agent"].strip()
     ):
         raise LbError("Orca native agent is unavailable for process selection", EXIT_REFUSED)
-    return places[0]["agent"]
+    return places[0]
