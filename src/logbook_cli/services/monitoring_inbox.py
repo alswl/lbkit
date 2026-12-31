@@ -8,7 +8,13 @@ import signal
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
+from contextlib import (
+    ExitStack,
+    asynccontextmanager,
+    contextmanager,
+    nullcontext,
+    suppress,
+)
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -393,13 +399,20 @@ def receipt(root, log, input_file, token, generation):
     }
 
 
-def control_directory():
-    # Darwin sockaddr_un has 104 bytes including the terminator. Leave the
-    # operator's temp configuration untouched and shorten only this socket.
+@contextmanager
+def control_endpoint(root):
+    # Darwin sockaddr_un has 104 bytes including the terminator.
     base = Path(tempfile.gettempdir())
-    if len(os.fsencode(base / "lb-inbox-XXXXXXXX" / "control")) >= 104:
-        base = Path("/tmp")
-    return tempfile.TemporaryDirectory(prefix="lb-inbox-", dir=base)
+    for directory, prefix, name in (
+        (base, "lb-inbox-", "control"),
+        (base, ".w-", "s"),
+        (root, ".w-", "s"),
+        (Path("/tmp"), "lb-inbox-", "control"),
+    ):
+        if len(os.fsencode(directory / (prefix + "XXXXXXXX") / name)) < 104:
+            with tempfile.TemporaryDirectory(prefix=prefix, dir=directory) as private:
+                yield Path(private) / name
+            return
 
 
 class TerminalBinding(LbError):
@@ -726,7 +739,7 @@ class Inbox:
                     not in open_gap_bindings,
                 )
             if interrupted is not None:
-                active = [target["binding"] for target in value["targets"]]
+                active = [sample["binding"] for sample in self.start_samples.values()]
                 for row in value["events"]:
                     fact = row["observation"]
                     if (
@@ -899,7 +912,7 @@ class Inbox:
         if self.disconnected:
             self.reopen.set()
         for index, c in enumerate(self.collectors):
-            if not c.failed:
+            if not c.failed or index in self.terminal:
                 continue
             if c.mode != "subscribe":
                 self.retry[index].set()
@@ -1131,6 +1144,8 @@ class Inbox:
         self.rescan.set()
 
     async def collect(self, index, collector):
+        if index in self.terminal:
+            return
         previous = self.start_samples[index]
         failures = 0
         while not self.stopping.is_set():
@@ -1194,7 +1209,7 @@ class Inbox:
                 collectors = {
                     asyncio.create_task(self.collect(i, c))
                     for i, c in enumerate(self.collectors)
-                    if c.mode in ("poll", "wait")
+                    if i not in self.terminal and c.mode in ("poll", "wait")
                 }
                 pump = asyncio.create_task(self.pump(hints))
                 stop = asyncio.create_task(self.stopping.wait())
@@ -1304,8 +1319,8 @@ class Inbox:
             if grant:
                 self.failure = "workspace_lock_unavailable"
             with monitoring_wake.workspace_lock(grant) if grant else nullcontext():
-                with control_directory() as directory:
-                    await self.run(Path(directory) / "control")
+                with control_endpoint(self.doc.root) as endpoint:
+                    await self.run(endpoint)
         except herdr_events.SubscriptionError as exc:
             failure = exc.reason
         except (

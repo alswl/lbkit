@@ -367,15 +367,25 @@ class WatchTests(IsolatedAsyncioTestCase):
     def test_long_temporary_path_only_shortens_control_socket(self):
         from pathlib import Path
 
-        for base, expected in [("/short", "/short"), ("/" + "é" * 60, "/tmp")]:
+        cases = [
+            ("/short", "/run", "/short", "lb-inbox-", "control"),
+            ("/" + "é" * 60, "/run", "/run", ".w-", "s"),
+            ("/" + "x" * 87, "/run", "/" + "x" * 87, ".w-", "s"),
+            ("/" + "x" * 100, "/" + "é" * 60, "/tmp", "lb-inbox-", "control"),
+        ]
+        for base, root, expected, prefix, name in cases:
             with (
                 patch.object(
                     monitoring_inbox.tempfile, "gettempdir", return_value=base
                 ),
                 patch.object(monitoring_inbox.tempfile, "TemporaryDirectory") as create,
             ):
-                monitoring_inbox.control_directory()
-                create.assert_called_once_with(prefix="lb-inbox-", dir=Path(expected))
+                create.return_value.__enter__.return_value = str(
+                    Path(expected) / (prefix + "12345678")
+                )
+                with monitoring_inbox.control_endpoint(Path(root)) as endpoint:
+                    self.assertEqual(endpoint.name, name)
+                create.assert_called_once_with(prefix=prefix, dir=Path(expected))
 
     async def test_mismatch_fenced_before_any_persistence(self):
         inbox, value = self.mixed(watch_modes=["wait", "poll"])
@@ -421,3 +431,19 @@ class WatchTests(IsolatedAsyncioTestCase):
         self.assertFalse(inbox.resume_collectors())
         inbox.hints.get_nowait()
         self.assertTrue(inbox.resume_collectors())
+
+    async def test_cold_terminal_collectors_do_not_read_missing_baseline(self):
+        for mode in ("wait", "poll"):
+            _, value = self.mixed(watch_modes=["wait", "poll"])
+            if mode == "poll":
+                value["inbox"]["watch_policy"]["targets"]["native-worker"] = options(
+                    "poll"
+                )
+                value["inbox"]["watch_modes"][0] = "poll"
+            value["cursors"][0]["reported"] = "identity_changed"
+            with patch.object(
+                async_monitoring, "snapshot", return_value=(value, "token")
+            ):
+                inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+            await asyncio.wait_for(inbox.collect(0, inbox.collectors[0]), 0.2)
+            self.assertEqual(inbox.failed_bindings, [BINDING])

@@ -105,9 +105,10 @@ the same ready start with a fresh token keeps the original generation.
 Herdr status frames cause targeted verified reads. The idle worker waits
 on the socket, its private local control endpoint, and an optional deadline.
 The default path does not poll screens, status or the model. When the
-configured temporary root makes the Unix socket path too long, only the
-control socket uses a private `lb-inbox-` directory under `/tmp`.
-The worker removes that directory on exit. Status frames update observation
+configured temporary root makes the Unix socket path too long, the worker
+tries shorter names in that root, then in the Run root. If neither fits, it
+uses a private `lb-inbox-` directory under `/tmp`. The worker removes its
+private directory on exit. Status frames update observation
 state and can report identity loss. They do not attest to a completed Task
 or a distinct question or result.
 

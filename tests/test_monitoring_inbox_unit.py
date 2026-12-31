@@ -828,6 +828,7 @@ class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
             "at": "2040-01-01T00:00:00+00:00",
             "position": position,
         }
+        recovered.start_samples[0] = {"binding": BINDING, "state": "idle", **position}
         await recovered.transition_ready("control")
         self.assertEqual(
             [row["observation"]["event_id"] for row in value["events"]], ["herdr-gap:4"]

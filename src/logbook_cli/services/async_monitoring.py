@@ -164,8 +164,12 @@ def control_reply(holder, command, timeout, *, limit):
         directory = path.parent.lstat()
         info = path.lstat()
         if (
-            path.name != "control"
-            or not path.parent.name.startswith("lb-inbox-")
+            not (
+                path.name == "control"
+                and path.parent.name.startswith("lb-inbox-")
+                or path.name == "s"
+                and path.parent.name.startswith(".w-")
+            )
             or not stat.S_ISDIR(directory.st_mode)
             or directory.st_uid != os.getuid()
             or directory.st_mode & 0o077

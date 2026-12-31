@@ -362,12 +362,17 @@ def edit(
             def before_replace():
                 nonlocal expires_at
                 expires_at = verify()
+                if local_owner is None:
+                    verify_directories()
+
+            def verify_directories():
                 if not os.path.samestat(os.fstat(worktree_fd), cwd.stat()):
                     refuse("Managed worktree changed before publication")
                 if not os.path.samestat(os.fstat(parent_fd), destination.parent.stat()):
                     refuse("Managed edit parent directory changed before publication")
 
             def publication_check():
+                verify_directories()
                 if expires_at is None or task_authority.policy.now() >= expires_at:
                     refuse("Local edit expired before publication")
 
