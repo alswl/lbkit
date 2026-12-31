@@ -504,7 +504,9 @@ def location(grant, event_id, notice_id):
 
 
 def recovery_targets(value):
-    return [
+    holder = value.get("inbox", {})
+    failed = holder.get("failed_targets", []) if holder.get("state") == "ready" else []
+    return [value["targets"][i]["binding"] for i in failed] + [
         event["observation"]["binding"]
         for event in async_monitoring.recovery_blockers(value)
         if event.get("observation", {}).get("kind") == "observation_gap"

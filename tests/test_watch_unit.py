@@ -190,5 +190,117 @@ class WatchTests(IsolatedAsyncioTestCase):
         self.assertFalse(inbox.faulted.is_set())
         self.assertEqual([c.failed for c in inbox.collectors], [True, False])
         self.assertFalse(task.done())
-        inbox.stopping.set()
-        await task
+        inbox.request_stop()
+        await asyncio.wait_for(task, 1)
+
+    async def control(self, inbox, value, command):
+        reader = asyncio.StreamReader()
+        reader.feed_data(command + b"\n")
+        writer = Mock(drain=AsyncMock())
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            await inbox.handle(reader, writer)
+        writer.write.assert_called_once_with(b"ok\n")
+
+    async def test_resume_failed_poll_without_replaying_gap(self):
+        inbox, value = self.mixed(watch_modes=["wait", "poll"])
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        inbox.validate_owner = AsyncMock()
+        inbox.start_samples[1] = {"state": "working"}
+        inbox.sample = AsyncMock(return_value={"state": "idle"})
+        c = inbox.collectors[1]
+        restarted = asyncio.Event()
+
+        async def cycle(previous, sample):
+            if previous["state"] == "working":
+                raise ValueError("sample lost")
+            restarted.set()
+            await asyncio.Event().wait()
+
+        c.next_sample = AsyncMock(side_effect=cycle)
+        task = asyncio.create_task(inbox.collect(1, c))
+        try:
+            await asyncio.wait_for(inbox.rescan.wait(), 1)
+            self.assertTrue(c.failed)
+            gap = value["events"][0]["id"]
+            await self.control(inbox, value, b"rescan")
+            inbox.sample.assert_not_called()
+            await self.control(inbox, value, b"resume")
+            await asyncio.wait_for(restarted.wait(), 0.3)
+            self.assertFalse(c.failed)
+            inbox.validate_owner.assert_awaited_once()
+            self.assertEqual([row["id"] for row in value["events"]], [gap])
+            self.assertEqual(value["events"][0]["handling"], "pending")
+            self.assertEqual(value["inbox"]["reason"], "listener_ready")
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_resume_mixed_subscription_before_baseline(self):
+        inbox, value = self.mixed(watch_modes=["subscribe", "poll"])
+        inbox.subscription_ready = True
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        inbox.validate_owner = AsyncMock()
+        sampled = asyncio.Event()
+        phases = []
+
+        @asynccontextmanager
+        async def subscribe(socket, panes, **kwargs):
+            self.assertEqual(socket, value["inbox"]["owner"]["socket"])
+            self.assertNotIn("w1:p3", panes)
+            phases.append("ack")
+            yield asyncio.StreamReader(), []
+
+        async def sample(index):
+            self.assertEqual(index, 0)
+            phases.append("sample")
+            sampled.set()
+            return {"state": "idle"}
+
+        inbox.sample = sample
+        reader = asyncio.StreamReader()
+        reader.feed_eof()
+        with patch.object(herdr_events, "subscribe", subscribe):
+            tasks = [
+                asyncio.create_task(inbox.read_stream(reader, inbox.hints)),
+                asyncio.create_task(inbox.pump(inbox.hints)),
+            ]
+            try:
+                await asyncio.wait_for(inbox.rescan.wait(), 1)
+                inbox.rescan.clear()
+                await self.control(inbox, value, b"status")
+                self.assertFalse(phases)
+                await self.control(inbox, value, b"resume")
+                await asyncio.wait_for(sampled.wait(), 1)
+                self.assertEqual(phases, ["ack", "sample"])
+                self.assertFalse(inbox.disconnected)
+                self.assertNotIn("failed_targets", value["inbox"])
+                self.assertEqual(len(async_monitoring.recovery_blockers(value)), 1)
+                self.assertEqual(inbox.collectors[1].queries, 0)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def test_failed_collector_fenced_even_after_gap_resolution(self):
+        from logbook_cli.services import monitoring_wake
+
+        inbox, value = self.mixed(watch_modes=["wait", "poll"])
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        await inbox.fail_target(1)
+        value["events"][0]["handling"] = "resolved"
+        self.assertEqual(
+            monitoring_wake.recovery_targets(value), [value["targets"][1]["binding"]]
+        )
+        inbox.validate_owner = AsyncMock()
+        inbox.sample = AsyncMock(return_value={"state": "working"})
+        await inbox.recover_target(1)
+        self.assertEqual(monitoring_wake.recovery_targets(value), [])
+        await inbox.fail_target(1)
+        self.assertEqual(len(value["events"]), 2)
+        self.assertNotEqual(value["events"][0]["id"], value["events"][1]["id"])

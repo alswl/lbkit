@@ -55,7 +55,7 @@ class LocalTakeoverTests(TestCase):
             source=dict(kind="runtime_observation", ref="release"),
             owner="c",
             settled=True,
-            conflicts=[],
+            conflicts=False,
         )
         self.current = dict(captain="c", facts=[self.fact, self.owner], operations=[])
         self.run = {"execution": {"tasks": {"T1": {}}}}
@@ -92,6 +92,7 @@ class LocalTakeoverTests(TestCase):
 
     def test_local_scope(self):
         execution_facts.validate_fact(self.fact, [])
+        execution_facts.validate_fact(self.owner, [self.fact])
         for op in ("read", "edit"):
             self.assertEqual(
                 self.check(op).value["decision"]["basis"], "explicit_local_takeover"
@@ -104,7 +105,7 @@ class LocalTakeoverTests(TestCase):
         ):
             with patch.dict(self.scope, changes):
                 self.assertEqual(self.check().code, 4)
-        for changes in (dict(settled=False), dict(conflicts=["other"])):
+        for changes in (dict(settled=False), dict(conflicts=True)):
             with patch.dict(self.owner, changes):
                 self.assertEqual(self.check().code, 4)
         self.current["facts"].append(

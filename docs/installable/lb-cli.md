@@ -170,8 +170,14 @@ grows up to the cap. A change in state or source position resets it.
 baseline permits a cancellable wait only when no explicit subscription
 or native coordinator stream requires that socket. An unavailable wait
 fails admission (4). A broken active stream requires recovery. A failed
-individual collector records a gap for its binding. Reconcile that gap and
-restart the listener before relying on fresh coverage. A new generation
+individual collector records a gap for its binding. Use `resume` with a
+fresh token to recheck the owner and retry failed targets in the live worker.
+After a shared stream loss a mixed manual inbox reattaches to the pinned
+socket before sampling subscribed targets. Healthy poll and wait collectors
+keep running. Read `status --measure` again to verify recovery. A signal
+acknowledgement alone cannot prove coverage. Delivery for the affected
+target requires both a recovered collector and reconciliation of any gap.
+Each later outage creates a distinct gap. A new generation
 on `resume` preserves the selected modes. Stop and reconcile before changing
 policy. Older builds cannot read extended records. Keep the matching CLI
 until migration has been checked.

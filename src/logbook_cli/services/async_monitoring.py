@@ -41,7 +41,8 @@ def validate_record(holder):
         not isinstance(holder, dict)
         or not required
         <= set(holder)
-        <= required | {"wake", "wake_blocked", "watch_policy", "watch_modes"}
+        <= required
+        | {"wake", "wake_blocked", "watch_policy", "watch_modes", "failed_targets"}
         or any(
             type(holder[key]) is not int for key in ("generation", "epoch", "revision")
         )
@@ -88,6 +89,18 @@ def validate_record(holder):
         and watch.policy(holder["watch_policy"]) != holder["watch_policy"]
     ):
         raise ValueError("invalid persisted watch policy")
+    if "failed_targets" in holder:
+        failed = holder["failed_targets"]
+        if (
+            not isinstance(failed, list)
+            or not failed
+            or any(
+                type(i) is not int or not 0 <= i < len(holder.get("watch_modes", []))
+                for i in failed
+            )
+            or len(failed) != len(set(failed))
+        ):
+            raise ValueError("invalid failed target indexes")
     run_ownership.validate_identity(holder["owner"])
     if holder["deadline_at"] is not None:
         try:
@@ -230,7 +243,7 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
     blockers = recovery_blockers(value)
     sender_pending = stop_blockers(value)
     compact_gap = observation.compact_gap_pending(value)
-    if state == "ready" and holder.get("reason") == "target_collection_failed":
+    if state == "ready" and holder.get("failed_targets"):
         state, reason = "recovery_required", reason or "target_collection_failed"
     if state == "ready" and (blockers or sender_pending or compact_gap):
         state, reason = (

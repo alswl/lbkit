@@ -411,6 +411,10 @@ class Inbox:
         }
         if self.panes or self.holder.get("wake"):
             self.panes.setdefault(self.holder["owner"]["pane_id"], None)
+        self.retry = [asyncio.Event() for _ in self.collectors]
+        self.reopen = asyncio.Event()
+        self.disconnected = False
+        self.hints = asyncio.Queue(maxsize=128)
         self.stopping = asyncio.Event()
         self.faulted = threading.Event()
         self.admission = threading.Lock()
@@ -734,6 +738,8 @@ class Inbox:
                                 if request.startswith(b"receipt ")
                                 else "control_rechecks"
                             )
+                            if request == b"resume\n":
+                                self.resume_collectors()
                             self.recheck = True
                             self.rescan.set()
                         writer.write(b"ok\n")
@@ -751,10 +757,11 @@ class Inbox:
     def request_stop(self):
         self.revoke()
         self.stopping.set()
+        self.reopen.set()
 
     @asynccontextmanager
     async def subscription_hints(self, reader, buffered):
-        hints = asyncio.Queue(maxsize=128)
+        hints = self.hints
         for pane in buffered:
             hints.put_nowait(pane)
         reading = asyncio.create_task(self.read_stream(reader, hints))
@@ -769,39 +776,112 @@ class Inbox:
             await self.stopping.wait()
             return
         try:
-            while True:
-                frame = await herdr_events.frame(reader)
-                self.count(
-                    "subscription_live_frames"
-                    if self.subscription_ready
-                    else "subscription_startup_frames"
-                )
-                pane = herdr_events.pane_hint(frame, self.panes)
-                try:
-                    hints.put_nowait(pane)
-                except asyncio.QueueFull as exc:
-                    raise herdr_events.SubscriptionError(
-                        "subscription_hint_overflow"
-                    ) from exc
-        except Exception as exc:
+            await self.consume_frames(reader, hints)
+        except herdr_events.SubscriptionError:
             if (
-                isinstance(exc, herdr_events.SubscriptionError)
-                and self.subscription_ready
-                and not self.holder.get("wake")
-                and any(c.mode != "subscribe" for c in self.collectors)
+                not self.subscription_ready
+                or self.holder.get("wake")
+                or not any(c.mode != "subscribe" for c in self.collectors)
             ):
-                for index, collector in enumerate(self.collectors):
-                    if collector.mode == "subscribe":
-                        await self.fail_target(index)
-                await self.stopping.wait()
-                return
+                self.revoke()
+                raise
+        except Exception:
             self.revoke()
             raise
+
+        # A manual mixed inbox can continue collecting the other modes.
+        # Reattach only on explicit resume, using the original pinned socket.
+        while not self.stopping.is_set():
+            self.disconnected = True
+            for index, collector in enumerate(self.collectors):
+                if collector.mode == "subscribe":
+                    await self.fail_target(index)
+            await self.reopen.wait()
+            self.reopen.clear()
+            if self.stopping.is_set():
+                return
+            try:
+                await self.validate_owner()
+                async with self.stream() as (replacement, buffered):
+                    self.disconnected = False
+                    for i, c in enumerate(self.collectors):
+                        if c.mode == "subscribe":
+                            await hints.put((i,))
+                    for pane in buffered:
+                        await hints.put(pane)
+                    await self.consume_frames(replacement, hints)
+            except (LbError, OSError, KeyError, ValueError):
+                continue
+
+    async def consume_frames(self, reader, hints):
+        while True:
+            frame = await herdr_events.frame(reader)
+            self.count(
+                "subscription_live_frames"
+                if self.subscription_ready
+                else "subscription_startup_frames"
+            )
+            pane = herdr_events.pane_hint(frame, self.panes)
+            try:
+                hints.put_nowait(pane)
+            except asyncio.QueueFull as exc:
+                raise herdr_events.SubscriptionError(
+                    "subscription_hint_overflow"
+                ) from exc
+
+    def resume_collectors(self):
+        if self.disconnected:
+            self.reopen.set()
+        for index, c in enumerate(self.collectors):
+            if not c.failed:
+                continue
+            if c.mode != "subscribe":
+                self.retry[index].set()
+            elif not self.disconnected and not self.hints.full():
+                self.hints.put_nowait((index,))
+
+    async def recover_target(self, index):
+        collector = self.collectors[index]
+        try:
+            await self.validate_owner()
+            collector.queries += 1
+            observed = await self.sample(index)
+            if collector.mode == "wait":
+                await collector.wait(observed["state"], probe=True)
+        except (LbError, OSError, KeyError, ValueError, TypeError):
+            return None
+        if self.disconnected and collector.mode == "subscribe":
+            return None
+
+        def update(value, holder):
+            if holder["state"] == "ready":
+                failed = holder.get("failed_targets", [])
+                if index in failed:
+                    failed.remove(index)
+                if not failed:
+                    holder.pop("failed_targets", None)
+                    holder["reason"] = "listener_ready"
+
+        await self.modify(update)
+        collector.failed = False
+        # A second EOF can race the durable recovery write.
+        if self.disconnected and collector.mode == "subscribe":
+            await self.fail_target(index)
+            return None
+        if collector.mode == "poll":
+            collector.advance(True)
+        self.rescan.set()
+        return observed
 
     async def pump(self, hints):
         try:
             while True:
                 pane = await hints.get()
+                if isinstance(pane, tuple):
+                    (index,) = pane
+                    if self.collectors[index].failed and not self.disconnected:
+                        await self.recover_target(index)
+                    continue
                 await self.validate_owner()
                 if (index := self.panes[pane]) is not None:
                     if self.collectors[index].failed:
@@ -949,15 +1029,18 @@ class Inbox:
 
     async def fail_target(self, index):
         collector = self.collectors[index]
+        if collector.failed:
+            return
         collector.failed = True
 
         def update(value, holder):
             if holder["state"] == "ready":
                 holder["reason"] = "target_collection_failed"
+                holder.setdefault("failed_targets", []).append(index)
                 append(
                     value,
                     index,
-                    f"collection-gap:{self.generation}:{index}",
+                    f"collection-gap:{self.generation}:{index}:{value['cursors'][index]['sequence']}",
                     "observation_gap",
                     source="herdr_subscription",
                 )
@@ -969,24 +1052,32 @@ class Inbox:
         previous = self.start_samples[index]
         failures = 0
         while not self.stopping.is_set():
+            if collector.failed:
+                await self.retry[index].wait()
+                self.retry[index].clear()
+                if self.stopping.is_set():
+                    return
+                recovered = await self.recover_target(index)
+                if recovered is not None:
+                    previous, failures = recovered, 0
+                continue
             try:
                 previous, changed = await collector.next_sample(
                     previous, lambda: self.sample(index)
                 )
             except (OSError, TimeoutError, LbError):
                 if failures >= 3:
-                    break
+                    await self.fail_target(index)
+                    continue
                 await asyncio.sleep(2**failures)
                 failures += 1
                 continue
             except (ValueError, KeyError, TypeError):
-                break
+                await self.fail_target(index)
+                continue
             failures = 0
             if changed:
                 self.rescan.set()
-        if not self.stopping.is_set():
-            await self.fail_target(index)
-            await self.stopping.wait()
 
     async def run(self, endpoint):
         server = await asyncio.start_unix_server(self.handle, path=endpoint, limit=256)
