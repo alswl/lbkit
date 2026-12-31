@@ -887,7 +887,8 @@ class Inbox:
                         if c.mode == "subscribe" and i not in self.terminal:
                             await hints.put((i,))
                     for pane in buffered:
-                        await hints.put(pane)
+                        if self.panes[pane] not in self.terminal:
+                            await hints.put(pane)
                     await self.consume_frames(replacement, hints)
             except (LbError, OSError, KeyError, ValueError):
                 continue
@@ -901,6 +902,8 @@ class Inbox:
                 else "subscription_startup_frames"
             )
             pane = herdr_events.pane_hint(frame, self.panes)
+            if self.panes[pane] in self.terminal:
+                continue
             try:
                 hints.put_nowait(pane)
             except asyncio.QueueFull as exc:
@@ -1096,14 +1099,20 @@ class Inbox:
         if self.panes:
             opened = False
             try:
+                active = {
+                    pane: i for pane, i in self.panes.items() if i not in self.terminal
+                }
                 async with herdr_events.subscribe(
-                    self.holder["owner"]["socket"], self.panes, count=self.count
+                    self.holder["owner"]["socket"], active, count=self.count
                 ) as pair:
                     opened = True
                     for c in self.collectors:
                         if c.mode == "auto":
                             c.pin("subscribe")
-                    yield pair
+                    reader, buffered = pair
+                    yield reader, [
+                        p for p in buffered if self.panes[p] not in self.terminal
+                    ]
                     return
             except herdr_events.SubscriptionError as exc:
                 if (

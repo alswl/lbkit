@@ -509,3 +509,38 @@ class WatchTests(IsolatedAsyncioTestCase):
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+
+    async def test_retired_pane_is_filtered_from_replacement_and_frames(self):
+        _, value = self.mixed(watch_modes=["subscribe", "poll"])
+        third = {"binding": BINDING | {"session_id": "c", "pane_id": "w1:p4"}}
+        value["targets"].append(third)
+        value["cursors"].append(wait_state.initial(third))
+        value["inbox"]["watch_modes"].append("subscribe")
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+        inbox.terminal.add(0)
+        inbox.collectors[0].failed = True
+        subscribed = set()
+
+        @asynccontextmanager
+        async def subscribe(path, panes, **kwargs):
+            subscribed.update(panes)
+            reader = asyncio.StreamReader()
+            for pane in ("w1:p2", "w1:p4", "w1:p1"):
+                reader.feed_data(
+                    b'{"event":"pane.agent_status_changed","data":{"pane_id":"'
+                    + pane.encode()
+                    + b'"}}\n'
+                )
+            reader.feed_eof()
+            yield reader, ["w1:p2", "w1:p4"]
+
+        with patch.object(herdr_events, "subscribe", subscribe):
+            async with inbox.stream() as (reader, buffered):
+                with self.assertRaises(herdr_events.SubscriptionError):
+                    await inbox.consume_frames(reader, inbox.hints)
+        self.assertEqual(subscribed, {"w1:p1", "w1:p4"})
+        self.assertEqual(buffered, ["w1:p4"])
+        self.assertEqual(inbox.hints.get_nowait(), "w1:p4")
+        self.assertEqual(inbox.hints.get_nowait(), "w1:p1")
+        self.assertTrue(inbox.hints.empty())
