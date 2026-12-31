@@ -300,9 +300,8 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
             submission_gap = {
                 "orca-mail": "orca_mail_turn_provenance_unavailable",
                 "tui-queue": None
-                if (grant.get("registration") or {})
-                .get("recipient", {})
-                .get("app_server")
+                if (registration or {}).get("trusted_local") is True
+                or (registration or {}).get("recipient", {}).get("app_server")
                 else "codex_queue_turn_provenance_unavailable",
             }.get(notification)
             channel_state = "submission_only" if submission_gap else "ready"
@@ -321,7 +320,7 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
     if notification != "tui-queue":
         gaps["native_tui_queue"] = ["no_active_isolated_lease"]
     elif not (registration or {}).get("recipient", {}).get("app_server"):
-        gaps["native_tui_queue"] = ["queue_to_turn_provenance"]
+        gaps["native_tui_queue"] = ["queue_to_turn_provenance", "atomic_input_gate"]
     else:
         gaps["native_tui_queue"] = [
             "automatic_queue_item_to_turn_id",
@@ -947,7 +946,7 @@ def lifecycle(
                 wake["registration"]
             ):
                 raise LbError(
-                    "--submission-probe requires the CLI-only TUI registration",
+                    "--submission-probe requires a submission-only TUI registration",
                     EXIT_USAGE,
                 )
             wake["submission_probe"] = True

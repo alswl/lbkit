@@ -646,6 +646,43 @@ class ReviewWakeTests(unittest.TestCase):
         ):
             wake.read_notice(Mock(), LEASE, record)
 
+    def test_trusted_local_tui_claim_requires_one_admitted_matching_active_turn(self):
+        lease = LEASE | {"trusted_local": True, "native_journal": {"pinned": True}}
+        record = {
+            "id": "notice",
+            "lead": "first",
+            "phase": "admitted",
+            "baseline": "baseline",
+            "transport": {"state": "unknown", "exit": 0, "warning": True},
+        }
+        message = wake.location(lease, record["lead"], record["id"])
+        turn = {"id": "returning", "first_input": transport.input_digest(message)}
+        with (
+            patch.object(wake, "authenticate", return_value="codex"),
+            patch.object(transport, "bound_journal", return_value=[turn]) as journal,
+        ):
+            self.assertTrue(wake.attributable_route(lease))
+            self.assertEqual(wake.read_notice(Mock(), lease, record), "returning")
+            journal.assert_called_once_with(
+                lease["native_journal"], after="baseline", message=message
+            )
+            for matches in (
+                [],
+                [turn, turn],
+                [turn | {"completed": True}],
+                [turn | {"first_input": "unrelated"}],
+            ):
+                with self.subTest(matches=matches), self.assertRaises(LbError):
+                    journal.return_value = matches
+                    wake.read_notice(Mock(), lease, record)
+            for update in (
+                {"phase": "revoked_before_call"},
+                {"transport": {"exit": 1}},
+            ):
+                with self.subTest(update=update):
+                    with self.assertRaisesRegex(LbError, "submission is unconfirmed"):
+                        wake.read_notice(Mock(), lease, record | update)
+
     def test_direct_acceptance_attributes_only_unique_completed_original_turn(self):
         state = value()
         lease = LEASE | {"channel": "orca-chat", "native_journal": {"pinned": True}}

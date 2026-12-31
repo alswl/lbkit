@@ -511,6 +511,18 @@ hints for both native routes. Each hint causes an exact eligibility check;
 it cannot establish Orca publication by itself. Neither route loops host or
 model queries.
 
+- On a trusted local machine with a dedicated Herdr TUI and no competing
+  input, set `"trusted_local": true` in the registration and omit
+  `codex_socket`. Use the normal logged-in TUI and start `tui-queue`
+  without a submission probe. The queue command offers a locator after the
+  listener admits the durable notice. After the command exits successfully,
+  the registered TUI can claim the notice from exactly one active journal
+  turn after the recorded baseline. Its first user input must match the
+  complete locator. The claim and subsequent Event action use the existing
+  turn, version and action guards. Readback identifies the evidence as
+  `trusted_local_notice`. The host still supplies no queue-item-to-turn
+  receipt or atomic composer gate. The dedicated workspace must stay free
+  of competing input. Ambiguous submissions stay pending for reconciliation.
 - `tui-queue` with a registered socket submits to the pinned App Server
   with `thread/queue/add`. Readiness checks scoped queue listing and the
   add method using an invalid thread ID that cannot select a session.
@@ -526,8 +538,8 @@ model queries.
   crossing the CLI boundary returns the product refusal code 4, irrespective
   of the host's numeric RPC code. The readiness probe verifies the method and
   scoped queue listing. The host can still reject an add for the real thread.
-  Without a socket, the plain `queue --thread UUID --resume --message LOCATOR`
-  route is submission-only. Exit zero with an active-writer warning still
+  Without a socket or an explicit trusted local registration, the plain
+  `queue --thread UUID --resume --message LOCATOR` route is submission-only. Exit zero with an active-writer warning still
   leaves its delivery unresolved.
 - `orca-mail` uses a verified dedicated sender shell in the exact Orca
   worktree instance and submits one `orchestration send --type question` to

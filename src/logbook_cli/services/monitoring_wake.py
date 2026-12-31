@@ -60,6 +60,10 @@ def register(root, log, input_file, token):
         keys.add("codex_socket")
         if not isinstance(payload["codex_socket"], str) or not payload["codex_socket"]:
             raise LbError("invalid Codex App Server socket descriptor", EXIT_USAGE)
+    if channel == "tui-queue" and "trusted_local" in payload:
+        keys.add("trusted_local")
+        if payload["trusted_local"] is not True or "codex_socket" in payload:
+            raise LbError("trusted_local requires the plain TUI queue", EXIT_USAGE)
     if channel in ("orca-mail", "orca-chat"):
         keys |= {"orca_binding"}
     if (
@@ -172,6 +176,8 @@ def register(root, log, input_file, token):
     }
     if native_journal is not None:
         registration["native_journal"] = native_journal
+    if payload.get("trusted_local") is True:
+        registration["trusted_local"] = True
     if channel != "tui-queue":
         registration["challenge_until"] = min(
             expires, utc() + timedelta(minutes=2)
@@ -614,7 +620,11 @@ def check_channel(doc, holder, targets):
 
 def attributable_route(lease):
     return lease["channel"] == "orca-chat" or (
-        lease["channel"] == "tui-queue" and bool(lease["recipient"].get("app_server"))
+        lease["channel"] == "tui-queue"
+        and (
+            bool(lease["recipient"].get("app_server"))
+            or lease.get("trusted_local") is True
+        )
     )
 
 
@@ -1005,6 +1015,8 @@ def read_notice(doc, lease, record):
     if lease["channel"] == "tui-queue":
         if recipient.get("app_server"):
             return read_tui_queue(path, lease, record, message)
+        if lease.get("trusted_local") is True:
+            return read_trusted_tui_notice(lease, record, message)
         active, _ = adapter.codex_journal(
             recipient["identity"]["session_id"], recipient["cwd"], recipient["home"]
         )
@@ -1057,6 +1069,25 @@ def read_notice(doc, lease, record):
         or matches[0].get("first_input") != adapter.input_digest(message)
     ):
         deny("original Orca notice does not match one active Codex turn")
+    return matches[0]["id"]
+
+
+def read_trusted_tui_notice(lease, record, message):
+    if (
+        record.get("phase") != "admitted"
+        or record.get("transport", {}).get("exit") != 0
+    ):
+        deny("original local TUI queue submission is unconfirmed")
+    matches = adapter.bound_journal(
+        lease["native_journal"], after=record["baseline"], message=message
+    )
+    if (
+        len(matches) != 1
+        or not matches[0]["id"]
+        or matches[0].get("completed") is not None
+        or matches[0].get("first_input") != adapter.input_digest(message)
+    ):
+        deny("original notice does not match one active local TUI turn")
     return matches[0]["id"]
 
 
@@ -1177,6 +1208,8 @@ def consume(
                     note.setdefault("read_at", utc().isoformat())
                     note.setdefault("read_monotonic_ns", time.monotonic_ns())
                     note.update(state="read", turn=turn)
+                    if lease.get("trusted_local") is True:
+                        note["turn_evidence"] = "trusted_local_notice"
                 selected.append(row)
             elif row["id"] == target_id:
                 if lease["channel"] == "orca-chat" and not note.get(

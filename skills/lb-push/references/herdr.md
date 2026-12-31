@@ -135,8 +135,9 @@ For a dedicated local workspace with explicit native opt-in, follow the
 [native wake contract](../../../docs/installable/lb-cli.md#native-wake-in-a-dedicated-local-workspace).
 Choose exactly one route under the existing signed Run term:
 
-- **Codex TUI.** In the exact original Herdr coordinator turn, register the
-  private App Server socket of the dedicated TUI and run
+- **Codex TUI.** In the exact original Herdr coordinator turn, choose the
+  explicit trusted local registration for a dedicated TUI on a trusted
+  machine, or register the private App Server socket. Run
   `monitoring wake-register LOG --input-file FILE --expect-version TOKEN --json`.
   Use the returned token for `monitoring start LOG --delivery tui-queue
   --expect-version TOKEN --json` in the same turn, then finish with the exact
@@ -153,10 +154,14 @@ Choose exactly one route under the existing signed Run term:
   the original client and thread, native idle, and an empty, safe composer.
   On busy, draft or missing evidence, keep the draft and Events intact.
   Include this stop condition even in a commands-only answer.
-  Only that returning turn can use wake-read and wake-action. With the plain
-  queue CLI, only a separately authorized one-shot `--submission-probe`
-  can send. Its exit zero or active-writer warning cannot establish source.
-  Retain the original notice and use manual reconciliation in that case.
+  Only the returning turn can use wake-read and wake-action. For the
+  normal logged-in TUI, set `"trusted_local": true` and omit
+  `codex_socket`. Start without a submission probe. The registered
+  session must present the exact admitted locator as the first input of
+  one active turn after the baseline. Record the resulting local notice
+  evidence and actual first action. The plain queue without either
+  registration only supports a separately authorized one-shot probe.
+  Preserve ambiguous delivery for manual reconciliation.
 - **Orca enrollment.** From the authorized Herdr coordinator, resolve the
   exact native chat and worktree instance with
   `lb agent orca find --session-id CHAT --worktree-id WORKTREE --working-directory DIRECTORY --json`.
