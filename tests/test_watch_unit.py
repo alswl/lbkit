@@ -304,3 +304,75 @@ class WatchTests(IsolatedAsyncioTestCase):
         await inbox.fail_target(1)
         self.assertEqual(len(value["events"]), 2)
         self.assertNotEqual(value["events"][0]["id"], value["events"][1]["id"])
+
+    async def test_renewal_does_not_query(self):
+        c = watch.Collector(BINDING, options("wait", wait_timeout_s=60))
+        sample = AsyncMock()
+        previous = {"state": "idle"}
+        with (
+            patch.object(
+                watch.herdr, "invoke_bounded", return_value={"wait_timeout": True}
+            ),
+            patch.object(watch, "time") as clock,
+        ):
+            clock.monotonic.side_effect = [0, 0, 60, 60, 60, 120]
+            for _ in range(2):
+                self.assertEqual(
+                    await c.next_sample(previous, sample), (previous, False)
+                )
+        self.assertEqual((c.wait_calls, c.renewals, c.queries), (2, 2, 0))
+        sample.assert_not_awaited()
+
+    async def test_terminal_binding_never_recovers_in_place(self):
+        inbox, value = self.mixed(watch_modes=["wait", "poll"])
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        inbox.validate_owner = AsyncMock()
+        value["cursors"][1]["reported"] = "identity_changed"
+        inbox.target_observation = AsyncMock(
+            return_value={"binding": value["targets"][1]["binding"], "state": "working"}
+        )
+        await inbox.fail_target(1)
+        self.assertIsNone(await inbox.recover_target(1))
+        self.assertEqual(value["inbox"]["failed_targets"], [1])
+        self.assertTrue(inbox.collectors[1].failed)
+        self.assertTrue(inbox.measurements(value)["targets"][1]["requires_new_binding"])
+        self.assertFalse(inbox.collectors[0].failed)
+
+    async def test_changed_binding_does_not_wait_on_replacement(self):
+        inbox, value = self.mixed(watch_modes=["wait", "poll"])
+        inbox.start_samples[0] = {"state": "working"}
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        inbox.target_observation = AsyncMock(
+            return_value={
+                "binding": BINDING | {"session_id": "replacement"},
+                "state": "idle",
+            }
+        )
+        collector = inbox.collectors[0]
+        collector.wait = AsyncMock(return_value=True)
+        task = asyncio.create_task(inbox.collect(0, collector))
+        try:
+            await asyncio.wait_for(inbox.rescan.wait(), 1)
+            self.assertEqual(value["cursors"][0]["reported"], "identity_changed")
+            self.assertEqual(value["inbox"]["failed_targets"], [0])
+            collector.wait.assert_awaited_once()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def test_long_temporary_path_only_shortens_control_socket(self):
+        from pathlib import Path
+
+        for base, expected in [("/short", "/short"), ("/" + "é" * 60, "/tmp")]:
+            with (
+                patch.object(
+                    monitoring_inbox.tempfile, "gettempdir", return_value=base
+                ),
+                patch.object(monitoring_inbox.tempfile, "TemporaryDirectory") as create,
+            ):
+                monitoring_inbox.control_directory()
+                create.assert_called_once_with(prefix="lb-inbox-", dir=Path(expected))

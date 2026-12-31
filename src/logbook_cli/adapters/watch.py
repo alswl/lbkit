@@ -91,7 +91,7 @@ class Collector:
         self.options = options
         self.mode = options["mode"]
         self.interval = options.get("initial_s")
-        self.stable = self.queries = self.renewals = 0
+        self.wait_calls = self.stable = self.queries = self.renewals = 0
         self.failed = False
 
     def advance(self, changed):
@@ -112,6 +112,7 @@ class Collector:
             interval_s=self.interval,
             queries=self.queries,
             wait_timeout_s=self.options.get("wait_timeout_s"),
+            wait_calls=self.wait_calls,
             renewals=self.renewals,
             failed=self.failed,
         )
@@ -142,6 +143,8 @@ class Collector:
         elif timeout != "infinite":
             args.extend(["--timeout", str(timeout * 1000)])
             deadline = started + timeout + 4
+        if not probe:
+            self.wait_calls += 1
         response = await herdr.invoke_bounded(
             "local",
             *args,
@@ -155,16 +158,18 @@ class Collector:
             if timeout == "infinite" or time.monotonic() - started < timeout * 0.9:
                 raise ValueError("premature wait timeout")
             self.renewals += 1
-            return
+            return False
         if response["result"]["agent"]["agent_status"] not in states:
             raise ValueError("wait did not advance")
+        return True
 
     async def next_sample(self, previous, sample):
         if self.mode == "poll":
             await asyncio.sleep(self.interval)
         else:
             started = time.monotonic()
-            await self.wait(previous["state"])
+            if not await self.wait(previous["state"]):
+                return previous, False
         self.queries += 1
         observed = await sample()
         changed = any(

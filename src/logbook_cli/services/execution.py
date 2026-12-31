@@ -64,12 +64,22 @@ def record(root, log, input_file, token, dry_run):
                 execution_facts.refuse("fact must be an object")
             prior = next((f for f in value["facts"] if f["id"] == fact.get("id")), None)
             if prior is not None:
+                # An idempotent request can omit the CLI-derived identity.
+                old_scope = prior.get("local_scope", {})
+                if "identity" in old_scope and isinstance(
+                    fact.get("local_scope"), dict
+                ):
+                    fact["local_scope"].setdefault("identity", old_scope["identity"])
                 if prior != fact:
                     execution_facts.refuse(
                         "fact ID already exists with different content"
                     )
                 continue
             execution_facts.validate_new_fact(fact, value["facts"])
+            if fact["kind"] == "takeover" and "local_scope" in fact:
+                from logbook_cli.local_scope import pin
+
+                pin(doc, fact["local_scope"])
             if fact["kind"] == "handoff":
                 release = execution_facts.referenced(
                     value["facts"], fact["release_id"], "delegation-release"
@@ -104,10 +114,13 @@ def record(root, log, input_file, token, dry_run):
                     None,
                 )
                 if (
-                    op and op["request"].get("delivery") == "herdr_claim"
+                    op
+                    and op["request"].get("delivery") == "herdr_claim"
                     and fact["outcome"] == "started"
                 ):
-                    execution_facts.refuse("Herdr bridge start must be recorded by native pickup")
+                    execution_facts.refuse(
+                        "Herdr bridge start must be recorded by native pickup"
+                    )
                 if (
                     op
                     and op.get("legacy_attempt_ids")

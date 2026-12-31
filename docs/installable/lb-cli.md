@@ -104,7 +104,10 @@ subscription acknowledgement, binding checks and saved baseline. Repeating
 the same ready start with a fresh token keeps the original generation.
 Herdr status frames cause targeted verified reads. The idle worker waits
 on the socket, its private local control endpoint, and an optional deadline.
-The default path does not poll screens, status or the model. Status frames update observation
+The default path does not poll screens, status or the model. When the
+configured temporary root makes the Unix socket path too long, only the
+control socket uses a private `lb-inbox-` directory under `/tmp`.
+The worker removes that directory on exit. Status frames update observation
 state and can report identity loss. They do not attest to a completed Task
 or a distinct question or result.
 
@@ -182,7 +185,11 @@ on `resume` preserves the selected modes. Stop and reconcile before changing
 policy. Older builds cannot read extended records. Keep the matching CLI
 until migration has been checked.
 
-A normal wait timeout renews the host wait inside the worker. It never
+A normal wait timeout renews the host wait inside the worker without
+querying target status. Measurements distinguish `wait_calls`, `renewals`
+and `queries`. Only a matching state edge triggers a follow-up wait sample.
+A terminal cursor reports `requires_new_binding` and cannot be cleared
+by resuming the same target. A renewal never
 calls the model or changes the absolute timezone-aware `--deadline-at`.
 A business deadline can fire during a wait or poll sleep. Foreground
 `agent wait --timeout` remains independent. Collection grants no native
@@ -2649,6 +2656,12 @@ repository marker, approved operations and absolute expiry.
   "expires_at": "2030-01-01T00:00:00Z"
 }
 ```
+
+When recording the fact, the CLI pins the registered Git worktree and common
+directory by device and inode. It rechecks both on access. An older local
+scope without this identity, a moved checkout or a new checkout at the same
+path requires a fresh explicit takeover. Replaying the old fact never updates
+its physical identity.
 
 Require a settled, conflict-free ownership observation for the current
 Captain. Use `lb task execution-check LOG T1 --actor captain --operation edit

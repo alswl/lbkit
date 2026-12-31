@@ -393,6 +393,19 @@ def receipt(root, log, input_file, token, generation):
     }
 
 
+def control_directory():
+    # Darwin sockaddr_un has 104 bytes including the terminator. Leave the
+    # operator's temp configuration untouched and shorten only this socket.
+    base = Path(tempfile.gettempdir())
+    if len(os.fsencode(base / "lb-inbox-XXXXXXXX" / "control")) >= 104:
+        base = Path("/tmp")
+    return tempfile.TemporaryDirectory(prefix="lb-inbox-", dir=base)
+
+
+class TerminalBinding(LbError):
+    """Do not renew a host wait on an invalidated recipient."""
+
+
 class Inbox:
     def __init__(self, doc, generation, lock_fd):
         self.doc = doc
@@ -418,6 +431,7 @@ class Inbox:
         self.stopping = asyncio.Event()
         self.faulted = threading.Event()
         self.admission = threading.Lock()
+        self.failed_bindings = []
         self.rescan = asyncio.Event()
         self.recheck = False
         self.start_positions = {}
@@ -448,6 +462,11 @@ class Inbox:
                 c.describe()
                 | {
                     "session_id": c.binding["session_id"],
+                    "requires_new_binding": any(
+                        row.get("binding") == c.binding
+                        and row.get("reported") in ("identity_changed", "exited")
+                        for row in current.get("cursors", [])
+                    ),
                     "source_position": observation.source_position(current, c.binding),
                     "open_gaps": sum(
                         e["observation"]["binding"] == c.binding
@@ -573,7 +592,7 @@ class Inbox:
 
         await self.modify(update)
         if observed["binding"] != binding:
-            raise LbError("Observed target identity changed", EXIT_REFUSED)
+            raise TerminalBinding("Observed target identity changed", EXIT_REFUSED)
 
         return observed
 
@@ -582,6 +601,10 @@ class Inbox:
         position = wait_state.native_position(observed)
         cursor = value["cursors"][index]
         if cursor.get("reported") in {"identity_changed", "exited"}:
+            if "watch_policy" in holder:
+                raise TerminalBinding(
+                    "Terminal cursor requires a new verified binding", EXIT_REFUSED
+                )
             return
         if observed["binding"] != binding:
             key = wait_state.event_id(
@@ -863,7 +886,9 @@ class Inbox:
                     holder["reason"] = "listener_ready"
 
         await self.modify(update)
-        collector.failed = False
+        with self.admission:
+            self.failed_bindings.remove(collector.binding)
+            collector.failed = False
         # A second EOF can race the durable recovery write.
         if self.disconnected and collector.mode == "subscribe":
             await self.fail_target(index)
@@ -943,7 +968,7 @@ class Inbox:
                     monitoring_wake.send,
                     self.doc,
                     self.generation,
-                    fence=(self.admission, self.faulted),
+                    fence=(self.admission, self.faulted, self.failed_bindings),
                     recheck=recheck,
                     count=self.count,
                 )
@@ -1031,7 +1056,9 @@ class Inbox:
         collector = self.collectors[index]
         if collector.failed:
             return
-        collector.failed = True
+        with self.admission:
+            collector.failed = True
+            self.failed_bindings.append(collector.binding)
 
         def update(value, holder):
             if holder["state"] == "ready":
@@ -1065,6 +1092,9 @@ class Inbox:
                 previous, changed = await collector.next_sample(
                     previous, lambda: self.sample(index)
                 )
+            except TerminalBinding:
+                await self.fail_target(index)
+                continue
             except (OSError, TimeoutError, LbError):
                 if failures >= 3:
                     await self.fail_target(index)
@@ -1219,7 +1249,7 @@ class Inbox:
             if grant:
                 self.failure = "workspace_lock_unavailable"
             with monitoring_wake.workspace_lock(grant) if grant else nullcontext():
-                with tempfile.TemporaryDirectory(prefix="lb-inbox-") as directory:
+                with control_directory() as directory:
                     await self.run(Path(directory) / "control")
         except herdr_events.SubscriptionError as exc:
             failure = exc.reason

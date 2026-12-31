@@ -7,7 +7,16 @@ from logbook_cli.execution_facts import fields, refuse, text
 
 
 def validate(scope):
-    fields(scope, "task_ids repository directory operations expires_at")
+    shape = "task_ids repository directory operations expires_at"
+    if isinstance(scope, dict) and "identity" in scope:
+        shape += " identity"
+        identity = scope["identity"]
+        fields(identity, "worktree repository")
+        for stat in identity.values():
+            fields(stat, "device inode")
+            if any(type(n) is not int or n < 0 for n in stat.values()):
+                refuse("invalid local worktree identity")
+    fields(scope, shape)
     for key in ("task_ids", "operations"):
         items = scope[key]
         if not isinstance(items, list) or not items:
@@ -66,3 +75,38 @@ def revoked(journal, repository, operation):
         and operation in event["operations"]
         for event in (row["event"] for row in journal)
     )
+
+
+def physical_identity(doc, task, scope):
+    from logbook_cli.services.skill_capabilities import (
+        approved_execution_directory,
+        execution_definitions,
+    )
+
+    directory, repository = approved_execution_directory(
+        doc,
+        task,
+        {
+            "machine": "local",
+            "work_context": {
+                "working_directory": scope["directory"],
+                "repository_ref": scope["repository"],
+            },
+        },
+    )
+    return execution_definitions(directory, repository, [])["identity"]
+
+
+def pin(doc, scope):
+    from logbook_cli.task_identity import lookup
+
+    if not doc.markdown_authority:
+        refuse("local takeover requires a managed Run")
+    validate(scope)
+    for task_id in scope["task_ids"]:
+        task, _, _ = lookup(doc, task_id)
+        if task.human or task.repositories != [scope["repository"]]:
+            refuse("local scope does not match the task repository")
+        identity = physical_identity(doc, task, scope)
+        if scope.setdefault("identity", identity) != identity:
+            refuse("local worktree identity changed")

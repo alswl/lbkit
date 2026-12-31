@@ -32,6 +32,7 @@ NEXT = {
     "MANAGEMENT_SCOPE_UNVERIFIED": "VERIFY_CURRENT_COORDINATOR_AND_ASSIGNMENT",
     "ROLE_MISMATCH": "ROUTE_TO_ASSIGNED_ROLE",
     "OPERATION_NOT_GRANTED": "REQUEST_ADMIRAL_DECISION",
+    "LOCAL_SCOPE_REENROLL": "VERIFY_WORKTREE_AND_RECORD_NEW_TAKEOVER",
     "GRANT_INACTIVE": "REQUEST_ADMIRAL_DECISION",
     "ASSIGNMENT_MISMATCH": "VERIFY_OR_REBIND",
     "LIVE_IDENTITY_UNVERIFIED": "VERIFY_OR_REBIND",
@@ -183,8 +184,7 @@ def decision(
         return "OPERATION_NOT_GRANTED"
     if local:
         from logbook_cli.local_scope import current as local_scope
-        from logbook_cli.local_scope import revoked
-        from logbook_cli.services.skill_capabilities import approved_execution_directory
+        from logbook_cli.local_scope import physical_identity, revoked
 
         selected = local_scope(
             projected, current["captain"], task_id, operation, policy.now()
@@ -204,17 +204,10 @@ def decision(
         ):
             return "OPERATION_NOT_GRANTED"
         try:
-            approved_execution_directory(
-                doc,
-                task,
-                {
-                    "machine": "local",
-                    "work_context": {
-                        "working_directory": directory,
-                        "repository_ref": repos[0],
-                    },
-                },
-            )
+            if "identity" not in selected:
+                return "LOCAL_SCOPE_REENROLL"
+            if physical_identity(doc, task, selected) != selected["identity"]:
+                return "LOCAL_SCOPE_REENROLL"
         except LbError:
             return "OPERATION_NOT_GRANTED"
         if (

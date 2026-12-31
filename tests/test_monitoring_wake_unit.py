@@ -892,6 +892,13 @@ class WakeAdmissionFenceTests(unittest.TestCase):
         self.assertEqual(state["events"][0]["notification"]["state"], "not_submitted")
 
     def test_fault_during_durable_admission_leaves_notice_known_unsent(self):
+        self.check_revocation(target_only=False)
+
+    def test_target_failure_precedes_gap_publication(self):
+        self.check_revocation(target_only=True)
+
+    def check_revocation(self, target_only):
+        failed = []
         state = value()
         gate = threading.Lock()
         revoked = threading.Event()
@@ -900,7 +907,10 @@ class WakeAdmissionFenceTests(unittest.TestCase):
             update(state)
             if update.__name__ == "admit_invocation":
                 with gate:
-                    revoked.set()
+                    if target_only:
+                        failed.append(state["events"][0]["observation"]["binding"])
+                    else:
+                        revoked.set()
             return state, "current"
 
         with (
@@ -920,7 +930,7 @@ class WakeAdmissionFenceTests(unittest.TestCase):
             patch.object(wake, "ready", return_value=("codex", "native-turn")),
             patch.object(wake.adapter, "queue") as queue,
         ):
-            wake.send(Mock(), 12, fence=(gate, revoked))
+            wake.send(Mock(), 12, fence=(gate, revoked, failed))
         queue.assert_not_called()
         self.assertEqual(state["events"][0]["notification"]["state"], "not_submitted")
 

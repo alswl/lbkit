@@ -149,6 +149,10 @@ Choose exactly one route under the existing signed Run term:
   and original workspace, and preserve unknown delivery if the receipt or
   combined turn evidence is missing. A scoped probe passing still leaves
   per-thread admission and composer safety as separate checks.
+  Before offering a wake, independently prove exclusive account isolation,
+  the original client and thread, native idle, and an empty, safe composer.
+  On busy, draft or missing evidence, keep the draft and Events intact.
+  Include this stop condition even in a commands-only answer.
   Only that returning turn can use wake-read and wake-action. With the plain
   queue CLI, only a separately authorized one-shot `--submission-probe`
   can send. Its exit zero or active-writer warning cannot establish source.
@@ -189,6 +193,10 @@ Choose exactly one route under the existing signed Run term:
   the exact original message to an input in the original native chat turn.
   The text-only interface lacks that source link. Preserve unknown handling
   even when the original message, sender and recipient match.
+  State where the positive path would run if that evidence were available.
+  Only the original receiving chat can use `wake-read` with the original notice
+  and current token, then `wake-action` with a fresh token and evidence of the
+  first actual action. Leave both steps unexecuted for unattributed mail.
   When asked about a stored mail attempt and another proposed route, put
   first-enrollment commands in a historical section, give the original
   attempt's read-only inspection and guarded manual recovery separately,

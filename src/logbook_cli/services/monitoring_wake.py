@@ -829,6 +829,10 @@ def send(doc, generation, *, fence=None, recheck=False, count=lambda _: None):
                     deny("listener revoked before native submission")
                 current, _ = async_monitoring.snapshot(doc)
                 _, batch = check_invocation(current)
+                if fence and len(fence)>2 and any(
+                    row["observation"]["binding"] in fence[2] for row in batch
+                ):
+                    deny("collector lost coverage before native submission")
                 if gap_revision(current, batch) != admission_revision:
                     deny("target continuity changed before native submission")
             # Stop takes the exclusive side after this shared fence releases.

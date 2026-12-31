@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from logbook_cli import execution_facts, task_authority
+from logbook_cli import execution_facts, local_scope, task_authority
 from logbook_cli.document import LbError
 from logbook_cli.services import managed_host as host
 from logbook_cli.services import task_authority as service
@@ -86,6 +86,37 @@ class LocalTakeoverTests(TestCase):
                     obj, "caller", side_effect=AssertionError("unexpected host query")
                 )
             )
+
+        (self.work / ".git").mkdir()
+        self.git = self.enterContext(
+            patch(
+                "logbook_cli.services.skill_capabilities.subprocess.run",
+                return_value=SimpleNamespace(stdout=f"{self.work}\n{self.work}/.git\n"),
+            )
+        )
+        with patch(
+            "logbook_cli.task_identity.lookup", return_value=(self.task, None, {})
+        ):
+            local_scope.pin(self.doc, self.scope)
+
+    def test_same_path_different_worktree_or_repository(self):
+        self.assertEqual(self.check().code, 0)
+        original = self.work.with_name("approved")
+        self.work.rename(original)
+        self.work.mkdir()
+        self.assertEqual(self.check().code, 4)
+        (self.work / ".git").mkdir()
+        self.assertEqual(self.check().code, 4)
+        self.work.rename(self.work.with_name("second"))
+        original.rename(self.work)
+        (self.work / ".git").rename(self.work / "former")
+        (self.work / ".git").mkdir()
+        self.assertEqual(self.check().code, 4)
+
+    def test_older_scope_requires_new_enrollment(self):
+        self.scope.pop("identity")
+        execution_facts.validate_fact(self.fact, [])
+        self.assertEqual(self.check().value["decision"]["code"], "LOCAL_SCOPE_REENROLL")
 
     def check(self, op="edit"):
         return service.query(".", "log.md", "T1", "captain", op, check=True)
