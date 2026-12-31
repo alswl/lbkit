@@ -410,9 +410,16 @@ def control_endpoint(root):
         (Path("/tmp"), "lb-inbox-", "control"),
     ):
         if len(os.fsencode(directory / (prefix + "XXXXXXXX") / name)) < 104:
-            with tempfile.TemporaryDirectory(prefix=prefix, dir=directory) as private:
+            with ExitStack() as resources:
+                try:
+                    private = resources.enter_context(
+                        tempfile.TemporaryDirectory(prefix=prefix, dir=directory)
+                    )
+                except OSError:
+                    continue
                 yield Path(private) / name
-            return
+                return
+    raise LbError("No usable control socket directory", EXIT_REFUSED)
 
 
 class TerminalBinding(LbError):
@@ -902,18 +909,19 @@ class Inbox:
                 ) from exc
 
     def resume_collectors(self):
-        pending = [
-            i
+        recoverable = [
+            (i, c)
             for i, c in enumerate(self.collectors)
-            if c.failed and c.mode == "subscribe" and not self.disconnected
+            if c.failed and i not in self.terminal
+        ]
+        pending = [
+            i for i, c in recoverable if c.mode == "subscribe" and not self.disconnected
         ]
         if len(pending) > self.hints.maxsize - self.hints.qsize():
             return False
         if self.disconnected:
             self.reopen.set()
-        for index, c in enumerate(self.collectors):
-            if not c.failed or index in self.terminal:
-                continue
+        for index, c in recoverable:
             if c.mode != "subscribe":
                 self.retry[index].set()
             elif not self.disconnected and not self.hints.full():

@@ -447,3 +447,29 @@ class WatchTests(IsolatedAsyncioTestCase):
                 inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
             await asyncio.wait_for(inbox.collect(0, inbox.collectors[0]), 0.2)
             self.assertEqual(inbox.failed_bindings, [BINDING])
+
+    async def test_full_subscription_queue_leaves_poll_retry_available(self):
+        inbox, _ = self.mixed(watch_modes=["subscribe", "poll"])
+        inbox.terminal.add(0)
+        for collector in inbox.collectors:
+            collector.failed = True
+        while not inbox.hints.full():
+            inbox.hints.put_nowait("w1:p2")
+        self.assertTrue(inbox.resume_collectors())
+        self.assertTrue(inbox.retry[1].is_set())
+
+    def test_control_endpoint_falls_back_after_directory_creation_fails(self):
+        from pathlib import Path
+
+        with (
+            patch.object(
+                monitoring_inbox.tempfile, "gettempdir", return_value="/short"
+            ),
+            patch.object(monitoring_inbox.tempfile, "TemporaryDirectory") as create,
+        ):
+            ctx = create.return_value
+            ctx.__enter__.return_value = "/short/.w-12345678"
+            create.side_effect = [PermissionError(), ctx]
+            with monitoring_inbox.control_endpoint(Path("/run")) as endpoint:
+                self.assertEqual(endpoint, Path("/short/.w-12345678/s"))
+            self.assertEqual(create.call_count, 2)

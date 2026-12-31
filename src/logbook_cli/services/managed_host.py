@@ -372,7 +372,21 @@ def edit(
                     refuse("Managed edit parent directory changed before publication")
 
             def publication_check():
-                verify_directories()
+                with (
+                    state.open_directory(cwd, cwd) as current_worktree,
+                    state.open_directory(
+                        write_dir, destination.parent
+                    ) as current_parent,
+                ):
+                    if not (
+                        os.path.samestat(
+                            os.fstat(worktree_fd), os.fstat(current_worktree)
+                        )
+                        and os.path.samestat(
+                            os.fstat(parent_fd), os.fstat(current_parent)
+                        )
+                    ):
+                        refuse("Local edit directories changed before publication")
                 if expires_at is None or task_authority.policy.now() >= expires_at:
                     refuse("Local edit expired before publication")
 
