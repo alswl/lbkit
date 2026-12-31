@@ -20,6 +20,7 @@ lbkit is an English-first project. Write pull request titles and descriptions in
 - `skills/lb-*/` — the `lb-*` skills; linked as consumer `.agents/skills/lb-*` on install
 - `docs/installable/` — shared contract documents; linked as consumer `docs/<name>.md` on install
 - `docs/` — lbkit documentation; only `docs/installable/` is installed
+- [`docs/postmortem/`](docs/postmortem/README.md) — durable lessons from lbkit incidents and delivery problems
 - `bin/` — the `lb` CLI launcher and `lbkit` installer
 - `src/logbook_cli/` — CLI implementation
 - `scripts/` — repository development and maintenance tools
@@ -36,6 +37,10 @@ lbkit is an English-first project. Write pull request titles and descriptions in
 - On `master`, project and skill versions use `x.y.z-dev`; Python package metadata uses the equivalent PEP 440 `x.y.z.dev0`. Config schema versions describe compatibility and are independent of release suffixes. Only the human may decide and authorize version upgrades. Do not automatically bump `VERSION`, package versions, skill frontmatter versions, or config format versions when changing implementation. Report any release or compatibility implications and wait for an explicit version instruction; synchronize dependent metadata only with that instruction.
 - New document edits use Markdown as SSOT and return `sync_required`; explicitly run `log sync-state` to refresh the projection. Document edits and sync do not require caller CAS. Execution and monitoring writes must still carry their own context version tokens; never bypass unknown-delivery, live identity or authorization checks.
 - The consuming repository owns its logbook, `AGENTS.md`, `lbkit.yaml`, and `lbkit-skills.yaml`; do not inject new obligations into consumers through shared contracts without documenting them in docs/dev.
+
+## Postmortems
+
+Use [the postmortem guide](docs/postmortem/README.md) when an incident or a delivery problem yields a lesson that applies to future lbkit work. Record the observed impact, the cause, and the concrete change to make next time. Add the entry to the directory index and keep per-round evidence in the source records. Follow the repository's disclosure rules when choosing what to include or link.
 
 ## References
 
