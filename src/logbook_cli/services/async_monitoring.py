@@ -186,6 +186,15 @@ def subscribed_generation(value, holder):
     return holder["recovery_from"] or holder["generation"]
 
 
+def legacy_stop_tail(value, holder):
+    return (
+        "last_subscribed_generation" not in value
+        and holder["established"]
+        and holder["state"] == "stopping"
+        and holder["recovery_from"] is not None
+    )
+
+
 def stop_blockers(value):
     return [
         event["notification"]
@@ -807,7 +816,8 @@ def lifecycle(
             return report(latest, current, reason="version_conflict", code=EXIT_REFUSED)
         status = report(latest, current, require_ready=True)
         if (
-            status.value["state"] == "ready"
+            not holder.get("wake")
+            and status.value["state"] == "ready"
             and not status.value["unresolved_event_count"]
             and not status.value["pending_answer_count"]
         ):

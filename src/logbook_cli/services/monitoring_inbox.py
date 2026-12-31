@@ -8,7 +8,7 @@ import signal
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, nullcontext, suppress
+from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -89,7 +89,14 @@ def append(value, index, key, kind, *, occurred_at=None, **facts):
     return saved[0]["id"], True
 
 
-def mark_gap(value, generation):
+def position_discontinuous(before, after):
+    return before is not None and (
+        before["terminal_id"] != after["terminal_id"]
+        or before["state_change_seq"] > after["state_change_seq"]
+    )
+
+
+def mark_gap(value, generation, *, continuity=None):
     for index in range(len(value["targets"])):
         binding = value["cursors"][index]["binding"]
         key = f"herdr-gap:{generation}"
@@ -106,6 +113,8 @@ def mark_gap(value, generation):
                 "native_position"
             ),
         }
+        if continuity:
+            value["events"][-1]["gap_start"]["continuity"] = continuity
 
 
 def record_due(value, holder, instant):
@@ -125,6 +134,8 @@ def record_due(value, holder, instant):
 def finish_lifecycle(value, holder, *, gap, state, reason):
     """Retain terminal evidence even when a legacy writer used the last Event slot."""
     instant = datetime.now(timezone.utc)
+    legacy_tail = async_monitoring.legacy_stop_tail(value, holder)
+    gap = gap or legacy_tail
     terminal = holder | {"state": state, "reason": reason, "endpoint": None}
     events, cursors = value["events"], value["cursors"]
     candidate = value | {
@@ -133,7 +144,11 @@ def finish_lifecycle(value, holder, *, gap, state, reason):
         "inbox": terminal,
     }
     if gap:
-        mark_gap(candidate, holder["generation"])
+        mark_gap(
+            candidate,
+            holder["generation"],
+            continuity="legacy_subscription_unverified" if legacy_tail else None,
+        )
     if holder["established"]:
         record_due(candidate, holder, instant)
     try:
@@ -181,6 +196,9 @@ def finish_lifecycle(value, holder, *, gap, state, reason):
             "targets_sha256": unified.digest(value["targets"]),
             "positions": positions,
         }
+        if legacy_tail:
+            value["saturated_exit"]["continuity"] = "legacy_subscription_unverified"
+
     else:
         value.update(events=candidate["events"], cursors=candidate["cursors"])
     holder.update(terminal)
@@ -395,6 +413,8 @@ class Inbox:
         self.rescan = asyncio.Event()
         self.recheck = False
         self.start_positions = {}
+        self.start_samples = {}
+        self.subscription_ready = False
         self.journal_watches = {}
         self.stop_connections = []
         self.failure = "listener_setup_failed"
@@ -504,70 +524,117 @@ class Inbox:
         self.count("startup_observations" if initializing else "event_observations")
         binding = self.targets[index]["binding"]
         observed = await self.target_observation(index)
-        position = wait_state.native_position(observed)
+        if initializing:
+            if observed["binding"] != binding:
+                raise LbError("Observed target identity changed", EXIT_REFUSED)
+            self.start_samples[index] = observed
+            if (position := wait_state.native_position(observed)) is not None:
+                self.start_positions[unified.digest(binding)] = {
+                    "at": now(),
+                    "position": position,
+                }
+            return
 
         def update(value, holder):
-            if holder["state"] not in {"starting" if initializing else "ready"}:
-                return
-            cursor = value["cursors"][index]
-            if cursor.get("reported") in {"identity_changed", "exited"}:
-                return
-            if observed["binding"] != binding:
-                key = wait_state.event_id(
-                    binding, cursor["sequence"] + 1, "identity_changed"
-                )
-                append(
-                    value, index, key, "identity_changed", source="herdr_subscription"
-                )
-                value["cursors"][index].update(reported="identity_changed", armed=False)
-                return
-            state = wait_state.normalized(observed["state"])
-            updated = cursor | {
-                "state": state,
-                "observed": True,
-                "armed": state == "working",
-            }
-            if position is not None:
-                previous = observation.source_position(value, binding).get(
-                    "native_position"
-                )
-                if previous is not None and (
-                    previous["terminal_id"] != position["terminal_id"]
-                    or previous["state_change_seq"] > position["state_change_seq"]
-                ):
-                    append(
-                        value,
-                        index,
-                        f"native-position-gap:{holder['generation']}:{cursor['sequence'] + 1}",
-                        "observation_gap",
-                        source="herdr_subscription",
-                    )
-                    value["events"][-1].update(
-                        position_before=previous, position_after=position
-                    )
-                    updated["sequence"] = value["cursors"][index]["sequence"]
-                observation.save_source_position(
-                    value, binding, native_position=position
-                )
-                if observed.get("completion_seq") == position["state_change_seq"] > 0:
-                    observation.save_source_position(
-                        value, binding, native_completion=position
-                    )
-            observation.record_sample(value, index, updated, [])
+            if holder["state"] == "ready" and not self.faulted.is_set():
+                self.record_observation(value, holder, index, observed)
 
         await self.modify(update)
         if observed["binding"] != binding:
             raise LbError("Observed target identity changed", EXIT_REFUSED)
-        if initializing and position is not None:
-            self.start_positions.setdefault(
-                unified.digest(binding), {"at": now(), "position": position}
+
+    def record_observation(self, value, holder, index, observed, *, detect_gap=True):
+        binding = self.targets[index]["binding"]
+        position = wait_state.native_position(observed)
+        cursor = value["cursors"][index]
+        if cursor.get("reported") in {"identity_changed", "exited"}:
+            return
+        if observed["binding"] != binding:
+            key = wait_state.event_id(
+                binding, cursor["sequence"] + 1, "identity_changed"
             )
+            append(value, index, key, "identity_changed", source="herdr_subscription")
+            value["cursors"][index].update(reported="identity_changed", armed=False)
+            return
+        state = wait_state.normalized(observed["state"])
+        updated = cursor | {
+            "state": state,
+            "observed": True,
+            "armed": state == "working",
+        }
+        if position is not None:
+            previous = observation.source_position(value, binding).get(
+                "native_position"
+            )
+            if detect_gap and position_discontinuous(previous, position):
+                append(
+                    value,
+                    index,
+                    f"native-position-gap:{holder['generation']}:{cursor['sequence'] + 1}",
+                    "observation_gap",
+                    source="herdr_subscription",
+                )
+                value["events"][-1].update(
+                    position_before=previous, position_after=position
+                )
+                updated["sequence"] = value["cursors"][index]["sequence"]
+            observation.save_source_position(value, binding, native_position=position)
+            if observed.get("completion_seq") == position["state_change_seq"] > 0:
+                observation.save_source_position(
+                    value, binding, native_completion=position
+                )
+        observation.record_sample(value, index, updated, [])
+
+    def preserve_startup_positions(self, value, interrupted):
+        if interrupted is None:
+            return
+        for row in value["events"]:
+            fact = row["observation"]
+            if (
+                fact.get("source") != "herdr_subscription"
+                or fact.get("event_id") != f"herdr-gap:{interrupted}"
+                or row["handling"] == "resolved"
+            ):
+                continue
+            binding = fact["binding"]
+            observed = self.start_positions.get(unified.digest(binding))
+            previous = observation.source_position(value, binding).get(
+                "native_position"
+            )
+            if observed and position_discontinuous(previous, observed["position"]):
+                row.setdefault(
+                    "startup_position_change",
+                    {
+                        "generation": self.generation,
+                        "at": observed["at"],
+                        "before": previous,
+                        "after": observed["position"],
+                    },
+                )
 
     async def transition_ready(self, endpoint):
         def update(value, holder):
             if holder["state"] != "starting" or self.faulted.is_set():
                 raise LbError("Listener startup cancelled", EXIT_REFUSED)
             interrupted = holder["recovery_from"]
+            self.preserve_startup_positions(value, interrupted)
+            open_gap_bindings = {
+                unified.digest(row["observation"]["binding"])
+                for row in value["events"]
+                if interrupted is not None
+                and row["observation"].get("event_id") == f"herdr-gap:{interrupted}"
+                and row["observation"].get("source") == "herdr_subscription"
+                and row["handling"] != "resolved"
+            }
+            for index, observed in self.start_samples.items():
+                self.record_observation(
+                    value,
+                    holder,
+                    index,
+                    observed,
+                    detect_gap=unified.digest(observed["binding"])
+                    not in open_gap_bindings,
+                )
             if interrupted is not None:
                 active = [target["binding"] for target in value["targets"]]
                 for row in value["events"]:
@@ -614,25 +681,28 @@ class Inbox:
                 self.stop_connections.append(writer)
                 self.request_stop()
                 stop = True
-            elif request == b"measure\n" and holder["state"] == "ready":
-                writer.write(json.dumps(self.measurements()).encode() + b"\n")
-                await writer.drain()
-            elif holder["state"] == "ready" and (
-                request in {b"status\n", b"rescan\n", b"resume\n"}
-                or request.startswith(b"receipt ")
-                and any(
-                    event["id"].encode() == request[8:-1] for event in current["events"]
-                )
-            ):
-                if request != b"status\n":
-                    self.count(
-                        "receipt_signals"
-                        if request.startswith(b"receipt ")
-                        else "control_rechecks"
-                    )
-                    self.recheck = True
-                    self.rescan.set()
-                writer.write(b"ok\n")
+            else:
+                with self.admission:
+                    if self.faulted.is_set() or holder["state"] != "ready":
+                        return
+                    if request == b"measure\n":
+                        writer.write(json.dumps(self.measurements()).encode() + b"\n")
+                    elif request in {b"status\n", b"rescan\n", b"resume\n"} or (
+                        request.startswith(b"receipt ")
+                        and any(
+                            event["id"].encode() == request[8:-1]
+                            for event in current["events"]
+                        )
+                    ):
+                        if request != b"status\n":
+                            self.count(
+                                "receipt_signals"
+                                if request.startswith(b"receipt ")
+                                else "control_rechecks"
+                            )
+                            self.recheck = True
+                            self.rescan.set()
+                        writer.write(b"ok\n")
                 await writer.drain()
         except (OSError, TimeoutError, ValueError, LbError):
             pass
@@ -648,22 +718,67 @@ class Inbox:
         self.revoke()
         self.stopping.set()
 
-    async def pump(self, reader):
+    @asynccontextmanager
+    async def subscription_hints(self, reader, buffered):
+        hints = asyncio.Queue(maxsize=128)
+        for pane in buffered:
+            hints.put_nowait(pane)
+        reading = asyncio.create_task(self.read_stream(reader, hints))
+        try:
+            yield hints, reading
+        finally:
+            reading.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
+
+    async def read_stream(self, reader, hints):
         try:
             while True:
-                self.failure = "subscription_lost"
                 frame = await herdr_events.frame(reader)
-                self.count("subscription_live_frames")
+                self.count(
+                    "subscription_live_frames"
+                    if self.subscription_ready
+                    else "subscription_startup_frames"
+                )
                 pane = herdr_events.pane_hint(frame, self.panes)
+                try:
+                    hints.put_nowait(pane)
+                except asyncio.QueueFull as exc:
+                    raise herdr_events.SubscriptionError(
+                        "subscription_hint_overflow"
+                    ) from exc
+        except Exception:
+            self.revoke()
+            raise
+
+    async def pump(self, hints):
+        try:
+            while True:
+                pane = await hints.get()
                 await self.validate_owner()
                 if (index := self.panes[pane]) is not None:
                     await self.sample(index)
                 self.rescan.set()
         except Exception:
-            # Detection is synchronous with the failing read, before the
-            # supervisor schedules any durable failure or cleanup.
             self.revoke()
             raise
+
+    async def subscription_baseline(self, reading):
+        baseline = asyncio.create_task(
+            self.for_targets(lambda index: self.sample(index, initializing=True))
+        )
+        stop = asyncio.create_task(self.stopping.wait())
+        try:
+            await asyncio.wait(
+                {reading, baseline, stop}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if reading.done():
+                reading.result()
+            if not self.stopping.is_set():
+                baseline.result()
+        finally:
+            for task in (baseline, stop):
+                task.cancel()
+            await asyncio.gather(baseline, stop, return_exceptions=True)
 
     async def deliver(self):
         from logbook_cli.services import monitoring_wake
@@ -755,27 +870,28 @@ class Inbox:
             # observation baseline only after the subscription acknowledges.
             await self.for_targets(self.verify_target)
             self.failure = "subscription_startup_failed"
-            async with herdr_events.subscribe(
-                self.holder["owner"]["socket"], self.panes, count=self.count
-            ) as (reader, buffered):
-                await self.for_targets(
-                    lambda index: self.sample(index, initializing=True)
-                )
-                for pane in buffered:
-                    if (index := self.panes[pane]) is not None:
-                        await self.sample(index, initializing=True)
+            async with (
+                herdr_events.subscribe(
+                    self.holder["owner"]["socket"], self.panes, count=self.count
+                ) as (reader, buffered),
+                self.subscription_hints(reader, buffered) as (hints, reading),
+            ):
+                await self.subscription_baseline(reading)
                 if self.stopping.is_set():
                     return
                 self.failure = "listener_ready_not_persisted"
                 await self.transition_ready(endpoint)
                 with self.admission:
+                    if reading.done():
+                        reading.result()
                     if self.faulted.is_set():
                         raise LbError("Listener startup cancelled", EXIT_REFUSED)
                     os.write(1, b"ready\n")
+                    self.subscription_ready = True
                 with open(os.devnull, "wb") as sink:
                     os.dup2(sink.fileno(), 1)
 
-                pump = asyncio.create_task(self.pump(reader))
+                pump = asyncio.create_task(self.pump(hints))
                 stop = asyncio.create_task(self.stopping.wait())
                 delivery = None
                 self.rescan.set()
@@ -793,7 +909,7 @@ class Inbox:
                             ).total_seconds(),
                         )
                     )
-                    tasks = {pump, stop, delivery}
+                    tasks = {reading, pump, stop, delivery}
                     done, _ = await asyncio.wait(
                         tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
                     )
@@ -806,6 +922,8 @@ class Inbox:
                     if self.stopping.is_set():
                         await self.record_failure("listener_interrupted")
                     else:
+                        if reading in done:
+                            reading.result()
                         if pump in done:
                             pump.result()
                         if delivery in done:
@@ -840,6 +958,8 @@ class Inbox:
 
     async def end(self, *, failure):
         def finish(value, holder):
+            if async_monitoring.subscribed_generation(value, holder) != self.generation:
+                self.preserve_startup_positions(value, holder["recovery_from"])
             if holder["state"] == "stopping":
                 cleanup_pending = bool(async_monitoring.stop_blockers(value))
                 holder.update(

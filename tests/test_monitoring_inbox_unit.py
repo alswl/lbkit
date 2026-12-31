@@ -155,7 +155,7 @@ class InboxLifecycleTests(unittest.TestCase):
         self.assertEqual(self.value["inbox"]["recovery_from"], 4)
         self.assertEqual(self.value["last_subscribed_generation"], 4)
 
-    def test_ready_native_inbox_with_no_pending_work_is_a_proven_noop(self):
+    def test_ready_native_inbox_with_no_pending_work_rechecks_current_gate(self):
         self.value["inbox"] = holder(
             wake={
                 "channel": "orca-chat",
@@ -169,11 +169,13 @@ class InboxLifecycleTests(unittest.TestCase):
                 ("resume", {}),
             ):
                 result = self.run_action(action, **options)
-                self.assertEqual(result.code, 0)
+                self.assertEqual(result.code, EXIT_REFUSED)
+                self.assertEqual(result.value["state"], "recheck_pending")
                 self.assertEqual(result.value["generation"], 4)
                 self.assertEqual(result.value["version_token"], self.version)
             self.assertEqual(
-                [entry.args[1] for entry in control.call_args_list], [b"status"] * 2
+                [entry.args[1] for entry in control.call_args_list],
+                [b"status", b"resume"] * 2,
             )
             monitoring_inbox.append(self.value, 0, "receipt:pending", "settled")
             result = self.run_action("resume")
@@ -208,6 +210,17 @@ class InboxLifecycleTests(unittest.TestCase):
             result = self.run_action("stop")
         self.assertEqual(result.code, 0)
         self.assertEqual(result.value["unresolved_event_count"], 1)
+
+    def test_legacy_stopping_without_marker_retains_unknown_tail(self):
+        self.value["inbox"] = holder(state="stopping", generation=5, recovery_from=4)
+        result = self.run_action("stop")
+        self.assertEqual(result.code, 0)
+        (gap,) = self.value["events"]
+        self.assertEqual(gap["observation"]["event_id"], "herdr-gap:5")
+        self.assertEqual(
+            gap["gap_start"]["continuity"], "legacy_subscription_unverified"
+        )
+        self.assertTrue(async_monitoring.recovery_blockers(self.value))
 
     def test_stop_retains_unverified_sender_in_stopping_state(self):
         self.value["inbox"] = holder()
@@ -546,6 +559,69 @@ class HerdrSubscriptionTests(unittest.IsolatedAsyncioTestCase):
             await task
         inbox.sample.assert_awaited_once_with(0, initializing=True)
 
+    async def test_eof_after_ack_before_baseline_prevents_ready(self):
+        value = state() | {"inbox": holder(state="starting")}
+        reader = asyncio.StreamReader()
+        sampled = asyncio.Event()
+        release = asyncio.Event()
+
+        @asynccontextmanager
+        async def subscribe(*args, **options):
+            yield reader, []
+
+        async def sample(*args, **kwargs):
+            sampled.set()
+            await release.wait()
+
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+        inbox.validate_owner = AsyncMock()
+        inbox.verify_target = AsyncMock()
+        inbox.sample = AsyncMock(side_effect=sample)
+        inbox.transition_ready = AsyncMock()
+        inbox.record_failure = AsyncMock()
+        with (
+            patch.object(asyncio, "start_unix_server", return_value=Mock()),
+            patch.object(herdr_events, "subscribe", subscribe),
+            patch.object(monitoring_inbox.os, "write") as write,
+            patch.object(monitoring_inbox.os, "dup2"),
+        ):
+            task = asyncio.create_task(inbox.run("/example/socket"))
+            await asyncio.wait_for(sampled.wait(), 1)
+            reader.feed_eof()
+            release.set()
+            with self.assertRaisesRegex(
+                herdr_events.SubscriptionError, "subscription_lost"
+            ):
+                await asyncio.wait_for(task, 1)
+            write.assert_not_called()
+        inbox.transition_ready.assert_not_awaited()
+
+    async def test_post_ack_hints_follow_buffered_hints_and_remain_bounded(self):
+        value = state() | {"inbox": holder(state="starting")}
+        reader = asyncio.StreamReader()
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+        async with inbox.subscription_hints(reader, [OWNER["pane_id"]]) as (
+            hints,
+            reading,
+        ):
+            reader.feed_data(
+                b'{"event":"pane.agent_status_changed","data":{"pane_id":"w1:p2"}}\n'
+            )
+            self.assertEqual(await hints.get(), OWNER["pane_id"])
+            self.assertEqual(await asyncio.wait_for(hints.get(), 1), BINDING["pane_id"])
+            self.assertEqual(
+                inbox.measurements()["counters"]["subscription_startup_frames"], 1
+            )
+            line = b'{"event":"pane.agent_status_changed","data":{"pane_id":"w1:p2"}}\n'
+            reader.feed_data(line * (hints.maxsize + 1))
+            with self.assertRaisesRegex(
+                herdr_events.SubscriptionError, "subscription_hint_overflow"
+            ):
+                await asyncio.wait_for(reading, 1)
+            self.assertTrue(inbox.faulted.is_set())
+
 
 class HerdrAckErrorTests(unittest.IsolatedAsyncioTestCase):
     async def test_protocol_22_distinguishes_request_rejection_mismatch_and_bad_ack(
@@ -770,6 +846,86 @@ class InboxSourcePositionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(async_monitoring.recovery_blockers(value), [])
 
+    async def test_failed_partial_baseline_does_not_advance_position_or_add_gap(self):
+        value = state() | {
+            "inbox": holder(state="starting", generation=5, recovery_from=4),
+            "last_subscribed_generation": 4,
+        }
+        other = {"binding": BINDING | {"pane_id": "w1:p3"}}
+        value["targets"].append(other)
+        value["cursors"].append(wait_state.initial(other))
+        original = {"terminal_id": "old", "state_change_seq": 10}
+        observation.save_source_position(value, BINDING, native_position=original)
+        monitoring_inbox.mark_gap(value, 4)
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 5, 7)
+
+        async def modify(update, **kwargs):
+            update(value, value["inbox"])
+
+        inbox.modify = modify
+        inbox.target_observation = AsyncMock(
+            side_effect=[
+                {
+                    "binding": BINDING,
+                    "state": "idle",
+                    "terminal_id": "old",
+                    "state_change_seq": 2,
+                },
+                LbError("Other target failed initial verification", EXIT_REFUSED),
+            ]
+        )
+        await inbox.sample(0, initializing=True)
+        with self.assertRaisesRegex(LbError, "Other target"):
+            await inbox.sample(1, initializing=True)
+        await inbox.end(failure="target_identity_unverified")
+        self.assertEqual(
+            observation.source_position(value, BINDING)["native_position"], original
+        )
+        self.assertEqual(
+            [e["observation"]["event_id"] for e in value["events"]], ["herdr-gap:4"] * 2
+        )
+        self.assertEqual(
+            value["events"][0]["startup_position_change"]["after"]["state_change_seq"],
+            2,
+        )
+        receipt_id, _ = monitoring_inbox.append(value, 0, "receipt:original", "settled")
+        original_receipt = deepcopy(value["events"][-1])
+        value["inbox"] = holder(state="starting", generation=6, recovery_from=4)
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            recovered = monitoring_inbox.Inbox(Mock(), 6, 7)
+        recovered.modify = modify
+        recovered.target_observation = AsyncMock(
+            side_effect=[
+                {
+                    "binding": BINDING,
+                    "state": "idle",
+                    "terminal_id": "old",
+                    "state_change_seq": 3,
+                },
+                {"binding": other["binding"], "state": "idle"},
+            ]
+        )
+        await recovered.sample(0, initializing=True)
+        await recovered.sample(1, initializing=True)
+        await recovered.transition_ready("control")
+        gaps = async_monitoring.recovery_blockers(value)
+        self.assertEqual(len(gaps), 2)
+        self.assertEqual(gaps[0]["gap_end"]["position"]["state_change_seq"], 3)
+        self.assertEqual(
+            gaps[0]["startup_position_change"]["after"]["state_change_seq"], 2
+        )
+        for gap in gaps:
+            observation.event_transition(
+                value,
+                gap["id"],
+                "reconciled-outage",
+                "resolve",
+                {"assessment": "Verified original positions", "evidence": [receipt_id]},
+            )
+        self.assertEqual(async_monitoring.recovery_blockers(value), [])
+        self.assertEqual(value["events"][-1], original_receipt)
+
     async def test_cancelled_worker_cannot_persist_readiness(self):
         value = state() | {"inbox": holder(state="starting")}
         with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
@@ -921,6 +1077,19 @@ class InboxStopSocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["counters"]["event_observations"], 0)
         self.assertFalse(after["periodic_sampling"])
         self.assertNotIn(b"native-worker", writer.write.call_args.args[0])
+
+    async def test_revoked_worker_refuses_control_before_failure_is_persisted(self):
+        value = state() | {"inbox": holder()}
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+            inbox.revoke()
+            for request in (b"status", b"resume", b"measure", b"rescan"):
+                reader = asyncio.StreamReader()
+                reader.feed_data(request + b"\n")
+                writer = Mock(drain=AsyncMock())
+                await inbox.handle(reader, writer)
+                writer.write.assert_not_called()
+            self.assertFalse(inbox.rescan.is_set())
 
     async def test_stop_connection_does_not_prevent_socket_shutdown(self):
         import tempfile

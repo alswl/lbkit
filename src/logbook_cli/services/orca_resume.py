@@ -48,8 +48,10 @@ def matching_reply(snapshot, ticket, session):
         else prepared["result_preparation"]["baseline"]
     )
     messages = [
-        entry["text"] for entry in snapshot["entries"]
-        if sha256(entry["text"].encode()).hexdigest() == ticket["reply_sha256"]
+        text for entry in snapshot["entries"]
+        if entry.get("kind") in {"message", "text", "assistant"}
+        and isinstance(text := entry.get("text"), str)
+        and sha256(text.encode()).hexdigest() == ticket["reply_sha256"]
     ]
     if len(messages) != 1:
         return False

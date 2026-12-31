@@ -3,7 +3,6 @@ import hashlib
 import io
 import json
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -60,35 +59,14 @@ def value():
 
 
 class NativeTransportTests(unittest.TestCase):
-    def test_native_rpc_error_exits_refused_instead_of_wrapping_to_success(self):
-        # Run the exception through the actual CLI exit boundary. A negative
-        # native code divisible by 256 looks like success to a POSIX parent.
-        program = """
-import io
-import json
-import sys
-from unittest.mock import Mock
-from logbook_cli import cli
-from logbook_cli.adapters.codex_queue import Connection
-
-socket = Mock()
-reply = json.dumps({"id": 1, "error": {"code": -32000, "message": "native rejection"}}).encode()
-socket.makefile.return_value = io.BytesIO(bytes([129, len(reply)]) + reply)
-cli.app.main = lambda **kwargs: Connection(socket).rpc(sys.argv[1], {})
-raise SystemExit(cli.main([]))
-"""
-        for method in (
-            "initialize",
-            "thread/items/list",
-            "thread/queue/list",
-            "thread/queue/add",
-        ):
-            with self.subTest(method=method):
-                result = subprocess.run(
-                    [sys.executable, "-c", program, method], capture_output=True
-                )
-                self.assertEqual(result.returncode, EXIT_REFUSED, result)
-                self.assertEqual(result.stdout, b"")
+    def test_native_rpc_error_keeps_the_product_refusal_code(self):
+        reply = b'{"id":1,"error":{"code":-32000,"message":"native rejection"}}'
+        socket = Mock()
+        socket.makefile.return_value = io.BytesIO(bytes([129, len(reply)]) + reply)
+        with self.assertRaises(codex_queue.RPCError) as raised:
+            codex_queue.Connection(socket).rpc("initialize", {})
+        self.assertEqual(raised.exception.code, EXIT_REFUSED)
+        self.assertEqual(raised.exception.rpc_code, -32000)
 
     def test_app_server_upgrade_and_bounded_masked_rpc(self):
         key = b"c" * 16

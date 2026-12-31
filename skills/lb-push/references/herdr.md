@@ -163,17 +163,26 @@ Choose exactly one route under the existing signed Run term:
   expiry, the authorization basis and the full descriptor in `orca_binding`.
   Finish with its exact returned marker. The worker
   requires the completed marker in the exact public chat and its pinned
-  native Codex journal turn. The eligible scoped sender submits one question
-  via native mail; compare the
-  exact message ID, sender and recipient with the live original-chat input.
+  native Codex journal turn. In a historical setup plan, explicitly name the
+  verified, eligible local sender shell in the pinned Orca worktree. The
+  listener sends one `orchestration send --environment local --type question
+  --to RECIPIENT` from that sender, using the canonical enrolled chat
+  address from the descriptor. This is a description of the original send
+  and grants no authority to submit it during recovery.
+  For an existing attempt, limit read-only inbox inspection to
+  `orca orchestration inbox --terminal RECIPIENT --limit 100 --full`.
+  Match the saved message ID, the recorded sender handle and that canonical
+  recipient; never substitute the caller's default inbox.
   Stored mail is not evidence of processing. If the native history projects
   only text, a matching locator and message ID remain insufficient for an
   attributed wake action. Keep that mail attempt and Events for manual handling.
   For an already attempted mail operation, explain pre-arm, original-chat
   registration and qualified question sender as historical setup without
   issuing those commands again. Keep the original message, notice and Events
-  for manual recovery. A native read/action requires independently verified
-  mail-to-turn source evidence, which the text-only interface lacks.
+  for manual recovery. A native read/action requires a verified link from
+  the exact original message to an input in the original native chat turn.
+  The text-only interface lacks that source link. Preserve unknown handling
+  even when the original message, sender and recipient match.
   When asked about a stored mail attempt and another proposed route, put
   first-enrollment commands in a historical section, give the original
   attempt's read-only inspection and guarded manual recovery separately,

@@ -121,14 +121,18 @@ inbox and leaves the channel pending. Finish the original registration turn
 without repeating start. An exit-zero native start or resume requires
 `channel_state: "ready"` after live verification of the exact completed
 registration turn, authorized placement and current native gate.
-`channel_checked_at` is the last gate check. A same-configuration `start` or
-`resume` with a reachable ready worker, current token and no pending work or
-recovery blocker returns `listener_already_ready` and preserves its generation
-without signaling the worker. When a live native `resume` or repeat `start`
+`channel_checked_at` is the last gate check. A same-configuration manual
+inbox `start` or `resume` with a reachable ready worker, current token and
+no pending work or recovery blocker returns `listener_already_ready` without
+signaling the worker. A live native repeat `start` or `resume` requests a
+fresh gate check, even when the inbox is empty. When it
 only signals a needed recheck, it returns 4 with `recheck_pending` and
 `native_recheck_requested`. Read
 status again for that channel check and its timestamp. A successful check is a
 point-in-time observation; the worker checks again before offering work.
+A revoked worker refuses status, measurements and recheck requests before
+the failed state is saved. A cached channel check cannot confirm a live
+gate or a successful no-op.
 A foreground marker alone does not prove a live process. Unknown or
 submitted native notices remain counted while processing is unverified.
 `channel_scope: "dedicated_local_workspace"` limits native readiness to the
@@ -226,8 +230,16 @@ the last position when continuity was lost or recovery began and the first
 verified post-resubscription position when available, including when an
 intermediate subscription attempt failed. A failed attempt before a usable
 subscription baseline remains part of the original interruption. It keeps the
-activation's deadline without creating another gap. Older saved gaps remain
-visible and require reconciliation against the original evidence.
+activation's deadline without creating another gap or advancing the saved
+cursor. The first observed startup rollback can be retained on the original
+open gap for reconciliation. Subscription hints are read and bounded from
+ACK onward. EOF or buffer overflow before usable readiness revokes this
+startup, and the worker publishes no success acknowledgement. Buffered live
+hints are processed in receive order once the baseline commits. Older saved
+gaps remain visible and require reconciliation against the original evidence.
+When stopping an older interrupted recovery with no subscription marker,
+an ambiguous `stopping` tail is saved as `legacy_subscription_unverified`
+and fences affected delivery until the original evidence is reconciled.
 Null means the new
 generation did not observe a position. A later independent position rollback
 creates a separate gap, even if a prior rollback has already been resolved.
@@ -2277,7 +2289,10 @@ hexadecimal nonce. The bound Sailor pane must display the exact separate line
 `task`, `progress`, `questions`, and `constraints`. The adapter focuses the exact agent pane and checks the selected
 workspace, tab, pane and live session. The originating Run writer fences the
 final Task token and binding check through the focus effect. The lock exists before the focus request.
-`inspect --json` exposes `focus_pending`, `held`, `recovering` and `released`.
+`lb agent guidance-handoff inspect --log LOG --json` returns only records for
+the exact Logbook in the selected repository root. Omitting `--log` retains
+the registry-wide read. Both forms expose `focus_pending`, `held`,
+`recovering` and `released`.
 An uncertain focus remains pending and can be reconciled when actual
 selection of the bound Sailor is verifiable.
 
