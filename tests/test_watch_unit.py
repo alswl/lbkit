@@ -473,3 +473,39 @@ class WatchTests(IsolatedAsyncioTestCase):
             with monitoring_inbox.control_endpoint(Path("/run")) as endpoint:
                 self.assertEqual(endpoint, Path("/short/.w-12345678/s"))
             self.assertEqual(create.call_count, 2)
+
+    async def test_reconnect_does_not_enqueue_terminal_subscription(self):
+        _, value = self.mixed(watch_modes=["subscribe", "poll"])
+        value["cursors"][0]["reported"] = "identity_changed"
+        third = {"binding": BINDING | {"session_id": "c", "pane_id": "w1:p4"}}
+        value["targets"].append(third)
+        value["cursors"].append(wait_state.initial(third))
+        value["inbox"]["watch_modes"].append("subscribe")
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+        inbox.subscription_ready = True
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        inbox.validate_owner = AsyncMock()
+        first = asyncio.StreamReader()
+        first.feed_eof()
+        reconnected = asyncio.Event()
+
+        @asynccontextmanager
+        async def subscribe(*args, **kwargs):
+            reconnected.set()
+            yield asyncio.StreamReader(), []
+
+        with patch.object(herdr_events, "subscribe", subscribe):
+            task = asyncio.create_task(inbox.read_stream(first, inbox.hints))
+            try:
+                await asyncio.wait_for(inbox.rescan.wait(), 1)
+                self.assertTrue(inbox.resume_collectors())
+                await asyncio.wait_for(reconnected.wait(), 1)
+                self.assertEqual(inbox.hints.get_nowait(), (2,))
+                self.assertTrue(inbox.hints.empty())
+                self.assertTrue(inbox.collectors[0].failed)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)

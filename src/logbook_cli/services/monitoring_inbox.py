@@ -884,7 +884,7 @@ class Inbox:
                 async with self.stream() as (replacement, buffered):
                     self.disconnected = False
                     for i, c in enumerate(self.collectors):
-                        if c.mode == "subscribe":
+                        if c.mode == "subscribe" and i not in self.terminal:
                             await hints.put((i,))
                     for pane in buffered:
                         await hints.put(pane)
