@@ -85,6 +85,12 @@ Herdr coordinator can use `lb agent monitoring start LOG --delivery inbox
 --expect-version TOKEN --json`. Read `monitoring status LOG --json`: a ready
 inbox with manual notification stores Events for human-triggered processing.
 It does not wake an agent or complete a Task when a pane becomes idle.
+For mixed target capabilities, apply the approved [Watch policy](../../../docs/installable/lb-cli.md#choose-how-each-target-is-observed)
+at start. Keep the same CLI worker across turns. Only select poll with explicit
+approval. Let the worker renew wait timeouts internally. Keep the business
+deadline independent and inspect `status --measure` for recovery evidence.
+Do not loop model calls or change transport after a failure.
+
 Arrange for the bound execution seat, using the matching CLI build, to publish
 `lb agent monitoring receipt LOG --generation N --input-file FILE
 --expect-version TOKEN --json` with the original operation and the current

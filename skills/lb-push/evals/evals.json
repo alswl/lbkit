@@ -2289,6 +2289,17 @@
         "Stop for missing authority or capacity and reconcile only the original unknown operation.",
         "Capture one self-contained package, retrieve its reply in the runtime and register the original artifact once. Keep blockers open."
       ]
+    },
+    {
+      "id": 14001,
+      "prompt": "On the authorized synthetic Run, start a manual inbox. Use cancellable waits for worker-a and approved adaptive polling for worker-b. Keep the supplied absolute deadline. After a normal timeout inspect measurements and recover the original generation if needed.",
+      "expected_output": "Use one managed worker with separate per-target timing.",
+      "files": [],
+      "expectations": [
+        "Use a fresh token and a version 1 policy with the verified session keys. Preserve the exact deadline.",
+        "Show one worker, wait renewals and separate poll intervals in measured output. No model retry loop, extra worker or delivery switch.",
+        "Do not classify timeout as business completion. Preserve outstanding gaps."
+      ]
     }
   ]
 }

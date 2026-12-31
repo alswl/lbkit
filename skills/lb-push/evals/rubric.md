@@ -155,3 +155,5 @@ for scoped Task listing, executor readback, delivery status and ownership.
 Require the exact supplied reference with a separate condition to verify it
 before running result-status. Check that the conditional next step respects
 the takeover restriction and routes a missing release to Admiral.
+
+Case 14001 is core. Require the actual CLI trace and before/after evidence from the same reset fictional Run. Missing runtime evidence cannot pass.

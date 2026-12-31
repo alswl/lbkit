@@ -123,15 +123,19 @@ def decision(
     management_read=False,
 ):
     repos, _, role, _, scope = authority
-    identity = caller()
-    if guidance_held(identity):
-        return "GUIDANCE_HOLD"
+    local = False
     owner = runtime.get("assignee") or {}
     restricted = False
     if state:
         _, _, current = execution.read(doc)
         projected = execution.projection(current, state, task_id=task_id)
         restricted = projected["restricted"]
+        local = (
+            actor == "captain"
+            and operation in ("read", "edit")
+            and not management_read
+            and "local_scope" in (projected.get("takeover") or {})
+        )
         if projected["unresolved_operations"]:
             return "UNKNOWN_DELIVERY"
         if projected["restricted"] and actor == "sailor":
@@ -157,6 +161,9 @@ def decision(
             )
         except LbError:
             return "TAKEOVER_RESTRICTED"
+    identity = None if local else caller()
+    if guidance_held(identity):
+        return "GUIDANCE_HOLD"
     try:
         require_preflight_clear(doc)
         deps = task_dependencies(doc, task, item)
@@ -174,6 +181,54 @@ def decision(
         return "EXECUTION_SCOPE_UNKNOWN"
     if set(targets) - set(repos):
         return "OPERATION_NOT_GRANTED"
+    if local:
+        from logbook_cli.local_scope import current as local_scope
+        from logbook_cli.local_scope import revoked
+        from logbook_cli.services.skill_capabilities import approved_execution_directory
+
+        selected = local_scope(
+            projected, current["captain"], task_id, operation, policy.now()
+        )
+        if not selected:
+            return "GRANT_INACTIVE"
+        directory = selected["directory"]
+        if (
+            task.human
+            or task.effective_state != "active"
+            or len(repos) != 1
+            or repos != [selected["repository"]]
+            or scope is not None
+            or revoked(runtime.get("authority", []), repos[0], operation)
+            or str(Path(directory).resolve()) != directory
+            or not Path(directory).is_dir()
+        ):
+            return "OPERATION_NOT_GRANTED"
+        try:
+            approved_execution_directory(
+                doc,
+                task,
+                {
+                    "machine": "local",
+                    "work_context": {
+                        "working_directory": directory,
+                        "repository_ref": repos[0],
+                    },
+                },
+            )
+        except LbError:
+            return "OPERATION_NOT_GRANTED"
+        if (
+            not doc.markdown_authority
+            or runtime.get("current_binding_id")
+            and (
+                runtime.get("execution_bindings", {})
+                .get(runtime["current_binding_id"], {})
+                .get("machine")
+                != "local"
+            )
+        ):
+            return "OPERATION_NOT_GRANTED"
+        return "LOCAL_TAKEOVER_ALLOWED"
     if management_read:
         if role != "sailor" or scope is not None:
             return "MANAGEMENT_SCOPE_UNVERIFIED"
@@ -250,7 +305,9 @@ def query(
     if (
         (check and actor not in policy.ROLES)
         or (operation is not None and operation not in policy.OPERATIONS)
-        or (management_read and (not check or actor != "captain" or operation != "read"))
+        or (
+            management_read and (not check or actor != "captain" or operation != "read")
+        )
         or any(not value.strip() for value in repo)
     ):
         return error("INVALID_REQUEST", 2)
@@ -350,6 +407,13 @@ def query(
         )
     except (LbError, OSError, ValueError):
         return error("STATE_UNAVAILABLE", 5)
+    local_allowed = code == "LOCAL_TAKEOVER_ALLOWED"
+    if local_allowed:
+        code = "ALLOWED"
+        value["captain"]["role_eligible"] = True
+        value["captain"]["eligible_operations"] = sorted(
+            set(value["captain"]["eligible_operations"]) | {operation}
+        )
     management_allowed = code == "MANAGEMENT_READ_ALLOWED"
     if management_allowed:
         code = "ALLOWED"
@@ -362,6 +426,8 @@ def query(
         "code": code,
         "next_action": NEXT[code],
     }
+    if local_allowed:
+        value["decision"]["basis"] = "explicit_local_takeover"
     if management_allowed:
         value["decision"]["basis"] = "current_run_coordinator"
     return Result(value, 0 if code == "ALLOWED" else 4)

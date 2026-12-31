@@ -46,7 +46,8 @@ def referenced(facts, identity, kind):
 
 def target_key(record):
     return (
-        "task_id" if isinstance(record, dict) and record.get("scope") == "task"
+        "task_id"
+        if isinstance(record, dict) and record.get("scope") == "task"
         else "dispatch_id"
     )
 
@@ -60,7 +61,9 @@ def validate_handoff_operation(fact, release, execution):
         fact["receipt"]["status"] == "accepted"
         or fact["ownership"]["status"] == "recipient"
     ):
-        refuse("reconcile unknown handoff delivery before recording acceptance or ownership")
+        refuse(
+            "reconcile unknown handoff delivery before recording acceptance or ownership"
+        )
 
 
 def handoff_send(operation_id, release, execution):
@@ -91,7 +94,9 @@ def handoff_send(operation_id, release, execution):
             if key != op["id"]
         )
     ):
-        refuse("handoff must match the effective release, send and current recipient binding")
+        refuse(
+            "handoff must match the effective release, send and current recipient binding"
+        )
     return op
 
 
@@ -104,7 +109,8 @@ def validate_fact(fact, prior):
             "takeover": "id kind source origin release_condition",
             "ownership": "id kind source takeover_id owner conflicts settled",
             "condition-result": "id kind source takeover_id condition_id satisfied",
-            "delegation-release": "id kind source takeover_id " + target_key(fact)
+            "delegation-release": "id kind source takeover_id "
+            + target_key(fact)
             + " recipient scope condition_result_id",
             "handoff": "id kind release_id receipt execution_ready monitor_ready ownership",
             "transport-resolution": "id kind source operation_id outcome",
@@ -119,9 +125,16 @@ def validate_fact(fact, prior):
         release = referenced(prior, fact.get("release_id"), "delegation-release")
         if release["scope"] == "task":
             shape += " operation_id"
+    if kind == "takeover" and "local_scope" in fact:
+        from logbook_cli.local_scope import validate
+
+        shape += " local_scope"
+        validate(fact["local_scope"])
     fields(fact, shape)
     text(fact["id"])
     if kind == "takeover":
+        if "local_scope" in fact and fact["origin"] != "explicit":
+            refuse("local scope requires explicit takeover")
         if fact["origin"] not in ("explicit", "automatic"):
             refuse("invalid takeover origin")
         source(
@@ -193,7 +206,9 @@ def validate_fact(fact, prior):
     elif kind == "handoff":
         release = referenced(prior, fact["release_id"], "delegation-release")
         current = project(
-            prior, task_id=release.get("task_id"), dispatch_id=release.get("dispatch_id")
+            prior,
+            task_id=release.get("task_id"),
+            dispatch_id=release.get("dispatch_id"),
         )
         if current["release"] is None or current["release"]["id"] != release["id"]:
             refuse("handoff refers to a superseded release")
@@ -254,7 +269,11 @@ def project(facts, execution=None, *, task_id=None, dispatch_id=None):
             ):
                 continue
             release, handoff = fact, None
-        elif kind == "handoff" and release and fact.get("release_id") == release.get("id"):
+        elif (
+            kind == "handoff"
+            and release
+            and fact.get("release_id") == release.get("id")
+        ):
             handoff = fact
     if handoff and release["scope"] == "task":
         if execution is None:

@@ -71,7 +71,7 @@ Event and Answer commands retain their own contracts and monitoring tokens.
 
 ```text
 lb agent monitoring status LOG [--json]
-lb agent monitoring start LOG --expect-version TOKEN --delivery inbox [--deadline-at TIME] [--json]
+lb agent monitoring start LOG --expect-version TOKEN --delivery inbox [--watch-policy FILE] [--deadline-at TIME] [--json]
 lb agent monitoring resume LOG --expect-version TOKEN [--json]
 lb agent monitoring stop LOG --expect-version TOKEN [--json]
 lb agent monitoring receipt LOG --generation N --input-file FILE --expect-version TOKEN [--json]
@@ -98,13 +98,13 @@ notification channels. Omitting `--delivery inbox` retains the explicit
 fallback is selected implicitly.
 
 `start` acquires the same exclusive listener lock as foreground managed
-wait. A detached worker inherits that lock and subscribes to the pinned
+wait. By default a detached worker inherits that lock and subscribes to the pinned
 Herdr socket before initial target reads. It returns `ready` only after the
 subscription acknowledgement, binding checks and saved baseline. Repeating
 the same ready start with a fresh token keeps the original generation.
 Herdr status frames cause targeted verified reads. The idle worker waits
 on the socket, its private local control endpoint, and an optional deadline.
-It does not poll screens, status or the model. Status frames update observation
+The default path does not poll screens, status or the model. Status frames update observation
 state and can report identity loss. They do not attest to a completed Task
 or a distinct question or result.
 
@@ -140,12 +140,58 @@ enrolled exclusive workspace and the last supported gate check. General
 interactive use and end-to-end attribution require separate host evidence.
 Pending Answers retain their own records and recovery.
 
+#### Choose how each target is observed
+
+The CLI runs one temporary Watch in the existing detached inbox process.
+No separate service is required. On `start`, pass `--watch-policy FILE`
+with a JSON file under the coordination root. Keys are unique configured
+`binding.session_id` values. Omitted targets use `subscribe`.
+
+```json
+{
+  "version": 1,
+  "targets": {
+    "worker-a": {"mode": "subscribe"},
+    "worker-b": {"mode": "wait", "wait_timeout_s": 300},
+    "worker-c": {"mode": "poll", "initial_s": 2, "max_s": 30, "factor": 1.5, "stable_count": 3}
+  }
+}
+```
+
+The example shows default timings. Use positive finite numbers, an integer
+stable count, a factor above one and an initial interval at most the maximum.
+Wait accepts positive whole seconds that fit in signed 64-bit milliseconds,
+or `"infinite"` for cancellable waits. Duplicate keys, ambiguous targets,
+unknown versions and options from another mode are usage errors (2).
+Only explicit `poll` schedules queries. After each stable group the interval
+grows up to the cap. A change in state or source position resets it.
+
+`auto` tries the shared subscription first. A definite rejection before
+baseline permits a cancellable wait only when no explicit subscription
+or native coordinator stream requires that socket. An unavailable wait
+fails admission (4). A broken active stream requires recovery. A failed
+individual collector records a gap for its binding. Reconcile that gap and
+restart the listener before relying on fresh coverage. A new generation
+on `resume` preserves the selected modes. Stop and reconcile before changing
+policy. Older builds cannot read extended records. Keep the matching CLI
+until migration has been checked.
+
+A normal wait timeout renews the host wait inside the worker. It never
+calls the model or changes the absolute timezone-aware `--deadline-at`.
+A business deadline can fire during a wait or poll sleep. Foreground
+`agent wait --timeout` remains independent. Collection grants no native
+delivery authority. The verified coordinator and local Herdr target
+requirements still apply to this adapter.
+
 #### Measure live monitoring work
 
 Run `lb agent monitoring status LOG --measure --json` to take a content-free
 snapshot of one ready worker. The response contains only the measurement
 schema, generation, monotonic time, whether the worker schedules periodic
-samples, and cumulative counters. A lost worker or changed generation
+samples, and cumulative counters. With a policy, `targets` also reports
+session ID, actual mode, `wait_timeout_s` or `interval_s` (null when
+inapplicable), follow-up queries, normal renewals, failure state, last
+source position and unresolved gap count. A lost worker or changed generation
 invalidates the comparison. The measurement read does not trigger a recheck,
 write state or contact a host.
 
@@ -2581,6 +2627,40 @@ Use `task execution-check` and the actual host gate before direct business
 execution. Routine progress and return inspection use the coordination queries.
 Release ends the protected Captain edit lane. Revocation or grant expiry
 alone never transfers work.
+
+### Trusted local takeover
+
+An explicit human takeover fact may carry this optional `local_scope`.
+Record the actual task IDs, one registered physical local worktree, its
+repository marker, approved operations and absolute expiry.
+
+```json
+{
+  "task_ids": ["T1"],
+  "repository": "orchard",
+  "directory": "/work/orchard",
+  "operations": ["read", "edit"],
+  "expires_at": "2030-01-01T00:00:00Z"
+}
+```
+
+Require a settled, conflict-free ownership observation for the current
+Captain. Use `lb task execution-check LOG T1 --actor captain --operation edit
+--json` (or `read`). A local allowance reports `explicit_local_takeover`.
+This path trusts the local operator across terminals and needs no caller
+session, process proof or separate per-task signature. Older takeovers
+retain their original rules. Never infer a scope from assignment alone.
+
+For an authorized edit use `lb task local-edit LOG T1 --ownership-id ID
+--input-file FILE --json` with the current ownership fact ID and a JSON
+object such as `{"path":"src/example.py","expected_sha256":null,"text":"pass"}`.
+Use null only for creation, otherwise supply the current file digest.
+The file path is relative to the recorded worktree. The writer checks
+authority under the lock and immediately before atomic publication.
+A changed owner, release, guidance hold, stale digest, conflicting writer,
+revocation, expiry or link escape blocks publication. Recheck the current
+record and file before retrying. This scope never grants native delivery,
+remote execution, testing, push, deployment, merge or independent review.
 
 ## Dispatch preparation
 

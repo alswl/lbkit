@@ -31,10 +31,20 @@ def register(log, agent, task):
 
     route(agent, "self-check", self_check.send, LOG, INPUT, EXECUTION_TOKEN, DRY_RUN)
 
-    from logbook_cli.services import task_authority
+    from logbook_cli.services import managed_host, task_authority
 
     task_id = click.argument("task_id")
+
     route(task, "executor", task_authority.query, LOG, task_id)
+    route(
+        task,
+        "local-edit",
+        managed_host.local_edit,
+        LOG,
+        task_id,
+        INPUT,
+        click.option("--ownership-id", required=True),
+    )
     route(
         task,
         "execution-check",

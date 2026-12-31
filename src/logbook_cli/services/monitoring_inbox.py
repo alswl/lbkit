@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from logbook_cli import observation, records, unified, wait_state
-from logbook_cli.adapters import herdr, herdr_events
+from logbook_cli.adapters import herdr, herdr_events, watch
 from logbook_cli.adapters.monitoring_wake import watch_journal
 from logbook_cli.bootstrap import cli_identity
 from logbook_cli.document import EXIT_REFUSED, EXIT_USAGE, LbError
@@ -403,10 +403,14 @@ class Inbox:
         if self.holder["revision"] != value["revision"]:
             raise LbError("monitoring target revision changed", EXIT_REFUSED)
         self.targets = value["targets"]
+        self.collectors = watch.collectors(self.holder, self.targets)
         self.panes = {
-            item["binding"]["pane_id"]: index for index, item in enumerate(self.targets)
+            collector.binding["pane_id"]: index
+            for index, collector in enumerate(self.collectors)
+            if collector.mode in ("auto", "subscribe")
         }
-        self.panes.setdefault(self.holder["owner"]["pane_id"], None)
+        if self.panes or self.holder.get("wake"):
+            self.panes.setdefault(self.holder["owner"]["pane_id"], None)
         self.stopping = asyncio.Event()
         self.faulted = threading.Event()
         self.admission = threading.Lock()
@@ -425,15 +429,32 @@ class Inbox:
         with self.counter_lock:
             self.counters[name] += 1
 
-    def measurements(self):
+    def measurements(self, current=None):
         with self.counter_lock:
-            return {
+            result = {
                 "schema": 1,
                 "generation": self.generation,
                 "monotonic_ns": time.monotonic_ns(),
-                "periodic_sampling": False,
+                "periodic_sampling": any(c.mode == "poll" for c in self.collectors),
                 "counters": self.counters.copy(),
             }
+        if "watch_policy" in self.holder:
+            current = current or {}
+            result["targets"] = [
+                c.describe()
+                | {
+                    "session_id": c.binding["session_id"],
+                    "source_position": observation.source_position(current, c.binding),
+                    "open_gaps": sum(
+                        e["observation"]["binding"] == c.binding
+                        and e["observation"]["kind"] == "observation_gap"
+                        and e["handling"] != "resolved"
+                        for e in current.get("events", [])
+                    ),
+                }
+                for c in self.collectors
+            ]
+        return result
 
     async def modify(self, update, *, enforce_scope=True):
         def mutate(value):
@@ -527,6 +548,13 @@ class Inbox:
         if initializing:
             if observed["binding"] != binding:
                 raise LbError("Observed target identity changed", EXIT_REFUSED)
+            collector = self.collectors[index]
+            if collector.mode == "wait":
+                try:
+                    await collector.wait(observed["state"], probe=True)
+                except (LbError, ValueError, TypeError, KeyError):
+                    self.failure = "wait_unavailable:" + binding["session_id"]
+                    raise
             self.start_samples[index] = observed
             if (position := wait_state.native_position(observed)) is not None:
                 self.start_positions[unified.digest(binding)] = {
@@ -542,6 +570,8 @@ class Inbox:
         await self.modify(update)
         if observed["binding"] != binding:
             raise LbError("Observed target identity changed", EXIT_REFUSED)
+
+        return observed
 
     def record_observation(self, value, holder, index, observed, *, detect_gap=True):
         binding = self.targets[index]["binding"]
@@ -656,6 +686,8 @@ class Inbox:
                 endpoint=str(endpoint),
                 established=True,
             )
+            if "watch_policy" in holder:
+                holder["watch_modes"] = [c.mode for c in self.collectors]
             value["last_subscribed_generation"] = self.generation
 
         await self.modify(update)
@@ -686,7 +718,9 @@ class Inbox:
                     if self.faulted.is_set() or holder["state"] != "ready":
                         return
                     if request == b"measure\n":
-                        writer.write(json.dumps(self.measurements()).encode() + b"\n")
+                        writer.write(
+                            json.dumps(self.measurements(current)).encode() + b"\n"
+                        )
                     elif request in {b"status\n", b"rescan\n", b"resume\n"} or (
                         request.startswith(b"receipt ")
                         and any(
@@ -731,6 +765,9 @@ class Inbox:
             await asyncio.gather(reading, return_exceptions=True)
 
     async def read_stream(self, reader, hints):
+        if reader is None:
+            await self.stopping.wait()
+            return
         try:
             while True:
                 frame = await herdr_events.frame(reader)
@@ -746,7 +783,18 @@ class Inbox:
                     raise herdr_events.SubscriptionError(
                         "subscription_hint_overflow"
                     ) from exc
-        except Exception:
+        except Exception as exc:
+            if (
+                isinstance(exc, herdr_events.SubscriptionError)
+                and self.subscription_ready
+                and not self.holder.get("wake")
+                and any(c.mode != "subscribe" for c in self.collectors)
+            ):
+                for index, collector in enumerate(self.collectors):
+                    if collector.mode == "subscribe":
+                        await self.fail_target(index)
+                await self.stopping.wait()
+                return
             self.revoke()
             raise
 
@@ -756,7 +804,15 @@ class Inbox:
                 pane = await hints.get()
                 await self.validate_owner()
                 if (index := self.panes[pane]) is not None:
-                    await self.sample(index)
+                    if self.collectors[index].failed:
+                        continue
+                    self.collectors[index].queries += 1
+                    try:
+                        await self.sample(index)
+                    except (LbError, OSError, KeyError, ValueError):
+                        if "watch_policy" not in self.holder:
+                            raise
+                        await self.fail_target(index)
                 self.rescan.set()
         except Exception:
             self.revoke()
@@ -862,6 +918,76 @@ class Inbox:
             self.recheck = True
             self.rescan.set()
 
+    @asynccontextmanager
+    async def stream(self):
+        # Only a definite rejection before the baseline permits auto selection.
+        if self.panes:
+            opened = False
+            try:
+                async with herdr_events.subscribe(
+                    self.holder["owner"]["socket"], self.panes, count=self.count
+                ) as pair:
+                    opened = True
+                    for c in self.collectors:
+                        if c.mode == "auto":
+                            c.pin("subscribe")
+                    yield pair
+                    return
+            except herdr_events.SubscriptionError as exc:
+                if (
+                    opened
+                    or exc.reason != "subscription_rejected"
+                    or self.holder.get("wake")
+                    or any(c.mode == "subscribe" for c in self.collectors)
+                ):
+                    raise
+                self.panes.clear()
+                for c in self.collectors:
+                    if c.mode == "auto":
+                        c.pin("wait")
+        yield None, []
+
+    async def fail_target(self, index):
+        collector = self.collectors[index]
+        collector.failed = True
+
+        def update(value, holder):
+            if holder["state"] == "ready":
+                holder["reason"] = "target_collection_failed"
+                append(
+                    value,
+                    index,
+                    f"collection-gap:{self.generation}:{index}",
+                    "observation_gap",
+                    source="herdr_subscription",
+                )
+
+        await self.modify(update)
+        self.rescan.set()
+
+    async def collect(self, index, collector):
+        previous = self.start_samples[index]
+        failures = 0
+        while not self.stopping.is_set():
+            try:
+                previous, changed = await collector.next_sample(
+                    previous, lambda: self.sample(index)
+                )
+            except (OSError, TimeoutError, LbError):
+                if failures >= 3:
+                    break
+                await asyncio.sleep(2**failures)
+                failures += 1
+                continue
+            except (ValueError, KeyError, TypeError):
+                break
+            failures = 0
+            if changed:
+                self.rescan.set()
+        if not self.stopping.is_set():
+            await self.fail_target(index)
+            await self.stopping.wait()
+
     async def run(self, endpoint):
         server = await asyncio.start_unix_server(self.handle, path=endpoint, limit=256)
         try:
@@ -871,9 +997,7 @@ class Inbox:
             await self.for_targets(self.verify_target)
             self.failure = "subscription_startup_failed"
             async with (
-                herdr_events.subscribe(
-                    self.holder["owner"]["socket"], self.panes, count=self.count
-                ) as (reader, buffered),
+                self.stream() as (reader, buffered),
                 self.subscription_hints(reader, buffered) as (hints, reading),
             ):
                 await self.subscription_baseline(reading)
@@ -891,6 +1015,11 @@ class Inbox:
                 with open(os.devnull, "wb") as sink:
                     os.dup2(sink.fileno(), 1)
 
+                collectors = {
+                    asyncio.create_task(self.collect(i, c))
+                    for i, c in enumerate(self.collectors)
+                    if c.mode in ("poll", "wait")
+                }
                 pump = asyncio.create_task(self.pump(hints))
                 stop = asyncio.create_task(self.stopping.wait())
                 delivery = None
@@ -909,7 +1038,7 @@ class Inbox:
                             ).total_seconds(),
                         )
                     )
-                    tasks = {reading, pump, stop, delivery}
+                    tasks = {reading, pump, stop, delivery, *collectors}
                     done, _ = await asyncio.wait(
                         tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
                     )
@@ -922,6 +1051,8 @@ class Inbox:
                     if self.stopping.is_set():
                         await self.record_failure("listener_interrupted")
                     else:
+                        for worker in done & collectors:
+                            worker.result()
                         if reading in done:
                             reading.result()
                         if pump in done:
@@ -935,9 +1066,11 @@ class Inbox:
                     await self.record_failure(reason)
                     raise
                 finally:
-                    for task in (pump, stop):
+                    for task in (pump, stop, *collectors):
                         task.cancel()
-                    await asyncio.gather(pump, stop, return_exceptions=True)
+                    await asyncio.gather(
+                        pump, stop, *collectors, return_exceptions=True
+                    )
                     delivery.cancel()
                     await asyncio.gather(delivery, return_exceptions=True)
         finally:

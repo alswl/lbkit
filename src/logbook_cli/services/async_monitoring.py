@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from logbook_cli import observation, unified
+from logbook_cli.adapters import watch
 from logbook_cli.bootstrap import cli_identity
 from logbook_cli.document import EXIT_ISSUES, EXIT_REFUSED, EXIT_USAGE, LbError
 from logbook_cli.services import run_ownership
@@ -38,7 +39,9 @@ def validate_record(holder):
     }
     if (
         not isinstance(holder, dict)
-        or not required <= set(holder) <= required | {"wake", "wake_blocked"}
+        or not required
+        <= set(holder)
+        <= required | {"wake", "wake_blocked", "watch_policy", "watch_modes"}
         or any(
             type(holder[key]) is not int for key in ("generation", "epoch", "revision")
         )
@@ -72,6 +75,19 @@ def validate_record(holder):
         )
     ):
         raise ValueError("invalid asynchronous inbox record")
+    if "watch_modes" in holder and (
+        "watch_policy" not in holder
+        or not isinstance(holder["watch_modes"], list)
+        or any(
+            mode not in ("subscribe", "wait", "poll") for mode in holder["watch_modes"]
+        )
+    ):
+        raise ValueError("invalid watch modes")
+    if (
+        "watch_policy" in holder
+        and watch.policy(holder["watch_policy"]) != holder["watch_policy"]
+    ):
+        raise ValueError("invalid persisted watch policy")
     run_ownership.validate_identity(holder["owner"])
     if holder["deadline_at"] is not None:
         try:
@@ -214,6 +230,8 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
     blockers = recovery_blockers(value)
     sender_pending = stop_blockers(value)
     compact_gap = observation.compact_gap_pending(value)
+    if state == "ready" and holder.get("reason") == "target_collection_failed":
+        state, reason = "recovery_required", reason or "target_collection_failed"
     if state == "ready" and (blockers or sender_pending or compact_gap):
         state, reason = (
             "recovery_required",
@@ -346,10 +364,11 @@ def status(root, log, measure=False):
         from logbook_cli.services.monitoring_inbox import WORK_COUNTERS
 
         raw = (
-            control_reply(holder, b"measure", 0.5, limit=4096)
+            control_reply(holder, b"measure", 0.5, limit=1024 * 1024)
             if holder.get("state") == "ready"
             else None
         )
+        extended = "watch_policy" in holder
         try:
             evidence = json.loads(raw) if raw else None
             if (
@@ -362,10 +381,22 @@ def status(root, log, measure=False):
                     "periodic_sampling",
                     "counters",
                 }
+                | ({"targets"} if extended else set())
                 or evidence.get("generation") != holder.get("generation")
                 or evidence.get("schema") != 1
                 or type(evidence.get("monotonic_ns")) is not int
-                or evidence.get("periodic_sampling") is not False
+                or evidence.get("periodic_sampling")
+                is not any(
+                    row["mode"] == "poll"
+                    for row in holder.get("watch_policy", {})
+                    .get("targets", {})
+                    .values()
+                )
+                or extended
+                and (
+                    not isinstance(evidence["targets"], list)
+                    or len(evidence["targets"]) != len(value["targets"])
+                )
                 or not isinstance(evidence.get("counters"), dict)
                 or set(evidence["counters"]) != set(WORK_COUNTERS)
                 or any(
@@ -430,7 +461,15 @@ def spawn(doc, generation, lock_fd):
 
 
 def start_child(
-    doc, value, version, action, deadline_at, identity, authority, wake=None
+    doc,
+    value,
+    version,
+    action,
+    deadline_at,
+    identity,
+    authority,
+    wake=None,
+    collection=None,
 ):
     old = value.get("inbox", {})
     resume = action == "resume"
@@ -464,6 +503,12 @@ def start_child(
         "endpoint": None,
         "established": resume and old["established"],
     }
+    if resume:
+        collection = old.get("watch_policy")
+        if "watch_modes" in old:
+            record["watch_modes"] = old["watch_modes"]
+    if collection is not None:
+        record["watch_policy"] = collection
     if resume and old.get("wake"):
         wake = old["wake"].copy()
     if wake is not None:
@@ -511,7 +556,7 @@ def start_child(
         raise
     value, version = snapshot(doc)
     holder = value["inbox"]
-    refused = holder["reason"] in {
+    refused = holder["reason"].startswith("wait_unavailable:") or holder["reason"] in {
         "coordinator_identity_unverified",
         "target_identity_unverified",
         "workspace_lock_unavailable",
@@ -738,6 +783,7 @@ def lifecycle(
     deadline_at=None,
     recipient_file=None,
     submission_probe=False,
+    watch_policy=None,
 ):
     if submission_probe and delivery not in {"tui-queue", "orca-mail"}:
         raise LbError("--submission-probe requires tui-queue or orca-mail", EXIT_USAGE)
@@ -749,6 +795,12 @@ def lifecycle(
     value, version = snapshot(doc)
     if token != version:
         return report(value, version, reason="version_conflict", code=EXIT_REFUSED)
+
+    collection = (
+        watch.load_policy(doc, watch_policy, value.get("targets", []))
+        if watch_policy is not None
+        else None
+    )
 
     # Keep the legacy no-effect stop available. Real ownership changes
     # below require a positively verified native coordinator.
@@ -794,6 +846,7 @@ def lifecycle(
         and holder.get("state") == "ready"
         and (
             holder.get("deadline_at") != deadline_at
+            or holder.get("watch_policy") != collection
             or current_mode != delivery
             or bool(grant.get("submission_probe")) != submission_probe
         )
@@ -872,5 +925,13 @@ def lifecycle(
     elif recipient_file is not None:
         raise LbError("--recipient-file requires an explicit Orca channel", EXIT_USAGE)
     return start_child(
-        doc, value, version, action, deadline_at, identity, authority, wake=wake
+        doc,
+        value,
+        version,
+        action,
+        deadline_at,
+        identity,
+        authority,
+        wake=wake,
+        collection=collection,
     )

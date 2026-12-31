@@ -73,7 +73,8 @@ def inspect(root, json, log):
                 "handoffs": [
                     handoff.public(item)
                     for item in handoff.durable_state(base).values()
-                    if target is None or (item["root"] == str(scope) and item["log"] == str(target))
+                    if target is None
+                    or (item["root"] == str(scope) and item["log"] == str(target))
                 ]
             }
         ),
@@ -163,17 +164,22 @@ READ_ONLY = frozenset(
         "skill verify-execution",
     }
 )
-HOST_MEDIATED = frozenset({
-    "host launch", "host request",
-    "agent herdr bridge-serve", "agent orca herdr-bridge",
-})
+HOST_MEDIATED = frozenset(
+    {
+        "host launch",
+        "host request",
+        "agent herdr bridge-serve",
+        "agent orca herdr-bridge",
+    }
+)
 
 
-def protect(callback, *, track_delivery=False):
+def protect(callback, *, track_delivery=False, local_edit=False):
     @wraps(callback)
     def run(*args, **kwargs):
         with handoff.admission(
-            track_delivery=track_delivery and not kwargs.get("dry_run", False)
+            local_edit=local_edit,
+            track_delivery=track_delivery and not kwargs.get("dry_run", False),
         ):
             return callback(*args, **kwargs)
 
@@ -194,5 +200,6 @@ def register_admission(group, prefix=""):
         ):
             command.callback = protect(
                 command.callback,
+                local_edit=path == "task local-edit",
                 track_delivery=path in {"agent send", "task agent send"},
             )

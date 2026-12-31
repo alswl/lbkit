@@ -122,6 +122,9 @@ route(
         type=click.Choice(["inbox", *monitoring_wake.CHANNELS]),
         help="Explicit delivery mode.",
     ),
+    click.option(
+        "--watch-policy", help="Per-session collection policy JSON under the root."
+    ),
     click.option("--deadline-at", help="Optional absolute deadline with time zone."),
     click.option("--recipient-file", help="Authorized local Orca chat descriptor."),
     click.option(

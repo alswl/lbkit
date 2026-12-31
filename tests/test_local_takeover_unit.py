@@ -1,0 +1,183 @@
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from logbook_cli import execution_facts, task_authority
+from logbook_cli.document import LbError
+from logbook_cli.services import managed_host as host
+from logbook_cli.services import task_authority as service
+
+
+class LocalTakeoverTests(TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        self.work = base / "orchard"
+        self.work.mkdir()
+        control = base / "control"
+        control.mkdir()
+        self.doc = SimpleNamespace(
+            root=control,
+            path=control / "log.md",
+            markdown_authority=True,
+            sync_status="synced",
+        )
+        self.task = SimpleNamespace(
+            text="Edit @orchard",
+            annotations=[],
+            repositories=["orchard"],
+            human=False,
+            effective_state="active",
+        )
+        self.scope = dict(
+            directory=str(self.work),
+            repository="orchard",
+            operations=["read", "edit"],
+            task_ids=["T1"],
+            expires_at="2030-01-01T00:00:00Z",
+        )
+        self.fact = dict(
+            kind="takeover",
+            id="t",
+            source=dict(kind="human_instruction", ref="order"),
+            origin="explicit",
+            release_condition=None,
+            local_scope=self.scope,
+        )
+        self.owner = dict(
+            kind="ownership",
+            id="o",
+            takeover_id="t",
+            source=dict(kind="runtime_observation", ref="release"),
+            owner="c",
+            settled=True,
+            conflicts=[],
+        )
+        self.current = dict(captain="c", facts=[self.fact, self.owner], operations=[])
+        self.run = {"execution": {"tasks": {"T1": {}}}}
+        for obj, key, result in [
+            (service, "load", self.doc),
+            (host, "load", self.doc),
+            (service.unified, "locate", (None, self.run)),
+            (service, "bindings", {"T1": (self.task, None, {})}),
+            (service, "task_dependencies", []),
+            (service, "require_preflight_clear", None),
+            (service, "get", {"value": "active"}),
+            (service.execution, "read", (None, None, self.current)),
+            (service, "guidance_held", False),
+            (task_authority, "now", datetime(2029, 1, 1, tzinfo=timezone.utc)),
+        ]:
+            self.enterContext(patch.object(obj, key, return_value=result))
+        self.enterContext(
+            patch(
+                "logbook_cli.services.skill_capabilities.workdirs",
+                return_value=[
+                    {"machine_name": "local", "paths": [{"path": str(self.work)}]}
+                ],
+            )
+        )
+        for obj in (service, service.run_ownership, service.captain_handoff):
+            self.enterContext(
+                patch.object(
+                    obj, "caller", side_effect=AssertionError("unexpected host query")
+                )
+            )
+
+    def check(self, op="edit"):
+        return service.query(".", "log.md", "T1", "captain", op, check=True)
+
+    def test_local_scope(self):
+        execution_facts.validate_fact(self.fact, [])
+        for op in ("read", "edit"):
+            self.assertEqual(
+                self.check(op).value["decision"]["basis"], "explicit_local_takeover"
+            )
+        for changes in (
+            dict(task_ids=["T2"]),
+            dict(operations=["read"]),
+            dict(repository="elsewhere"),
+            dict(expires_at="2029-01-01T00:00:00Z"),
+        ):
+            with patch.dict(self.scope, changes):
+                self.assertEqual(self.check().code, 4)
+        for changes in (dict(settled=False), dict(conflicts=["other"])):
+            with patch.dict(self.owner, changes):
+                self.assertEqual(self.check().code, 4)
+        self.current["facts"].append(
+            dict(kind="delegation-release", scope="advancement", id="release")
+        )
+        self.assertEqual(self.check().code, 4)
+
+    def test_revocation_after_read_does_not_publish(self):
+        from logbook_cli.task_identity import criteria
+
+        self.assertEqual(self.check().code, 0)
+        self.run["execution"]["tasks"]["T1"]["authority"] = [
+            {
+                "event": event,
+                "criteria": criteria(self.task),
+                "recorded_at": "2028-01-01T00:00:00Z",
+            }
+            for event in [
+                dict(
+                    kind="grant", id="g", repositories=["orchard"], operations=["edit"]
+                ),
+                dict(kind="revoke", id="r", grant_id="g"),
+            ]
+        ]
+        with self.assertRaises(LbError):
+            host.verify_local(self.doc, "T1", self.work, "o")
+        self.assertEqual(self.check("read").code, 0)
+
+    def test_malformed_scope(self):
+        for changes in (
+            dict(directory="../other"),
+            dict(operations=["push"]),
+            dict(task_ids=[]),
+            dict(expires_at="2029-01-01"),
+        ):
+            with self.assertRaises(LbError):
+                execution_facts.validate_fact(
+                    self.fact | {"local_scope": self.scope | changes}, []
+                )
+        with self.assertRaises(LbError):
+            execution_facts.validate_fact(self.fact | {"origin": "automatic"}, [])
+
+    def test_edit_rechecks_owner_before_publish(self):
+        req = {"path": "new.py", "expected_sha256": None, "text": "pass"}
+
+        def write():
+            return host.edit(
+                ".",
+                "log.md",
+                self.work,
+                self.work,
+                "T1",
+                None,
+                None,
+                None,
+                req,
+                local_owner="o",
+            )
+
+        verify = host.verify_local
+
+        def revoke(*args):
+            verify(*args)
+            self.owner["id"] = "changed"
+
+        with (
+            patch.object(host, "verify_local", side_effect=revoke),
+            self.assertRaises(LbError),
+        ):
+            write()
+        self.assertFalse((self.work / "new.py").exists())
+        self.owner["id"] = "o"
+        self.assertEqual(write()["ownership_id"], "o")
+        with self.assertRaises(LbError):
+            write()
+        self.assertEqual((self.work / "new.py").read_text(), "pass")

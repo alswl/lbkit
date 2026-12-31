@@ -1,0 +1,194 @@
+import asyncio
+from contextlib import asynccontextmanager
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock, patch
+
+from test_monitoring_inbox_unit import BINDING, holder, state
+
+from logbook_cli import wait_state
+from logbook_cli.adapters import herdr_events, watch
+from logbook_cli.services import async_monitoring, monitoring_inbox
+
+
+def options(mode, **kwargs):
+    return watch.policy(
+        {"version": 1, "targets": {"a": {"mode": mode, **kwargs}}}, ["a"]
+    )["targets"]["a"]
+
+
+class WatchTests(IsolatedAsyncioTestCase):
+    def test_invalid(self):
+        for args in (
+            dict(mode="auto", initial_s=1),
+            dict(mode="wait", wait_timeout_s=True),
+            dict(mode="poll", initial_s=31),
+            dict(mode="poll", factor=1),
+            dict(mode="poll", max_s=float("inf")),
+            dict(mode="poll", stable_count=2.5),
+        ):
+            with self.assertRaises(ValueError):
+                options(**args)
+        for sessions in ([], ["a", "a"]):
+            with self.assertRaises(ValueError):
+                watch.policy(
+                    {"version": 1, "targets": {"a": {"mode": "auto"}}}, sessions
+                )
+
+    async def test_poll_backoff_and_reset(self):
+        c = watch.Collector(BINDING, options("poll", max_s=4))
+        before = {"state": "idle", "state_change_seq": 1}
+        with patch.object(asyncio, "sleep", new_callable=AsyncMock) as sleep:
+            for _ in range(7):
+                await c.next_sample(before, AsyncMock(return_value=before))
+            self.assertEqual(
+                [call.args[0] for call in sleep.await_args_list], [2, 2, 2, 3, 3, 3, 4]
+            )
+            await c.next_sample(
+                before, AsyncMock(return_value=before | {"state_change_seq": 2})
+            )
+            self.assertEqual(c.interval, 2)
+            self.assertEqual(c.queries, 8)
+
+    async def test_wait_renews_only_on_real_timeout(self):
+        c = watch.Collector(BINDING, options("wait"))
+        with (
+            patch.object(
+                watch.herdr, "invoke_bounded", return_value={"wait_timeout": True}
+            ) as invoke,
+            patch.object(watch, "time") as clock,
+        ):
+            clock.monotonic.side_effect = [0, 300, 0, 0]
+            await c.wait("working")
+            self.assertNotIn("working", invoke.call_args.args)
+            self.assertIn("300000", invoke.call_args.args)
+            with self.assertRaises(ValueError):
+                await c.wait("working")
+            self.assertEqual(c.renewals, 1)
+
+    async def test_cancel_infinite_wait(self):
+        c = watch.Collector(BINDING, options("wait", wait_timeout_s="infinite"))
+        entered = asyncio.Event()
+
+        async def block(*args, **kwargs):
+            self.assertNotIn("--timeout", args)
+            entered.set()
+            await asyncio.Event().wait()
+
+        with patch.object(watch.herdr, "invoke_bounded", side_effect=block):
+            task = asyncio.create_task(c.wait("idle"))
+            await asyncio.wait_for(entered.wait(), 1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertEqual(c.renewals, 0)
+
+    def mixed(self, **changes):
+        value = state()
+        second = {"binding": BINDING | {"session_id": "b", "pane_id": "w1:p3"}}
+        value["targets"].append(second)
+        value["cursors"].append(wait_state.initial(second))
+        config = {
+            "version": 1,
+            "targets": {"native-worker": options("auto"), "b": options("poll")},
+        }
+        value["inbox"] = holder(
+            watch_policy=config,
+            state="ready" if "watch_modes" in changes else "starting",
+            **changes,
+        )
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            return monitoring_inbox.Inbox(Mock(), 4, 7), value
+
+    async def test_auto_selection_and_pin(self):
+        @asynccontextmanager
+        async def reject(*args, **kwargs):
+            raise herdr_events.SubscriptionError("subscription_rejected")
+            yield
+
+        inbox, value = self.mixed()
+        self.assertNotIn("w1:p3", inbox.panes)
+        with patch.object(herdr_events, "subscribe", reject):
+            async with inbox.stream() as (reader, _):
+                self.assertIsNone(reader)
+                self.assertEqual(
+                    [x["mode"] for x in inbox.measurements(value)["targets"]],
+                    ["wait", "poll"],
+                )
+            inbox, _ = self.mixed(watch_modes=["subscribe", "poll"])
+            with self.assertRaises(herdr_events.SubscriptionError):
+                async with inbox.stream():
+                    self.fail()
+            inbox, _ = self.mixed(watch_modes=["wait", "poll"])
+            self.assertFalse(inbox.panes)
+            self.assertEqual(inbox.collectors[0].options["wait_timeout_s"], 300)
+
+    async def test_failed_target_isolated(self):
+        inbox, value = self.mixed(watch_modes=["wait", "poll"])
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        await inbox.fail_target(0)
+        rows = inbox.measurements(value)["targets"]
+        self.assertEqual([r["open_gaps"] for r in rows], [1, 0])
+        self.assertFalse(rows[1]["failed"])
+        self.assertFalse(inbox.stopping.is_set())
+
+    async def test_independent_clocks(self):
+        for timeout, count in [(60, 14), (300, 2)]:
+            c = watch.Collector(BINDING, options("wait", wait_timeout_s=timeout))
+            poll = watch.Collector(BINDING, options("poll"))
+            times = []
+            now = 0
+            observation = {"state": "working"}
+            with (
+                patch.object(
+                    watch.herdr, "invoke_bounded", return_value={"wait_timeout": True}
+                ),
+                patch.object(watch, "time") as clock,
+                patch.object(asyncio, "sleep", new_callable=AsyncMock),
+            ):
+                for iteration in range(8):
+                    now += poll.interval
+                    times.append(now)
+                    updated = (
+                        observation | {"state": "idle"}
+                        if iteration == 6
+                        else observation
+                    )
+                    observation, _ = await poll.next_sample(
+                        observation, AsyncMock(return_value=updated)
+                    )
+                self.assertEqual(times, [2, 4, 6, 9, 12, 15, 19.5, 21.5])
+                for tick in range(timeout, 900, timeout):
+                    clock.monotonic.side_effect = [tick - timeout, tick]
+                    await c.wait("working")
+                self.assertEqual(c.renewals, count)
+                self.assertEqual(poll.renewals, 0)
+
+    async def test_same_state_return_refused(self):
+        c = watch.Collector(BINDING, options("wait"))
+        with (
+            patch.object(
+                watch.herdr,
+                "invoke_bounded",
+                return_value={"result": {"agent": {"agent_status": "idle"}}},
+            ),
+            self.assertRaises(ValueError),
+        ):
+            await c.wait("idle")
+
+    async def test_mixed_stream_loss_retains_poll(self):
+        inbox, value = self.mixed(watch_modes=["subscribe", "poll"])
+        inbox.subscription_ready = True
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        reader = asyncio.StreamReader()
+        reader.feed_eof()
+        task = asyncio.create_task(inbox.read_stream(reader, asyncio.Queue()))
+        await asyncio.wait_for(inbox.rescan.wait(), 1)
+        self.assertFalse(inbox.faulted.is_set())
+        self.assertEqual([c.failed for c in inbox.collectors], [True, False])
+        self.assertFalse(task.done())
+        inbox.stopping.set()
+        await task

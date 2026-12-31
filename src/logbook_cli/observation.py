@@ -69,6 +69,11 @@ def validate(value):
         from logbook_cli.services.async_monitoring import validate_record
 
         validate_record(value["inbox"])
+        holder = value["inbox"]
+        if "watch_policy" in holder and holder["revision"] == value["revision"]:
+            from logbook_cli.adapters import watch
+
+            watch.collectors(holder, targets)
 
 
 def decode_for_migration(data):
