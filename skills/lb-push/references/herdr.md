@@ -219,6 +219,15 @@ Choose exactly one route under the existing signed Run term:
   request and unique native input evidence are verified. Keep the existing
   mail attempt in its own recovery path.
 
+If an operator reports a nonempty draft, stop native delivery for the exact
+owned generation using a current token. Verify it stopped before starting an
+explicitly authorized manual inbox. A stop that reports an in-flight
+transport leaves the original attempt to reconcile. Preserve every
+`observation_gap`, pending Event, and unknown notice across stop, manual
+start, and refusal. Starting a replacement listener gives no evidence that
+closes a gap. Reconcile gaps only against the original source evidence.
+Leave the draft, cursor, and focus with the operator.
+
 Starting during registration can arm the inbox before the channel is ready.
 Use the distinct inbox and channel fields. Exit 4 with an armed channel and
 a ready inbox means only the inbox has been armed. Finish the original marker
