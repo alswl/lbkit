@@ -435,7 +435,7 @@ Run root with the following keys:
 Set an actual future instant no more than four hours away. The Codex process
 directory must match the native journal metadata exactly. The Logbook and
 registering tool may be in a descendant; the queued resume still uses the
-original native directory. For attributable delivery, use a dedicated local
+original native directory. For App Server attribution, use a dedicated local
 Codex App Server and a TUI already connected to its Unix socket. Use the exact
 native binary for both. The canonical socket must be inside the dedicated
 `CODEX_HOME` with a private home and private socket directory. In a dedicated
@@ -517,7 +517,7 @@ model queries.
   without a submission probe. The queue command offers a locator after the
   listener admits the durable notice. After the command exits successfully,
   the registered TUI can claim the notice from exactly one active journal
-  turn after the recorded baseline. Its first user input must match the
+  turn after the recorded baseline. Its first user input must contain only text and match the
   complete locator. The claim and subsequent Event action use the existing
   turn, version and action guards. Readback identifies the evidence as
   `trusted_local_notice`. The host still supplies no queue-item-to-turn
@@ -592,11 +592,12 @@ lb agent monitoring wake-read "$LOG" "$LEAD" --notice-id "$NOTICE" --expect-vers
 lb agent monitoring wake-action "$LOG" "$LEAD" --notice-id "$NOTICE" --target-id "$EVENT" --action defer --action-id "$ACTION" --input-file "$DECISION" --expect-version "$TOKEN" --json
 ```
 
-Refresh the token after the read. The TUI requires the saved server queue
-receipt, original native queue turn and matching server-side first input
-before allowing its action. If the original turn starts before the receipt is
-saved, the read refuses until the receipt is available. The same active
-turn can read again with a current token without resending. Orca direct associates the original caller
+Refresh the token after the read. The App Server route uses the saved
+server queue receipt, native queue turn, and matching server-side first input.
+The trusted local route uses the saved successful submission and the exact
+text-only first input of the original active turn. If the turn starts before
+the relevant submission result is saved, read again with a current token in
+the same active turn. Orca direct associates the original caller
 and its active Codex turn with the batch, pending request attribution.
 Run `wake-action` for each handled Event, using the normal defer or resolve
 input shape. For Orca direct, a `pending_action` is staged until the exact request-to-turn

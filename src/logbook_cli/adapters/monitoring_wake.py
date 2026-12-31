@@ -208,16 +208,24 @@ def read_codex_journal(path, session, cwd, *, expected=None, after=None, message
             and payload.get("role") in {"user", "assistant"}
         ):
             user = payload["role"] == "user"
+            content = payload.get("content", [])
             text = "".join(
                 part["text"]
-                for part in payload.get("content", [])
+                for part in content
                 if isinstance(part, dict)
                 and part.get("type") == ("input_text" if user else "output_text")
                 and isinstance(part.get("text"), str)
             )
             if user:
                 input_hash = input_digest(text)
-                turn.setdefault("first_input", input_hash)
+                if "first_input" not in turn:
+                    turn["first_input"] = input_hash
+                    turn["first_input_text_only"] = bool(content) and all(
+                        isinstance(part, dict)
+                        and part.get("type") == "input_text"
+                        and isinstance(part.get("text"), str)
+                        for part in content
+                    )
                 turn["inputs"].add(input_hash)
             elif payload.get("phase") == "final_answer":
                 turn["assistant_final"] = text

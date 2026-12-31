@@ -359,6 +359,11 @@ class NativeTransportTests(unittest.TestCase):
             )
             self.assertEqual(completed["final"], "marker")
             self.assertEqual(task["id"], "wake")
+            self.assertTrue(task["first_input_text_only"])
+            rows[-1]["payload"]["content"].append({"type": "input_image"})
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            mixed, _ = transport.codex_journal(session, "/example/run", temporary)
+            self.assertFalse(mixed["first_input_text_only"])
             self.assertEqual(
                 task["inputs"], {wake.hashlib.sha256(b"other").hexdigest()}
             )
@@ -656,7 +661,11 @@ class ReviewWakeTests(unittest.TestCase):
             "transport": {"state": "unknown", "exit": 0, "warning": True},
         }
         message = wake.location(lease, record["lead"], record["id"])
-        turn = {"id": "returning", "first_input": transport.input_digest(message)}
+        turn = {
+            "id": "returning",
+            "first_input": transport.input_digest(message),
+            "first_input_text_only": True,
+        }
         with (
             patch.object(wake, "authenticate", return_value="codex"),
             patch.object(transport, "bound_journal", return_value=[turn]) as journal,
@@ -670,7 +679,10 @@ class ReviewWakeTests(unittest.TestCase):
                 [],
                 [turn, turn],
                 [turn | {"completed": True}],
-                [turn | {"first_input": "unrelated"}],
+                [
+                    turn | {"first_input_text_only": False},
+                    turn | {"first_input": "unrelated"},
+                ],
             ):
                 with self.subTest(matches=matches), self.assertRaises(LbError):
                     journal.return_value = matches

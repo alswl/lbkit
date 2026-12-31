@@ -1085,6 +1085,7 @@ def read_trusted_tui_notice(lease, record, message):
         len(matches) != 1
         or not matches[0]["id"]
         or matches[0].get("completed") is not None
+        or matches[0].get("first_input_text_only") is not True
         or matches[0].get("first_input") != adapter.input_digest(message)
     ):
         deny("original notice does not match one active local TUI turn")
