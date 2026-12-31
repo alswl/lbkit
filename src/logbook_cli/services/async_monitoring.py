@@ -244,7 +244,19 @@ def report(value, version, *, reason=None, code=0, running=None, require_ready=F
     sender_pending = stop_blockers(value)
     compact_gap = observation.compact_gap_pending(value)
     if state == "ready" and holder.get("failed_targets"):
-        state, reason = "recovery_required", reason or "target_collection_failed"
+        state, reason = (
+            "recovery_required",
+            reason
+            or (
+                "stop_and_reconfigure_terminal_targets"
+                if any(
+                    c.get("reported") in {"identity_changed", "exited"}
+                    or c.get("state") == "exited"
+                    for c in value.get("cursors", [])
+                )
+                else "target_collection_failed"
+            ),
+        )
     if state == "ready" and (blockers or sender_pending or compact_gap):
         state, reason = (
             "recovery_required",

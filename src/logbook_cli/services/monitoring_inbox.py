@@ -417,10 +417,21 @@ class Inbox:
             raise LbError("monitoring target revision changed", EXIT_REFUSED)
         self.targets = value["targets"]
         self.collectors = watch.collectors(self.holder, self.targets)
+        self.terminal = {
+            i
+            for i, cursor in enumerate(value.get("cursors", []))
+            if "watch_policy" in self.holder
+            and observation._terminal_binding(self.targets[i], cursor, value["events"])
+        }
+        for index in self.terminal:
+            c = self.collectors[index]
+            c.failed = True
+            if c.mode == "auto":
+                c.pin("subscribe")
         self.panes = {
             collector.binding["pane_id"]: index
             for index, collector in enumerate(self.collectors)
-            if collector.mode in ("auto", "subscribe")
+            if not collector.failed and collector.mode in ("auto", "subscribe")
         }
         if self.panes or self.holder.get("wake"):
             self.panes.setdefault(self.holder["owner"]["pane_id"], None)
@@ -431,7 +442,7 @@ class Inbox:
         self.stopping = asyncio.Event()
         self.faulted = threading.Event()
         self.admission = threading.Lock()
-        self.failed_bindings = []
+        self.failed_bindings = [self.collectors[i].binding for i in self.terminal]
         self.rescan = asyncio.Event()
         self.recheck = False
         self.start_positions = {}
@@ -464,7 +475,10 @@ class Inbox:
                     "session_id": c.binding["session_id"],
                     "requires_new_binding": any(
                         row.get("binding") == c.binding
-                        and row.get("reported") in ("identity_changed", "exited")
+                        and (
+                            row.get("reported") in ("identity_changed", "exited")
+                            or row.get("state") == "exited"
+                        )
                         for row in current.get("cursors", [])
                     ),
                     "source_position": observation.source_position(current, c.binding),
@@ -562,15 +576,19 @@ class Inbox:
         for start in range(0, len(self.targets), 8):
             async with asyncio.TaskGroup() as group:
                 for index in range(start, min(start + 8, len(self.targets))):
-                    group.create_task(operation(index))
+                    if index not in self.terminal:
+                        group.create_task(operation(index))
 
     async def sample(self, index, *, initializing=False):
         self.count("startup_observations" if initializing else "event_observations")
         binding = self.targets[index]["binding"]
         observed = await self.target_observation(index)
         if initializing:
-            if observed["binding"] != binding:
-                raise LbError("Observed target identity changed", EXIT_REFUSED)
+            if observed["binding"] != binding or observed["state"] == "exited":
+                self.failure = (
+                    "target_requires_reconfiguration:" + binding["session_id"]
+                )
+                raise TerminalBinding("Stop and reconfigure this target", EXIT_REFUSED)
             collector = self.collectors[index]
             if collector.mode == "wait":
                 try:
@@ -586,12 +604,17 @@ class Inbox:
                 }
             return
 
+        terminal = observed["binding"] != binding or observed["state"] == "exited"
+        if terminal and "watch_policy" in self.holder:
+            self.fence_binding(binding)
+            self.terminal.add(index)
+
         def update(value, holder):
             if holder["state"] == "ready" and not self.faulted.is_set():
                 self.record_observation(value, holder, index, observed)
 
         await self.modify(update)
-        if observed["binding"] != binding:
+        if terminal:
             raise TerminalBinding("Observed target identity changed", EXIT_REFUSED)
 
         return observed
@@ -600,7 +623,10 @@ class Inbox:
         binding = self.targets[index]["binding"]
         position = wait_state.native_position(observed)
         cursor = value["cursors"][index]
-        if cursor.get("reported") in {"identity_changed", "exited"}:
+        if (
+            cursor.get("reported") in {"identity_changed", "exited"}
+            or cursor.get("state") == "exited"
+        ):
             if "watch_policy" in holder:
                 raise TerminalBinding(
                     "Terminal cursor requires a new verified binding", EXIT_REFUSED
@@ -612,6 +638,13 @@ class Inbox:
             )
             append(value, index, key, "identity_changed", source="herdr_subscription")
             value["cursors"][index].update(reported="identity_changed", armed=False)
+            return
+        if observed["state"] == "exited" and "watch_policy" in holder:
+            key = wait_state.event_id(binding, cursor["sequence"] + 1, "exited")
+            append(value, index, key, "exited", source="herdr_subscription")
+            value["cursors"][index].update(
+                reported="exited", state="exited", armed=False
+            )
             return
         state = wait_state.normalized(observed["state"])
         updated = cursor | {
@@ -715,6 +748,9 @@ class Inbox:
             )
             if "watch_policy" in holder:
                 holder["watch_modes"] = [c.mode for c in self.collectors]
+                if self.terminal:
+                    holder["failed_targets"] = sorted(self.terminal)
+                    holder["reason"] = "stop_and_reconfigure_terminal_targets"
             value["last_subscribed_generation"] = self.generation
 
         await self.modify(update)
@@ -761,8 +797,8 @@ class Inbox:
                                 if request.startswith(b"receipt ")
                                 else "control_rechecks"
                             )
-                            if request == b"resume\n":
-                                self.resume_collectors()
+                            if request == b"resume\n" and not self.resume_collectors():
+                                return
                             self.recheck = True
                             self.rescan.set()
                         writer.write(b"ok\n")
@@ -853,6 +889,13 @@ class Inbox:
                 ) from exc
 
     def resume_collectors(self):
+        pending = [
+            i
+            for i, c in enumerate(self.collectors)
+            if c.failed and c.mode == "subscribe" and not self.disconnected
+        ]
+        if len(pending) > self.hints.maxsize - self.hints.qsize():
+            return False
         if self.disconnected:
             self.reopen.set()
         for index, c in enumerate(self.collectors):
@@ -862,8 +905,11 @@ class Inbox:
                 self.retry[index].set()
             elif not self.disconnected and not self.hints.full():
                 self.hints.put_nowait((index,))
+        return True
 
     async def recover_target(self, index):
+        if index in self.terminal:
+            return None
         collector = self.collectors[index]
         try:
             await self.validate_owner()
@@ -1052,13 +1098,17 @@ class Inbox:
                         c.pin("wait")
         yield None, []
 
+    def fence_binding(self, binding):
+        with self.admission:
+            if binding not in self.failed_bindings:
+                self.failed_bindings.append(binding)
+
     async def fail_target(self, index):
         collector = self.collectors[index]
         if collector.failed:
             return
-        with self.admission:
-            collector.failed = True
-            self.failed_bindings.append(collector.binding)
+        self.fence_binding(collector.binding)
+        collector.failed = True
 
         def update(value, holder):
             if holder["state"] == "ready":
@@ -1072,7 +1122,12 @@ class Inbox:
                     source="herdr_subscription",
                 )
 
-        await self.modify(update)
+        try:
+            await self.modify(update)
+        except LbError as exc:
+            if str(exc.message).startswith("capacity_exceeded"):
+                self.failure = "target_gap_capacity_exceeded"
+            raise
         self.rescan.set()
 
     async def collect(self, index, collector):

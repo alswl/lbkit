@@ -781,7 +781,7 @@ def send(doc, generation, *, fence=None, recheck=False, count=lambda _: None):
                 invalid = [
                     cursor["binding"]
                     for cursor in current.get("cursors", ())
-                    if cursor.get("reported") in {"identity_changed", "exited"}
+                    if cursor.get("reported") in {"identity_changed", "exited"} or cursor.get("state")=="exited"
                 ]
                 batch = [
                     row

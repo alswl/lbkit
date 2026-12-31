@@ -376,3 +376,48 @@ class WatchTests(IsolatedAsyncioTestCase):
             ):
                 monitoring_inbox.control_directory()
                 create.assert_called_once_with(prefix="lb-inbox-", dir=Path(expected))
+
+    async def test_mismatch_fenced_before_any_persistence(self):
+        inbox, value = self.mixed(watch_modes=["wait", "poll"])
+        binding = value["targets"][1]["binding"]
+        inbox.target_observation = AsyncMock(
+            return_value={"binding": binding | {"session_id": "other"}, "state": "idle"}
+        )
+
+        def before_write(update):
+            self.assertEqual(inbox.failed_bindings, [binding])
+            update(value, value["inbox"])
+
+        inbox.modify = AsyncMock(side_effect=before_write)
+        with self.assertRaises(monitoring_inbox.TerminalBinding):
+            await inbox.sample(1)
+        await inbox.fail_target(1)
+        self.assertEqual(inbox.failed_bindings, [binding])
+        self.assertEqual(value["inbox"]["failed_targets"], [1])
+        self.assertEqual(value["cursors"][1]["reported"], "identity_changed")
+
+    async def test_cold_resume_skips_only_terminal_binding(self):
+        _, value = self.mixed(watch_modes=["subscribe", "poll"])
+        value["cursors"][0]["state"] = "exited"
+        value["inbox"]["state"] = "starting"
+        with patch.object(async_monitoring, "snapshot", return_value=(value, "token")):
+            inbox = monitoring_inbox.Inbox(Mock(), 4, 7)
+        sample = AsyncMock()
+        await inbox.for_targets(sample)
+        sample.assert_awaited_once_with(1)
+        self.assertFalse(inbox.panes)
+        inbox.modify = AsyncMock(
+            side_effect=lambda update: update(value, value["inbox"])
+        )
+        await inbox.transition_ready("/control")
+        self.assertEqual(value["inbox"]["failed_targets"], [0])
+        self.assertTrue(inbox.measurements(value)["targets"][0]["requires_new_binding"])
+
+    async def test_resume_full_queue_does_not_ack_lost_retry(self):
+        inbox, value = self.mixed(watch_modes=["subscribe", "poll"])
+        inbox.collectors[0].failed = True
+        while not inbox.hints.full():
+            inbox.hints.put_nowait("w1:p2")
+        self.assertFalse(inbox.resume_collectors())
+        inbox.hints.get_nowait()
+        self.assertTrue(inbox.resume_collectors())

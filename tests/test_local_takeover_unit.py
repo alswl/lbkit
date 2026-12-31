@@ -213,3 +213,86 @@ class LocalTakeoverTests(TestCase):
         with self.assertRaises(LbError):
             write()
         self.assertEqual((self.work / "new.py").read_text(), "pass")
+
+    def test_expiry_during_last_git_check(self):
+        self.git.reset_mock()
+
+        def slow_git(*args, **kwargs):
+            if self.git.call_count == 2:
+                task_authority.now.return_value = datetime(
+                    2031, 1, 1, tzinfo=timezone.utc
+                )
+            return self.git.return_value
+
+        self.git.side_effect = slow_git
+        with self.assertRaises(LbError):
+            host.edit(
+                ".",
+                "log.md",
+                self.work,
+                self.work,
+                "T1",
+                None,
+                None,
+                None,
+                {"path": "late.py", "expected_sha256": None, "text": "late"},
+                local_owner="o",
+            )
+        self.assertEqual(self.git.call_count, 2)
+        self.assertFalse((self.work / "late.py").exists())
+
+    def test_file_change_during_final_git_check_is_not_overwritten(self):
+        target = self.work / "race.py"
+        target.write_bytes(b"")
+        self.git.reset_mock()
+
+        def other_writer(*args, **kwargs):
+            if self.git.call_count == 2:
+                target.write_bytes(b"external")
+            return self.git.return_value
+
+        self.git.side_effect = other_writer
+        with self.assertRaises(LbError):
+            host.edit(
+                ".",
+                "log.md",
+                self.work,
+                self.work,
+                "T1",
+                None,
+                None,
+                None,
+                {
+                    "path": "race.py",
+                    "expected_sha256": host.hashlib.sha256(b"").hexdigest(),
+                    "text": "local",
+                },
+                local_owner="o",
+            )
+        self.assertEqual(target.read_bytes(), b"external")
+
+    def test_registered_sibling_worktree(self):
+        linked = self.work.with_name("orchard-fix")
+        linked.mkdir()
+        self.git.return_value = SimpleNamespace(stdout=f"{linked}\n{self.work}/.git\n")
+        scope = self.scope | {"directory": str(linked)}
+        scope.pop("identity")
+        with (
+            patch(
+                "logbook_cli.services.skill_capabilities.workdirs",
+                return_value=[
+                    {
+                        "machine_name": "local",
+                        "paths": [{"path": str(linked)}, {"path": str(self.work)}],
+                    }
+                ],
+            ),
+            patch(
+                "logbook_cli.task_identity.lookup", return_value=(self.task, None, {})
+            ),
+        ):
+            local_scope.pin(self.doc, scope)
+        self.assertEqual(scope["identity"]["worktree"]["inode"], linked.stat().st_ino)
+        self.assertEqual(
+            scope["identity"]["repository"], self.scope["identity"]["repository"]
+        )

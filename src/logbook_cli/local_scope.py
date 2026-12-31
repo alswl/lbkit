@@ -81,8 +81,25 @@ def physical_identity(doc, task, scope):
     from logbook_cli.services.skill_capabilities import (
         approved_execution_directory,
         execution_definitions,
+        workdirs,
     )
 
+    registered = {
+        row["path"]
+        for group in workdirs(doc)
+        if (group["machine_name"] or "local") == "local"
+        for row in group["paths"]
+        if Path(row["path"]).name == scope["repository"]
+    }
+    # Sibling linked worktrees need an explicit, unambiguous repository root.
+    ref = scope["repository"]
+    if not any(
+        p.name == ref
+        for p in (Path(scope["directory"]), *Path(scope["directory"]).parents)
+    ):
+        if len(registered) != 1:
+            refuse("register a unique local repository for this linked worktree")
+        ref = next(iter(registered))
     directory, repository = approved_execution_directory(
         doc,
         task,
@@ -90,7 +107,7 @@ def physical_identity(doc, task, scope):
             "machine": "local",
             "work_context": {
                 "working_directory": scope["directory"],
-                "repository_ref": scope["repository"],
+                "repository_ref": ref,
             },
         },
     )

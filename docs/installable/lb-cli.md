@@ -189,7 +189,13 @@ A normal wait timeout renews the host wait inside the worker without
 querying target status. Measurements distinguish `wait_calls`, `renewals`
 and `queries`. Only a matching state edge triggers a follow-up wait sample.
 A terminal cursor reports `requires_new_binding` and cannot be cleared
-by resuming the same target. A renewal never
+by resuming the same target. Stop and reconfigure a verified replacement.
+Cold recovery keeps terminal targets fenced while healthy targets resume.
+If the subscription hint queue cannot accept a recovery request, the
+worker withholds its acknowledgement. Read status and retry with a fresh
+token. A full durable store can stop the listener with
+`target_gap_capacity_exceeded`. Preserve the original evidence, reconcile
+pending records and check capacity before resuming. A renewal never
 calls the model or changes the absolute timezone-aware `--deadline-at`.
 A business deadline can fire during a wait or poll sleep. Foreground
 `agent wait --timeout` remains independent. Collection grants no native
@@ -2674,7 +2680,10 @@ For an authorized edit use `lb task local-edit LOG T1 --ownership-id ID
 --input-file FILE --json` with the current ownership fact ID and a JSON
 object such as `{"path":"src/example.py","expected_sha256":null,"text":"pass"}`.
 Use null only for creation, otherwise supply the current file digest.
-The file path is relative to the recorded worktree. The writer checks
+The file path is relative to the recorded worktree. For a sibling linked
+worktree, register both the checkout and the unique repository root.
+Writer exclusion applies to participants using this lock. External file
+edits cannot be serialized by this protocol. The writer checks
 authority under the lock and immediately before atomic publication.
 A changed owner, release, guidance hold, stale digest, conflicting writer,
 revocation, expiry or link escape blocks publication. Recheck the current

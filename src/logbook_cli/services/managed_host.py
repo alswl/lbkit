@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import nullcontext
+from datetime import datetime
 from pathlib import Path
 from threading import Thread
 
@@ -284,6 +285,7 @@ def verify_local(doc, task_id, cwd, ownership_id):
         or result.value["decision"].get("basis") != "explicit_local_takeover"
     ):
         refuse("Local takeover no longer authorizes this edit")
+    return datetime.fromisoformat(scope["expires_at"])
 
 
 def edit(
@@ -327,10 +329,10 @@ def edit(
         current_doc = load(root, log)
         _, run = unified.locate(current_doc.root, current_doc.path, required=True)
         if local_owner is not None:
-            verify_local(current_doc, task_id, cwd, local_owner)
+            expiry = verify_local(current_doc, task_id, cwd, local_owner)
             if business_target(cwd, write_dir, request["path"]) != destination:
                 refuse("Local edit target changed")
-            return
+            return expiry
         if binding_id is None:
             # A new protected Agent has no native session until it starts.
             # Resolve its first binding under the writer lock and retain it
@@ -355,13 +357,19 @@ def edit(
             ) from exc
         verify()
         with state.open_directory(write_dir, destination.parent) as parent_fd:
+            expires_at = None
 
             def before_replace():
-                verify()
+                nonlocal expires_at
+                expires_at = verify()
                 if not os.path.samestat(os.fstat(worktree_fd), cwd.stat()):
                     refuse("Managed worktree changed before publication")
                 if not os.path.samestat(os.fstat(parent_fd), destination.parent.stat()):
                     refuse("Managed edit parent directory changed before publication")
+
+            def publication_check():
+                if expires_at is None or task_authority.policy.now() >= expires_at:
+                    refuse("Local edit expired before publication")
 
             try:
                 with state.open_regular(write_dir, destination) as handle:
@@ -386,6 +394,9 @@ def edit(
                 previous,
                 mode=mode & 0o777,
                 before_replace=before_replace,
+                publication_check=publication_check
+                if local_owner is not None
+                else None,
             )
     return {
         "path": request["path"],
